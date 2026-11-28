@@ -8,6 +8,14 @@ Browser arena client + authoritative Node host for Conveyor Engine. The host tic
 
 **Roles:** the role briefs are `agents/coder-role.md` (coder method and Pre-Flight/HALT contract), `agents/designer-role.md`, `agents/bot-developer-role.md`, `agents/model-developer-role.md` (the model is a deliverable; a stale model costs a coder session; split a KB before it passes the read window), and `agents/researcher-role.md` (external sources measured against this tree; writes `agents/research/` only); this file is the repo-wide rule set common to them. `src/shared/bots/goap.ts` is frozen unless the task explicitly requires a change.
 
+**Starting a session.** Initializing a role is its own task: the first turn of a
+session started with a role brief is **one sentence and nothing else**. Name the role
+and say you are ready; end the turn there. Do not read the KBs, the ledger, the drivers
+or `plan/`; do not run any shell command (no `node -v`, no build, no probe, no suite,
+no host connection); do not test anything; do not draft, plan or propose. The work
+starts when a task file arrives, and reading is the task's first step, not the role's.
+A long bootstrap on a prompt that named no work is a bug in the session, not diligence.
+
 **Ending a turn.** A turn that ends normally needs no operator action: stop after the report or summary, with **no** `Next:` line — silence means nothing to dispatch. If the turn ends with a question, a blocker, or a decision only the operator can make, end with exactly one line:
 
 `Next: operator — <the one action>`

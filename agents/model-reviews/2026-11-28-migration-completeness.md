@@ -90,3 +90,39 @@ ahead. The copy was never committed: `proto/`'s history is `56b984a` → `5524a1
 `npm --prefix packages/modev run verify` → check + self-check (4 fixtures) + 11
 tests, green. `node packages/modev/cli.mjs drift` → "no drift". No codemap
 regeneration needed (no `src/` edit).
+
+## 7. Second finding — the role-only bootstrap (2026-11-28)
+
+A new bot-developer session was started with the role brief and no task. It attached
+its own 7-seat shell to the operator's live host and ran `team a arm`; the sessions
+closed at 909 s. Evidence:
+`plan/dsh-tasks/logs/goap-tasks-25-2026-11-28T17-18-16.log` — `SHELL start host=attach
+port=4173 seats=7`, `team-seat=1..7`, no task file and no `GO` line.
+
+The gap was structural, not a disobedient session:
+
+- `AGENTS.md` had no "session start" rule. Its read order is titled "for every task",
+  but a role-only prompt has no task to trigger it, so nothing bounded the opening.
+- `bot-developer-role.md` said "Read order (once, **at session start**)" and listed
+  the ledger, the drivers, the probe README, the task's KB and the bot KB — a large
+  bootstrap that reads as work.
+- Its stop rule ("a direct prompt without a bot-task-template file is a stop") sat
+  ~50 lines in, after the craft prose, and said nothing about connecting to the host.
+
+Landed:
+
+- `AGENTS.md` — **Starting a session**: initializing a role is its own task; the first
+  turn is one sentence and nothing else — no reads, no shell command (not even
+  `node -v`), no testing, no host connection, no drafting. The work starts when a task
+  file arrives.
+- `model-developer-role.md` — its own "read order at session start" and "first ten
+  minutes" now begin **when the session is tasked**, so the model brief cannot
+  contradict the rule its keeper just wrote.
+- `bot-developer-role.md` — an **Initialization is one sentence** block above the fold
+  ("testing is a task action, never an initialization one"), with the 2026-11-28 run as
+  the named failure; the read-order heading is now "once, when a task arrives", and
+  the section closes with "steps 3–7 presume a task file".
+
+Open loop: the same block still needs mirroring into
+`agent-alley/agents/templates/AGENTS.template.md` and `bot-developer-role.md` during
+the profile pass (that tree is dirty).

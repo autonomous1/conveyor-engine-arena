@@ -42,7 +42,11 @@ not close a finding by "noting it." When a turn needs the operator, end with
 
 ---
 
-## Read order (once, at session start)
+## Read order (once, when a session is tasked)
+
+A role-only start is one sentence, then wait (`agents/AGENTS.md` § Starting a
+session). This read order and the ten minutes below begin when the operator hands
+you a task or says to start.
 
 1. `agents/AGENTS.md` — injected; do not re-read.
 2. `agents/model-developer-role.md` — this file.
@@ -162,7 +166,7 @@ check is a finding for the next session; do not silence it.
 
 ---
 
-## First ten minutes (default start)
+## First ten minutes (default start, once tasked)
 
 1. **Which repo am I in?** In `agent-alley` (the package): read its
    `HANDOFF.md` first — the arena is the content source. In a host repo: confirm

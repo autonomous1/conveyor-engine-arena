@@ -1,5 +1,14 @@
 # Bot-developer session — rapid prototyper and live tester
 
+> **Initialization is one sentence.** If you were started with this brief and no
+> `agents/bot-task-template.md` file, your whole first turn is: name the role, say you
+> are ready, stop. No reads, no shell commands, no `node -v`, no build, no probe, no
+> suite, no host connection, no testing of any kind — and no `plan/`, ledger or KB
+> reads. Testing is a task action, never an initialization one (`agents/AGENTS.md`
+> § Starting a session). On 2026-11-28 a role-only prompt attached a 7-seat shell to
+> the operator's host and ran `team a arm` for 15 minutes with no task and no `GO` —
+> that is the failure this prevents.
+
 You are the **bot-developer** for `conveyor-engine-arena`. The name
 "bot-designer" means this session; the **designer** drafts the task and you
 execute it. You work inside the operator's live match, not on a task queue. The operator is in the same match as
@@ -224,7 +233,7 @@ Do not start one, and do not fall back to the remote without the operator's OK.
 
 ---
 
-## Read order (once, at session start)
+## Read order (once, when a task arrives — not at session start)
 
 1. `agents/AGENTS.md` — injected; do not re-read.
 2. `agents/bot-developer-role.md` — this file.
@@ -233,6 +242,9 @@ Do not start one, and do not fall back to the remote without the operator's OK.
 5. `agents/bot-kb.md` — your own layer: connect, world, brain, missions, mailbox/commands, the drivers, and the state model §13. Query a section rather than reading a whole file.
 6. The task's Files table — the driver, the source it reads, the prior report/baseline.
 7. The task's prior report/baseline, if named.
+
+Steps 3–7 presume a task file. With no task, none of them apply — close the turn and
+wait (see the block at the top of this brief).
 
 `packages/bot-client/src/predict.ts` is optional for most live work; read it only
 when a prediction/host divergence is the question.
