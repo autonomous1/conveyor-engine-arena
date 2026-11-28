@@ -21,7 +21,7 @@ The probe source never names a tree. The runner decides (see §3).
 |---|---|
 | `src/` | The production bot client: `connection.ts` (WS, hello/auth, claims/input senders), `world.ts` (the arena model), `brain.ts` (the executor), `commands.ts` (the command host), `missions.ts`, `input.ts`, `mailbox.ts`, `predict.ts`, `cli.ts` (the `ce-bot` CLI), `index.ts`. Built to `dist/ce-bot.mjs` by `npm run build:bot`. **Coder's lane.** |
 | `proto/` | The tracked fork of `src/` — the bot-developer's rapid workspace. The coder never edits it; the operator re-syncs it from `src/` after a migration; it is never deleted. |
-| `probe/` | The live harness: `run.mjs` (the tree switch), `command-suite.ts` (the per-command suite **and** the `--shell`), `commands-prototype.ts` (the legacy pinned copy), `tree.ts` (the tree self-check), `pickup-trap.ts` (an offline chain driver), and `README.md` (the full surface). |
+| `probe/` | The live harness: `run.mjs` (the tree switch), `command-suite.ts` (the per-command suite **and** the `--shell`), `surface.ts` (the one surface, the fork), `tree.ts` (the tree self-check), `pickup-trap.ts` (an offline chain driver), and `README.md` (the full surface). |
 | `tests/` | The older tracked live drivers plus `POCS.md` — the POC ledger — and `README.md`. |
 | `dist/` | The built client (`ce-bot.mjs`). Generated; the probes themselves need no build (Node strips types). |
 
@@ -140,9 +140,10 @@ CE_TOKEN="$(cat ~/.config/ce-arena/qa-token.pem)" \
   `SHELL seat <i> failed why=SERVER_FULL` and the shell continues with the rest.
 - `--label <name>` names the artifact base; otherwise the shell writes
   `plan/dsh-tasks/logs/171-shell-<stamp>.{log,summary.md}`.
-- The command module (`--surface proto|probe`) defaults to `proto` when
-  `proto/combat.ts` exists. Combat verbs (`reload`→`rearm`, `survive`, `defend`,
-  `assault`, …) need the proto surface; `legacy reload` keeps the old handler.
+- The command module is the fork (`--surface proto`), the only surface; the old
+  `--surface probe` copy is retired (244) and refused with a message. Combat verbs
+  (`reload`→`rearm`, `survive`, `defend`, `assault`, …) are always available;
+  `legacy reload` keeps the old handler.
 
 ### Reading the start
 
@@ -177,8 +178,8 @@ prints when it ends. A busy seat prints `SHELL busy seat=<i>`.
 | `status [seat]` | the packed status (`place`, `hp`, `dead`, `weapon`, `ammo`, `pos`, `task`, `last`) and the collision counts |
 | `seats` / `help` / `abort\|stop <seat\|all>` / `q`\|`quit`\|`exit` / Ctrl-C / Ctrl-D | built-ins |
 
-The full verb/argument surface, the legacy `probe` mode, and every trial id are
-in [`probe/README.md`](probe/README.md).
+The full verb/argument surface and every trial id are in
+[`probe/README.md`](probe/README.md).
 
 ### Team selector (needs `--tree proto`)
 
@@ -223,7 +224,7 @@ result — `tail -f` the run log for the loop.
 | `--suite` | 3 passes of the positive trials + both controls; one session on an attached host |
 | `--goto-at x,y,z` | one ad-hoc point through `gotoAt` on the suite's own host |
 | `--tree src\|proto` | which client tree the probe loads; `--tree proto tree` is the self-check |
-| `--surface proto\|probe` | the command module (`proto` for the combat/team verbs) |
+| `--surface proto` | the command module (the only surface; `probe` is retired, 244) |
 
 `--shell` and `--goto-at` never build. `--test`/`--suite` spawn a host and
 therefore build by default; on an operator host use `--attach` (or `--no-build`
@@ -308,6 +309,10 @@ the handler defaults (`arm`/`reload` attempts and mission ms, `hunt`/`patrol`/
 `defend` minutes, `defend` radius, `stand`/`walk` ms, the projectile throws and
 offsets) and the predictor's snap/blend.
 
+- The default path is relative to the process cwd: run the bot from the
+  deployment root, or pass `--brain <path>`; the command host also honors
+  `CE_BRAIN`. `npm run build` copies `brains/` to `dist/web/brains/`, which the
+  host serves as static configuration — a brain is not a secret.
 - Editing a value is a JSON edit, no build: P0's defaults equal the constants
   the code used to hold. A `--goal`/handler argument still overrides the file
   (an explicit `hunt 1` is not re-read from the doctrine).

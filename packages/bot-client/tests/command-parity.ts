@@ -2,7 +2,8 @@
 // session; the eleven-command matrix (149 added `path`) plus the deliberate
 // failures run through `createCommandHost`/`parseCommand` from src/commands.ts
 // (no mailbox, no scenario); one NDJSON row per command and a packed status
-// before/after.
+// before/after. Since 244 this is the **production** surface (`../src/commands.ts`):
+// the probe copy it used to load is retired with the P1 policy.
 // Run: CE_TOKEN=… node --import ./scripts/ts-ext-register.mjs \
 //   packages/bot-client/tests/command-parity.ts --url ws://127.0.0.1:4173 \
 //   --label 140-parity --name parity
@@ -11,7 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { connectBot } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
-import { createCommandHost, parseCommand, type CommandResult, type CommandStatus } from "../probe/commands-prototype.ts";
+import { createCommandHost, parseCommand, type CommandResult, type CommandStatus } from "../src/commands.ts";
 
 const args = new Map<string, string>();
 const argv = process.argv.slice(2);

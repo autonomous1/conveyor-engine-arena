@@ -1,13 +1,13 @@
 # Bot-client probe harness
 
-The live command suite and the prototype surface it runs. Tracked like the drivers
+The live command suite and the one command surface it runs (the fork). Tracked like the drivers
 under `tests/`, but the harness is the one that drives the **proto** fork against a
 live host; its trial table is data, and the prototype is the fork of `src/commands.ts`
 that the coder later integrates (D15/D16).
 
 | File | What it does |
 |---|---|
-| `command-suite.ts` | the 158 per-command, fresh-host suite: `--list` prints the menu from the trial table's `title` (starts nothing); `--test <id>` runs **exactly one** test — one build, one `npm start` host on `--port` (default 4175, auth on), one bot, or `--attach ws://127.0.0.1:4173` uses the operator's **running** host instead (no build, no spawn, never killed; the players present at join are allowed, a new player mid-trial marks the trial INVALID; artifacts say `HOST attach`; a teleport-to-pad that does not land while `snap` is flat aborts the run as `world frozen`, and a closed socket (`rs=3`) during a command fails the trial with `socket:closed` plus `SOCKET closed`, instead of skipping through the remaining trials); `--max-min <n>` caps a suite at n minutes (default 16; a full fresh-host run takes ~18–19, so use 22); a `--suite` on an attached host keeps **one session** for the whole run — one seat, a command host per trial, teleport to the pad before each trial — so the host does not forget the pawn's kit on close and `reload`/`hunt`/`abort` can run, the trial's preconditions and command through `./commands-prototype.ts` (the fork of `src/commands.ts`; a `SURFACE` line prints its sha256 and the harness refuses to import production), a 250 ms `snap`/`processed`/penetration trace, then a verdict and exit 0 (PASS/WARN, or a control that failed as designed) / 1 (FAIL or INVALID after one retry) / 2 (could not start or SKIP); on a **shared** host (`--attach`) a trial that starts off the pad first teleports its **own** pawn to the pad (`TELEPORT …`, qa scope; never another pawn) and records `start_pos`; a trial whose object the bot already holds is skipped (`skip:already-held:<id>`) and one whose object an earlier trial consumed is skipped (`skip:consumed:<id>`) instead of INVALID — `--test` exits 2, `--suite` reports `skip=n` and does not fail on it (use `--passes 1` for an attach suite); `--suite` runs 3 passes of the 14 positives + both controls (44 hosts). Per-trial verdict: result, 15 s hard / 3 s soft stall, ≥5 `replan stuck`, 5 cm penetration, 5 s net freeze, seat, dirty map, arm gate; every building **contact** is logged as `COLLIDE t=… box=… src=… at=…` (one line per episode) and counted in the row's `collision_count`/`collisions` — penetration >5 cm is still the fatal one; artifacts `158-test-<id>-<stamp>.*` / `158-suite-<stamp>.*`; the report is `plan/dsh-tasks/reports/158-test-<id>-<stamp>.md` |
+| `command-suite.ts` | the 158 per-command, fresh-host suite: `--list` prints the menu from the trial table's `title` (starts nothing); `--test <id>` runs **exactly one** test — one build, one `npm start` host on `--port` (default 4175, auth on), one bot, or `--attach ws://127.0.0.1:4173` uses the operator's **running** host instead (no build, no spawn, never killed; the players present at join are allowed, a new player mid-trial marks the trial INVALID; artifacts say `HOST attach`; a teleport-to-pad that does not land while `snap` is flat aborts the run as `world frozen`, and a closed socket (`rs=3`) during a command fails the trial with `socket:closed` plus `SOCKET closed`, instead of skipping through the remaining trials); `--max-min <n>` caps a suite at n minutes (default 16; a full fresh-host run takes ~18–19, so use 22); a `--suite` on an attached host keeps **one session** for the whole run — one seat, a command host per trial, teleport to the pad before each trial — so the host does not forget the pawn's kit on close and `reload`/`hunt`/`abort` can run, the trial's preconditions and command through the fork's `commands.ts` (a `SURFACE` line prints its sha256 and the harness refuses to import production), a 250 ms `snap`/`processed`/penetration trace, then a verdict and exit 0 (PASS/WARN, or a control that failed as designed) / 1 (FAIL or INVALID after one retry) / 2 (could not start or SKIP); on a **shared** host (`--attach`) a trial that starts off the pad first teleports its **own** pawn to the pad (`TELEPORT …`, qa scope; never another pawn) and records `start_pos`; a trial whose object the bot already holds is skipped (`skip:already-held:<id>`) and one whose object an earlier trial consumed is skipped (`skip:consumed:<id>`) instead of INVALID — `--test` exits 2, `--suite` reports `skip=n` and does not fail on it (use `--passes 1` for an attach suite); `--suite` runs 3 passes of the 14 positives + both controls (44 hosts). Per-trial verdict: result, 15 s hard / 3 s soft stall, ≥5 `replan stuck`, 5 cm penetration, 5 s net freeze, seat, dirty map, arm gate; every building **contact** is logged as `COLLIDE t=… box=… src=… at=…` (one line per episode) and counted in the row's `collision_count`/`collisions` — penetration >5 cm is still the fatal one; artifacts `158-test-<id>-<stamp>.*` / `158-suite-<stamp>.*`; the report is `plan/dsh-tasks/reports/158-test-<id>-<stamp>.md` |
 
 ## Tree switch
 
@@ -45,9 +45,8 @@ unchanged by the flag.
 
 `--shell [--seats n]` keeps **n** seats (1..4, default 1) open for a whole
 conversation on one host: one `bot>` prompt, one `createCommandHost` per seat,
-the command module from `--surface proto|probe` (default: `proto` in shell mode
-when `proto/combat.ts` exists, else `probe`; an explicit `--surface probe` runs
-the legacy pinned-pad copy), the plumbing from `--tree src|proto`. Unlike `--test`/`--goto-at`/`--suite`, the sessions are
+the command module from `--surface proto` (the only surface; the pre-P1
+`probe` copy is retired and refused with a message — task 244), the plumbing from `--tree src|proto`. Unlike `--test`/`--goto-at`/`--suite`, the sessions are
 not closed between commands — each pawn keeps its seat, kit, keys and ammo. The
 start lists `SHELL seats=[1,2] selfs=[14,15] players=[14,15]` and one
 `SHELL seat <i> self=… place=… weapon=… keys=…` per seat, then one
@@ -95,10 +94,8 @@ commands (15 s cap) before closing; `abort`/Ctrl-C abort immediately.
 switch, so the first match wins. The only collision is `reload`: the combat `rearm`
 wins and the legacy handler stays reachable as `legacy reload` (`SHELL legacy reload`
 then `name=reload`); `help` prints one row per name plus a `shadowed: reload` line.
-Builtins are never shadowable. The handlers live in the **proto** command surface
-(`proto/commands.ts`), so combat verbs need `--surface proto`; under the default
-`--surface probe` the shell prints `SHELL combat surface=probe unavailable` at start
-and rejects a combat verb with `why=surface-probe`.
+Builtins are never shadowable. The handlers live in the **fork's** command surface
+(`proto/commands.ts`), the only surface (244); combat verbs are always available.
 
 The shell maps text only — the command module validates (`bad-args` comes from
 `parseCommand`). `@outside-ammo` resolves at dispatch time through the suite's

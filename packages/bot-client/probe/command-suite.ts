@@ -30,8 +30,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { connectBot, type BotSession } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
-import { loadSurface, type SurfaceModule } from "./surface.ts";
-import type { CommandHost, CommandResult } from "./commands-prototype.ts";
+import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type CommandResult, type SurfaceModule } from "./surface.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
 
 // --- argv -----------------------------------------------------------------
@@ -88,14 +87,13 @@ const STAMP = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const LOG_DIR = "plan/dsh-tasks/logs";
 /** Each mode owns its artifact basename so one test never overwrites another. */
 const LABEL = args.get("label");
-/** `--surface proto|probe`: the command module the suite dispatches (default probe). */
+/**
+ * `--surface proto` only: the fork's command module is the one surface (244).
+ * The old `probe` copy is retired — it predates the P1 policy and every dispatch
+ * threw `brain policy missing`, so it is refused, never silently selected.
+ */
 const SURFACE_EXPLICIT = args.has("surface");
-// `--shell` defaults to the proto surface when the fork has the combat module:
-// the probe copy is the 158/171 legacy command module (pinned arm pads, no prop
-// selector), and silently running it made `arm` walk to the old outside climb
-// (2026-11-25). An explicit `--surface probe` still runs the legacy copy.
-const SURFACE_NAME = args.get("surface")
-  ?? (MODE === "shell" && existsSync("packages/bot-client/proto/combat.ts") ? "proto" : "probe");
+const SURFACE_NAME = args.get("surface") ?? "proto";
 /** The selected command module; `main` assigns it before any trial runs. */
 let selectedSurface: SurfaceModule | undefined;
 /** The shell's shutdown hook; the process signal handlers route through it. */
@@ -111,8 +109,8 @@ const NDJSON = `${LOG_DIR}/${BASE}.ndjson`;
 const TRACE = `${LOG_DIR}/${BASE}.trace.ndjson`;
 const SUMMARY = `${LOG_DIR}/${BASE}.summary.md`;
 const USAGE =
-  "usage: command-suite.ts --list | --test <id> | --goto-at x,y,z | --shell [--seats 1..4] [--no-build; never builds] | --suite [--port n] [--no-build] [--surface proto|probe]\n" +
-  "  one test = one process: one host, one bot, one verdict; --goto-at = one ad-hoc coordinate (y parsed and ignored); --shell = held-open sessions with a bot> prompt and `<seat> <verb>` lines (help/seats/status/abort/q); --suite = 3 passes of the 15 positives + both controls; --surface = the command module (default probe)";
+  `usage: command-suite.ts --list | --test <id> | --goto-at x,y,z | --shell [--seats 1..4] [--no-build; never builds] | --suite [--port n] [--no-build] [--surface ${SURFACE_USAGE}]\n` +
+  "  one test = one process: one host, one bot, one verdict; --goto-at = one ad-hoc coordinate (y parsed and ignored); --shell = held-open sessions with a bot> prompt and `<seat> <verb>` lines (help/seats/status/abort/q); --suite = 3 passes of the 15 positives + both controls; --surface = the command module (proto, the only surface)";
 /** Per-trial host log so one trial never overwrites another's host output. */
 const hostLogPath = (tag: string): string => `${LOG_DIR}/${MODE === "goto" ? "168" : "158"}-host-${tag.replace(/[/#]/g, "-")}-${STAMP}.log`;
 const SAMPLE_MS = 250;
@@ -1130,14 +1128,14 @@ const SHELL_HELP = [
   "<seat> retrieve <pickup|@outside-ammo> [@place]",
   "<seat> getkey",
   "<seat> projectile [bands] [throws] [seconds]",
-  "<seat> seek-health <crate>         (combat; needs --surface proto)",
-  "<seat> take-cover                  (combat; needs --surface proto)",
-  "<seat> return-fire <pawnId>        (combat; needs --surface proto)",
-  "<seat> retreat <place>             (combat; needs --surface proto)",
+  "<seat> seek-health <crate>         (combat)",
+  "<seat> take-cover                  (combat)",
+  "<seat> return-fire <pawnId>        (combat)",
+  "<seat> retreat <place>             (combat)",
   "<seat> reload                      (combat rearm; legacy: legacy reload)",
   "<seat> survive | defend            (combat goals; defend takes [minutes] [radius] as a posture)",
-  "<seat> regroup <place>            (anchor at 45, not forced; needs --surface proto)",
-  "<seat> assault <pawnId>            (combat goal; needs --surface proto)",
+  "<seat> regroup <place>            (anchor at 45, not forced)",
+  "<seat> assault <pawnId>            (combat goal)",
   "team <id> <verb> [args]          (the probe seats whose pawn is on the host roster's team; needs --tree proto)",
   "help | seats | status [seat] | abort|stop <seat|all> | q/quit/exit | Ctrl-C | Ctrl-D",
 ];
@@ -1276,11 +1274,11 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   mkdirSync(LOG_DIR, { recursive: true });
-  // Validate the surface name before `--list` too: a bad flag never gets to
-  // print a menu and exit 0.
-  if (SURFACE_NAME !== "proto" && SURFACE_NAME !== "probe") {
+  // Validate the surface name before `--list` too: a retired or bad flag never
+  // gets to print a menu, start a host, or open a seat.
+  if (SURFACE_NAME !== "proto") {
     console.error(USAGE);
-    abortSuite(2, `unknown surface: ${SURFACE_NAME} (proto|probe)`);
+    abortSuite(2, retiredSurface(SURFACE_NAME) ?? `unknown surface: ${SURFACE_NAME} (${SURFACE_USAGE})`);
   }
   if (!Number.isInteger(SEATS) || SEATS < 1 || SEATS > 16) {
     console.error(USAGE);
@@ -1380,8 +1378,7 @@ async function main(): Promise<void> {
       record(`HOST attach url=${URL} owner=operator (suite does not spawn or kill it)`);
     }
     record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS} surface=${SURFACE_NAME} tree=${tree}`);
-    if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default: proto when proto/combat.ts exists; --surface probe runs the legacy copy)`);
-    if (SURFACE_NAME !== "proto") record("SHELL surface=probe: combat verbs unavailable, arm/getkey are the legacy pinned-pad handlers (use --surface proto)");
+    if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
     type Seat = { index: number; session: BotSession; cmdHost: CommandHost; world: BotSession["world"]; name: string; closed: boolean };
     const seats = new Map<number, Seat>();
     /** Abort the seat's running command and stop its pawn where it stands. */
@@ -1627,11 +1624,6 @@ async function main(): Promise<void> {
         return;
       }
       if (action.legacy) record(`SHELL legacy ${action.name}`);
-      if (action.combat && SURFACE_NAME !== "proto") {
-        record(`SHELL rejected seat=${seat.index} name=${action.name} why=surface-probe`);
-        record(`SHELL result seat=${seat.index} name=${action.name} ok=0 code=1 why=surface-probe ms=0`);
-        return;
-      }
       if (seat.cmdHost.busy) {
         record(`SHELL rejected seat=${seat.index} name=${action.name} why=busy`);
         record(`SHELL result seat=${seat.index} name=${action.name} ok=0 code=1 why=busy ms=0`);
