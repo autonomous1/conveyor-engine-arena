@@ -17,10 +17,11 @@ DRY=0
 PATCH="plan/dsh-tasks/logs/resync-$(date +%F)-src-to-proto.diff"
 mkdir -p "$(dirname "$PATCH")"
 
-# 1. diff proto → src, then retarget the "b" side at proto so it applies TO proto.
+# 1. diff proto → src, then retarget both header paths at proto so it applies TO proto.
 # `git diff --no-index` exits 1 when the trees differ, which is the expected case.
 if ! git diff --no-index packages/bot-client/proto packages/bot-client/src \
-  | sed -E -e 's#^(diff --git a/packages/bot-client/proto/.* b/)packages/bot-client/src/#\1packages/bot-client/proto/#' \
+  | sed -E -e '/^diff --git /{s#([ab])/packages/bot-client/src/#\1/packages/bot-client/proto/#g}' \
+           -e 's#^--- a/packages/bot-client/src/#--- a/packages/bot-client/proto/#' \
            -e 's#^\+\+\+ b/packages/bot-client/src/#+++ b/packages/bot-client/proto/#' \
   > "$PATCH"; then
   : # differences found — that is the point
