@@ -66,8 +66,14 @@ try {
     console.log(`DRIVER arm-only done weapon=${world.weapon() ?? "none"} ammo=${world.ammo()}`);
     process.exit(0);
   }
-  // Empty args: the parse/handler default is the doctrine's hunt.minutes.
-  const hunt = await host.dispatch({ id: "hunt-noargs", name: "hunt", args: {} });
+  // Empty args by default: the parse/handler default is the doctrine's
+  // hunt.minutes. `--minutes N` is the live A/B's fixed length.
+  const minutes = arg("minutes");
+  const hunt = await host.dispatch({
+    id: "hunt-noargs",
+    name: "hunt",
+    args: minutes === undefined ? {} : { minutes: Number(minutes) },
+  });
   console.log(`DRIVER hunt result ok=${hunt.ok ? 1 : 0} code=${"code" in hunt && hunt.code !== undefined ? hunt.code : "-"} why=${hunt.ok ? "-" : hunt.why} data=${hunt.ok ? JSON.stringify(hunt.data ?? {}) : "-"} ms=${Date.now() - started}`);
   code = hunt.ok ? 0 : 1;
 } finally {

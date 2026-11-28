@@ -18,7 +18,7 @@
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../src/shared/bots/goap.js";
-import { chooseGoal } from "../../../src/shared/bots/goap.js";
+import { chooseGoal, plan } from "../../../src/shared/bots/goap.js";
 import { buildWorldState, STAND, type WorldSnapshot } from "../../../src/shared/bots/state.js";
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { EYE_HEIGHT, INPUT_HZ, moveIntent } from "../../../src/shared/look.js";
@@ -35,10 +35,20 @@ import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
-import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
+import {
+  DEFAULT_DOCTRINE,
+  observeCombat,
+  policyActions,
+  policyFacts,
+  policyGoals,
+  threatWatchKey,
+  type BrainDoctrine,
+  type BrainPolicy,
+  type HpClock,
+  type PolicyObservation,
+} from "./brain-json.js";
 import { hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { nearestCover } from "../../../src/shared/bots/cover.js";
-import { assaultGoal, chooseCombatGoal, combatActions, combatFacts, combatGoals, combatHeuristic, threatWatchKey, type HpClock } from "./combat.js";
 
 const STEP_MS = 1000 / INPUT_HZ;
 const RIDE_SUMMON_MS = 30_000;
@@ -87,6 +97,8 @@ export type BrainOptions = {
   operatorId?: number;
   /** The resolved doctrine; absent = DEFAULT_DOCTRINE (the base-tree constants). */
   doctrine?: BrainDoctrine;
+  /** The policy tier; absent is a contract error at the first plan (P1). */
+  policy?: BrainPolicy;
 };
 
 /**
@@ -250,6 +262,133 @@ export async function claimGoal(
     if (Date.now() >= deadline) return false;
     await delay(100);
   }
+}
+
+/**
+ * The vocabulary input: the live values a fact, a goal priority or an action cost
+ * reads, from the brain file's policy tier (P1).
+ */
+export type VocabularyInput = {
+  clock: HpClock;
+  now: number;
+  target?: number;
+  enemies?: ReadonlySet<number>;
+  ctx?: BotCtx;
+  policy?: BrainPolicy;
+  onNote?: (line: string) => void;
+};
+
+/** The policy is the vocabulary (P1): a brain file without one is a load-time
+ * contract violation by the time a plan runs, so name it here rather than
+ * silently planning with no combat actions. */
+function requirePolicy(input: VocabularyInput): BrainPolicy {
+  if (!input.policy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
+  return input.policy;
+}
+
+/** The observation for one plan build. */
+function observe(input: VocabularyInput, session: BotSession, policy: BrainPolicy): PolicyObservation {
+  void policy;
+  return observeCombat(session, input.clock, input.now, {
+    missionTarget: input.target,
+    enemies: input.enemies,
+    ...(input.ctx ? { ctx: input.ctx } : {}),
+  });
+}
+
+/**
+ * The combat facts for one state build from the policy's `facts`; the state's
+ * mission flags are stamped before the facts evaluate.
+ * @post The policy path sets `missionAssault`/`missionPriority`/`missionDead`
+ *       from the caller's goal before any fact reads them.
+ */
+export function combatFactsFor(session: BotSession, input: VocabularyInput, mission?: Goal): Record<string, Fact> {
+  const policy = requirePolicy(input);
+  const obs = observe(input, session, policy);
+  if (mission) {
+    obs.vars.missionAssault = mission.want.threatDown === true;
+    obs.vars.missionPriority = mission.priority({} as WorldState);
+    obs.vars.missionDead = input.target !== undefined && session.world.healthOf?.(input.target)?.dead === true;
+    obs.vars.missionId = mission.id;
+  }
+  return policyFacts(policy, obs);
+}
+
+/**
+ * The grounded action set for one plan from the policy's action templates.
+ */
+export function combatActionsFor(session: BotSession, input: VocabularyInput): Action<BotCtx>[] {
+  const ctx = input.ctx;
+  if (!ctx) return [];
+  const policy = requirePolicy(input);
+  const obs = observe(input, session, policy);
+  return policyActions(policy, obs, ctx, { target: input.target, onNote: input.onNote });
+}
+
+/**
+ * The goal ladder for one plan from the policy's goals; the mission row is
+ * substituted by `policyGoals`.
+ */
+export function combatGoalsFor(session: BotSession, state: WorldState, mission: Goal | undefined, input: VocabularyInput): Goal[] {
+  const policy = requirePolicy(input);
+  const obs = observe(input, session, policy);
+  if (mission) {
+    obs.vars.missionAssault = mission.want.threatDown === true;
+    obs.vars.missionPriority = mission.priority(state);
+    obs.vars.missionDead = input.target !== undefined && session.world.healthOf?.(input.target)?.dead === true;
+    obs.vars.missionId = mission.id;
+  }
+  return policyGoals(policy, state, mission, obs);
+}
+
+/**
+ * Highest-priority goal that plans, with a per-goal heuristic (moved from
+ * combat.ts with P1 so the policy can delete it).
+ * @post Same ranking and tie rule as `chooseGoal` (priority, then array order);
+ *       `actionsFor` narrows the action set per goal (an assault order plans
+ *       with the combat set alone).
+ */
+export function chooseCombatGoal(
+  state: WorldState,
+  goals: readonly Goal[],
+  actions: readonly Action<BotCtx>[],
+  ctx: BotCtx,
+  optsFor: (goal: Goal) => PlanOptions,
+  actionsFor?: (goal: Goal) => readonly Action<BotCtx>[],
+): Plan | undefined {
+  const ranked = goals
+    .map((g, i) => ({ g, i, p: g.priority(state) }))
+    .filter((r) => r.p > 0 && !satisfies(state, r.g.want))
+    .sort((a, b) => b.p - a.p || a.i - b.i);
+  for (const r of ranked) {
+    const opts = optsFor(r.g);
+    if (opts.deadlineMs !== undefined && opts.now && opts.now() >= opts.deadlineMs) return undefined;
+    const found = plan(state, r.g, (actionsFor ? actionsFor(r.g) : actions) as readonly Action<BotCtx>[], ctx, opts);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * A floor heuristic for a goal, in seconds: the cheapest action whose effect
+ * satisfies the goal (moved from combat.ts with P1).
+ * @post 0 for goals with no satisfying action; the cheapest such cost otherwise.
+ */
+export function combatHeuristic(
+  goal: Goal,
+  actions: readonly Action<BotCtx>[],
+  ctx: BotCtx,
+): (s: WorldState) => number {
+  const relevant = actions.filter((act) => satisfies(act.eff, goal.want));
+  if (relevant.length === 0) return () => 0;
+  return (s) => {
+    let best = Infinity;
+    for (const act of relevant) {
+      const cost = typeof act.cost === "number" ? act.cost : act.cost(s, ctx);
+      if (cost > 0 && cost < best && Number.isFinite(cost)) best = cost;
+    }
+    return Number.isFinite(best) ? best : 0;
+  };
 }
 
 function playerOnSegment(
@@ -934,7 +1073,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // ~100 ms wrong, and a safety replan cannot afford it (162).
     const state: Record<string, Fact> = {
       ...buildWorldState(snapshot(exec?.moving === true)),
-      ...combatFacts(session, hpClock, Date.now(), { missionTarget: missionTarget() ?? undefined, enemies: opts.enemies }),
+      ...combatFactsFor(session, { clock: hpClock, now: Date.now(), target: missionTarget() ?? undefined, enemies: opts.enemies, policy: opts.policy }, goal),
     };
     const self = session.world.self();
     if (stand && resolvedStand && self && Math.hypot(self.x - resolvedStand.x, self.z - resolvedStand.z) <= D.movement.standToleranceM &&
@@ -1838,8 +1977,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         log(`assault: not-a-hostile id=${ordered}`);
         return 2;
       }
-      const ladder = combatGoals(state, goal);
-      const combat = combatActions(session, groundedCtx, { target: missionTarget(), enemies: opts.enemies, onNote: log });
+      const vocab: VocabularyInput = {
+        clock: hpClock, now: Date.now(), target: missionTarget(), enemies: opts.enemies, ctx: groundedCtx, policy: opts.policy, onNote: log,
+      };
+      const ladder = combatGoalsFor(session, state, goal, vocab);
+      const combat = combatActionsFor(session, vocab);
       const planActions = combat.length > 0 ? [...actions, ...combat] : actions;
       log(`plan ladder target=${missionTarget() ?? "-"} combat=${combat.length} goals=${ladder.map((g) => `${g.id}@${g.priority(state)}`).join(",")}`);
       const planDeadline = Math.min(deadline, Date.now() + budgetMs);
