@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "id": "soldier-default",
+  "role": "soldier",
+  "risk": "medium",
+  "doctrine": {
+    "plan": { "replanMs": 5000, "planBudgetMs": 600, "threatPlanBudgetMs": 1500, "coldPlanBudgetMs": 4000 },
+    "pursuit": { "replanMs": 200, "driftM": 1, "windowMs": 400, "leadM": 6 },
+    "attack": {
+      "fireMinM": 12,
+      "fireMaxM": 18,
+      "coverReachM": 0.6,
+      "retreatHp": 25,
+      "retreatThreats": 2,
+      "retreatThreatM": 8,
+      "retreatEscapeM": 18,
+      "retreatMaxMs": 6000
+    },
+    "movement": {
+      "standToleranceM": 0.35,
+      "standGoalY": 0.6,
+      "doorReachM": 1.5,
+      "rideNearM": 0.6,
+      "arrivalM": 0.6,
+      "teamSpreadM": 1.2,
+      "teamQueueM": 2
+    },
+    "executors": {
+      "arm": { "attempts": 8, "missionMs": 60000 },
+      "reload": { "attempts": 6, "missionMs": 90000 },
+      "hunt": { "minutes": 2, "perTargetMs": 60000 },
+      "defend": { "minutes": 2, "radiusM": 30, "holdDriftM": 2, "reStandMaxMs": 30000 },
+      "patrol": { "minutes": 3 },
+      "stand": { "missionMs": 90000 },
+      "walk": { "legMs": 60000 },
+      "projectile": { "throwsMax": 8, "offsetsDeg": [0, 25, -25, 50, -50, 90, -90, 135, -135, 180] }
+    },
+    "predict": { "snapM": 1, "blend": 0.2 }
+  }
+}
