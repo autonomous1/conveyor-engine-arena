@@ -17,9 +17,8 @@
 //   radius, stand/walk ms, projectile throws/offsets) comes from the doctrine,
 //   and a CLI order still overrides it.
 import type { BotSession } from "./connection.js";
-import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
-import { assaultGoal, healGoal, regroupGoal } from "./combat.js";
+import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
 import type { Goal } from "../../../src/shared/bots/goap.js";
 import { hasLineOfSight } from "../../../src/shared/hitscan.js";
@@ -115,8 +114,10 @@ export type DispatchOptions = { onLine?: (line: string) => void; claim?: "goal" 
 export type CreateCommandHostOptions = {
   session: BotSession;
   log: (line: string) => void;
-  /** The resolved doctrine; absent = DEFAULT_DOCTRINE. */
+  /** The resolved doctrine; absent = the brain file's (else DEFAULT_DOCTRINE). */
   doctrine?: BrainDoctrine;
+  /** The policy tier; absent = the brain file's (P1: the vocabulary is JSON). */
+  policy?: BrainPolicy;
 };
 
 /**
@@ -322,8 +323,11 @@ export function reloadVerdict(
 export function createCommandHost(options: CreateCommandHostOptions): CommandHost {
   const session = options.session;
   const log = options.log;
-  // One doctrine per host: an explicit one (the CLI), else the brain file.
-  const doctrine = options.doctrine ?? DEFAULT_DOCTRINE;
+  // One brain per host: an explicit doctrine/policy (the CLI), else the file.
+  const brainFile = resolveBrain(undefined, log);
+  const doctrine = options.doctrine ?? brainFile.doctrine ?? DEFAULT_DOCTRINE;
+  const policy = options.policy ?? brainFile.policy;
+  if (!policy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
   /** The moved bodies call `record(...)`; the host's sink is `log`. */
   const record = log;
   const world = session.world;
@@ -438,6 +442,7 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
     const code = await runMission(session, mission, {
       timeoutMs: ms,
       doctrine,
+      policy,
       onTick: abortTick,
       log: (line) => {
         record(`  ${label} ${line}`);
@@ -505,6 +510,7 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
     const code = await runMission(session, mission, {
       timeoutMs: doctrine.executors.arm.missionMs,
       doctrine,
+      policy,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => record(`  arm ${line}`),
@@ -525,6 +531,7 @@ const runMissionTask = async (missionText: string, label: string, claim?: "goal"
     const code = await runMission(session, mission, {
       timeoutMs: TASK_TIMEOUT_MS,
       doctrine,
+      policy,
       claim,
       operatorId,
       onTick: abortTick,
@@ -619,6 +626,7 @@ const gotoAtHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
     const code = await runMission(session, mission, {
       timeoutMs: TASK_TIMEOUT_MS,
       doctrine,
+      policy,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => {
@@ -676,6 +684,7 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
       const code = await runMission(session, mission, {
         timeoutMs: doctrine.executors.reload.missionMs,
         doctrine,
+        policy,
         claim,
         operatorId,
         onTick: abortTick,
@@ -747,9 +756,10 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
       // an abort: the hunt continues (the next cycle retries).
       const healStarted = Date.now();
       record(`HEAL start hp=${world.health()?.hp ?? "?"}`);
-      const healCode = await runBrain(session, healGoal(), {
+      const healCode = await runBrain(session, policyOrder(policy, "heal"), {
         timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - Date.now())),
         doctrine,
+        policy,
         claim: opts?.claim, operatorId: opts?.operatorId,
         onTick: abortTick,
         log: (line) => record(`  heal ${line}`),
@@ -780,9 +790,10 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
     // `heal` and `defend` pre-empt `assault` at 60, so `underFire`,
     // `hpPressured` and the visible threat decide the next action. The claim
     // stays off (free-for-all: two seats may chase the same pawn).
-    const code = await runBrain(session, assaultGoal(tgt.id), {
+    const code = await runBrain(session, policyOrder(policy, "assault", { target: tgt.id }), {
       timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - Date.now())),
       doctrine,
+      policy,
       claim: false,
       onTick: abortTick,
       log: (line) => {
@@ -839,6 +850,7 @@ const patrolHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
     code = await runMission(session, mission, {
       timeoutMs: minutes * 60_000,
       doctrine,
+      policy,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => {
@@ -875,6 +887,7 @@ const retrieveHandler = async (a: Record<string, unknown>, opts?: DispatchOption
   const code = await runMission(session, mission, {
     timeoutMs: TASK_TIMEOUT_MS,
     doctrine,
+    policy,
     claim: opts?.claim, operatorId: opts?.operatorId,
     onTick: abortTick,
     log: (line) => {
@@ -911,6 +924,7 @@ const getkeyHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions
     const code = await runMission(session, mission, {
       timeoutMs: 45_000,
       doctrine,
+      policy,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => record(`  getkey ${line}`),
@@ -1254,6 +1268,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
     const code = await runMission(session, mission, {
       timeoutMs,
       doctrine,
+      policy,
       log: (l) => record(`  ${label} ${l}`),
       error: (l) => record(`  ${label} ERROR ${l}`),
     });
@@ -1705,6 +1720,7 @@ const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory
     const code = await runBrain(session, { ...goal, priority: () => 100 }, {
       timeoutMs: TASK_TIMEOUT_MS,
       doctrine,
+      policy,
       claim,
       operatorId,
       onTick: abortTick,
@@ -1743,7 +1759,7 @@ const takeCoverHandler = async (_a: Record<string, unknown>, opts?: DispatchOpti
 const returnFireHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const pawnId = Number(a.pawnId);
   if (!Number.isInteger(pawnId) || pawnId <= 0) return { ok: false, code: 1, why: "bad-args" };
-  return runGoalTask(`return-fire ${pawnId}`, assaultGoal(pawnId), opts?.claim, opts?.operatorId);
+  return runGoalTask(`return-fire ${pawnId}`, policyOrder(policy, "assault", { target: pawnId }), opts?.claim, opts?.operatorId);
 };
 
 const retreatHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
@@ -1803,6 +1819,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
       const code = await runAttack(session, nearest.pawn.id, {
         timeoutMs: Math.min(60_000, Math.max(5_000, deadline - Date.now())),
         doctrine,
+        policy,
         onTick: abortTick,
         log: (line) => record(`  defend ${line}`),
         error: (line) => record(`  defend ERROR ${line}`),
@@ -1829,7 +1846,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
 const assaultHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const pawnId = Number(a.pawnId);
   if (!Number.isInteger(pawnId) || pawnId <= 0) return { ok: false, code: 1, why: "bad-args" };
-  return runGoalTask(`assault ${pawnId}`, assaultGoal(pawnId), opts?.claim, opts?.operatorId);
+  return runGoalTask(`assault ${pawnId}`, policyOrder(policy, "assault", { target: pawnId }), opts?.claim, opts?.operatorId);
 };
 
 const regroupHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
@@ -1841,9 +1858,10 @@ const regroupHandler = async (a: Record<string, unknown>, opts?: DispatchOptions
   }
   // Not `runGoalTask`: the order must sit at its ladder priority 45, not 100.
   let lastNoPlan: string | null = null;
-  const code = await runBrain(session, regroupGoal(place), {
+  const code = await runBrain(session, policyOrder(policy, "regroup", { anchor: place }), {
     timeoutMs: TASK_TIMEOUT_MS,
     doctrine,
+    policy,
     claim: opts?.claim, operatorId: opts?.operatorId,
     onTick: abortTick,
     log: (line) => {

@@ -72,11 +72,14 @@ test("load_brain_validates_with_json_paths_and_merges_defaults", () => {
       /doctrine\.attack\.retreatHp/,
       "a wrong type names the JSON path",
     );
-    assert.throws(
-      () => loadBrain(file("policy.json", { v: 1, policy: {} })),
-      /lands in P1/,
-      "P0 rejects the policy tier",
-    );
+    // P1 lands the policy tier: a valid policy loads with the file; the policy
+    // validator (mergePolicy) owns its own errors (test/bot-brain-policy.test.ts).
+    const withPolicy = loadBrain(file("policy.json", {
+      v: 1,
+      doctrine: {},
+      policy: { params: {}, facts: {}, actions: [{ id: "x", exec: "pickup", bind: "healthCrate", cost: 1 }], goals: [], orders: {} },
+    }));
+    assert.deepEqual(withPolicy.policy?.actions.map((action) => action.id), ["x"]);
     assert.throws(
       () => loadBrain(file("version.json", { v: 2 })),
       /v must be 1/,

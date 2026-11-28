@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { runMission } from "./brain.js";
-import { loadBrain, type BrainDoctrine } from "./brain-json.js";
+import { loadBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 
 const DEFAULT_BRAIN_PATH = "brains/soldier-default.json";
 import { BotAuthRejected, BotRejected, connectBot, type BotSession } from "./connection.js";
@@ -198,9 +198,12 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
   }
 
   let doctrine: BrainDoctrine | undefined;
+  let policy: BrainPolicy | undefined;
   if (args.command === "run") {
     try {
-      doctrine = loadBrain(args.brain ?? DEFAULT_BRAIN_PATH, (line) => error(line)).doctrine;
+      const brainFile = loadBrain(args.brain ?? DEFAULT_BRAIN_PATH, (line) => error(line));
+      doctrine = brainFile.doctrine;
+      policy = brainFile.policy;
     } catch (err) {
       error(err instanceof Error ? err.message : String(err));
       return 1;
@@ -246,6 +249,7 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
   const codes = await Promise.all(sessions.map((session) => runMission(session, mission!, {
     timeoutMs,
     doctrine,
+    ...(policy ? { policy } : {}),
     log,
     error,
   })));

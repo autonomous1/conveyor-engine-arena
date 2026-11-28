@@ -28,7 +28,11 @@ const { approachVelocity, MOVE_DT, wishPlanar } = await import("../src/shared/mo
 const { isElevatorShaft, placeAt } = await import("../src/shared/scene-graph.ts");
 const { capsuleOverlapsAabb } = await import("../src/shared/pickups.ts");
 const { loadReferenceArena, referenceText } = await import("./arena-reference.ts");
-const { runMission } = await import("../packages/bot-client/src/brain.ts");
+const { runMission: runMissionRaw } = await import("../packages/bot-client/src/brain.ts");
+const { loadBrain } = await import("../packages/bot-client/src/brain-json.ts");
+const policy = loadBrain("brains/soldier-default.json").policy!;
+const runMission = (session: Parameters<typeof runMissionRaw>[0], mission: Parameters<typeof runMissionRaw>[1], opts: Parameters<typeof runMissionRaw>[2] = {}) =>
+  runMissionRaw(session, mission, { policy, ...opts });
 const { parseMission } = await import("../packages/bot-client/src/missions.ts");
 const { createCommandHost } = await import("../packages/bot-client/src/commands.ts");
 

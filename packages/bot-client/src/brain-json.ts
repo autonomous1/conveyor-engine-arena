@@ -1,16 +1,29 @@
 /**
- * The brain file: the doctrine tier (P0) plus the loader that resolves it.
+ * The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
  */
-// ARCHITECTURE: The doctrine tier of a brain file: executor timers, ranges,
-//   tolerances, handler defaults and the predictor's snap/blend, validated at load
-//   and defaulted to the pre-JSON constants.
+// ARCHITECTURE: The two JSON tiers of a brain file: the doctrine (executor timers,
+//   tolerances, handler defaults, predict snap/blend) and the policy (facts,
+//   action templates, the goal ladder, the verb orders), plus the pure evaluator
+//   and the grounding that expands a policy into the planner's actions/goals.
 // Wiring: cli.ts loads one file and passes the typed object into runMission;
-//   brain.ts/commands.ts/predict.ts read it and never resolve a path themselves.
-// Order: load before the session's first brain call; never at import time.
+//   brain.ts reads the policy through its vocabulary seam; commands.ts uses the
+//   verb orders; predict.ts reads the doctrine's predict tier.
+// Order: load before the session's first brain call; never at import time; the
+//   expressions are validated and compiled once per load.
 // Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
-//   (test: doctrine_defaults_equal_the_constants); an unknown key or a bad type
-//   is a load error naming its JSON path; no process-global mutable doctrine.
+//   (test: doctrine_defaults_equal_the_constants); the evaluator never calls a
+//   function, loops, mutates, or names a TS symbol; a grounding expands fresh
+//   actions and never mutates a template; an unknown key or a bad type is a load
+//   error naming its JSON path; no process-global mutable doctrine or policy.
 import { readFileSync } from "node:fs";
+import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
+import type { BotCtx } from "../../../src/shared/bots/actions.js";
+import { placeOfPickup } from "../../../src/shared/bots/actions.js";
+import { AT, HAS_AMMO, HAS_WEAPON, availFact } from "../../../src/shared/bots/state.js";
+import { hasLineOfSight } from "../../../src/shared/hitscan.js";
+import { EYE_HEIGHT } from "../../../src/shared/look.js";
+import type { BotSession } from "./connection.js";
+import type { PickupPlacement } from "../../../src/shared/pickups.js";
 
 /**
  * The doctrine tier: how long, how far and how patiently the executors act.
@@ -97,13 +110,14 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
   predict: { snapM: 1, blend: 0.2 },
 };
 
-/** A loaded brain file: the identity header plus the doctrine tier (policy is P1). */
-type BrainFile = {
+/** A loaded brain file: the identity header, the doctrine tier and (P1) the policy. */
+export type BrainFile = {
   v: 1;
   id: string;
   role?: string;
   risk?: string;
   doctrine: BrainDoctrine;
+  policy?: BrainPolicy;
 };
 
 function section(raw: unknown, path: string): Record<string, unknown> {
@@ -270,20 +284,755 @@ export function loadBrain(path: string, log?: (line: string) => void): BrainFile
   }
   const obj = section(parsed, "brain");
   for (const key of Object.keys(obj)) {
-    if (["v", "id", "role", "risk", "doctrine"].includes(key)) continue;
-    if (key === "policy") throw new Error(`brain ${path}: unknown key "policy" (lands in P1)`);
+    if (["v", "id", "role", "risk", "doctrine", "policy"].includes(key)) continue;
     throw new Error(`brain ${path}: unknown key "${key}"`);
   }
   if (obj.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(obj.v)}`);
   const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : "brain";
   const doctrine = mergeDoctrine(obj.doctrine);
+  const policy = obj.policy === undefined ? undefined : mergePolicy(obj.policy);
   log?.(`BRAIN file=${path} id=${id}${obj.role === undefined ? "" : ` role=${String(obj.role)}`}${obj.risk === undefined ? "" : ` risk=${String(obj.risk)}`}`);
   log?.(`BRAIN doctrine=${JSON.stringify(doctrine)}`);
+  if (policy) log?.(`BRAIN policy params=${Object.keys(policy.params).length} facts=${Object.keys(policy.facts).length} actions=${policy.actions.length} goals=${policy.goals.map((g) => g.id).join(",")}`);
   return {
     v: 1,
     id,
     ...(typeof obj.role === "string" ? { role: obj.role } : {}),
     ...(typeof obj.risk === "string" ? { risk: obj.risk } : {}),
     doctrine,
+    ...(policy ? { policy } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// P1 — the policy tier: params, facts, action templates, goals and orders.
+// The whitelist is the contract (§5): `var, ==, !=, <, <=, >, >=, and, or, !,
+// if, +, -, *, /, min, max`. No function call, no loop, no mutation.
+// ---------------------------------------------------------------------------
+
+/** One whitelisted expression: a literal, or `{op: args}` with exactly one op. */
+export type PolicyExpr = boolean | number | string | { [op: string]: PolicyExpr | PolicyExpr[] };
+
+/** A template action: code enumerates the binding, the JSON supplies the numbers. */
+export type PolicyAction = {
+  id: string;
+  exec: string;
+  bind: string;
+  pre?: Record<string, boolean | string>;
+  eff?: Record<string, boolean | string>;
+  cost: PolicyExpr;
+  when?: PolicyExpr;
+};
+
+/** One goal row: want is fixed, the priority is an expression of the live state. */
+export type PolicyGoal = {
+  id: string;
+  want: Record<string, boolean | string>;
+  priority: PolicyExpr;
+  /** `mission`: substitute the caller's goal (the assault fix-point lives in code). */
+  insert?: "mission";
+  unless?: PolicyExpr;
+};
+
+/** An operator verb goal (`assault`/`heal`/`regroup`): id/want with `$vars`. */
+export type PolicyOrder = { id: string; want: Record<string, boolean | string>; priority: number };
+
+/** The policy tier of one brain file. */
+export type BrainPolicy = {
+  params: Record<string, number>;
+  facts: Record<string, PolicyExpr>;
+  actions: PolicyAction[];
+  goals: PolicyGoal[];
+  orders: Record<string, PolicyOrder>;
+};
+
+/** The executor kinds a policy action may name (the brain's STEP_BINDERS). */
+export const POLICY_EXECUTORS = [
+  "goTo", "standAt", "ride", "rideTo", "goToDoor", "unlock", "pickup",
+  "seekHealth", "reload", "takeCover", "retreat", "returnFire",
+] as const;
+
+/** The binding slots the grounding code implements (code enumerates, JSON names). */
+export const POLICY_BINDINGS = ["healthCrate", "ammoCrate", "threat", "threatOrdered", "named", "cover", "retreat"] as const;
+
+/** The observation vars a policy expression may read (the observation contract). */
+export const POLICY_OBSERVATIONS = [
+  "hp", "sinceHitMs", "threats8", "threats12", "threatVisible", "threatD", "threatGone",
+  "targetPresent", "targetLos", "targetDead", "namedPresent", "namedIsThreat",
+  "missionAssault", "missionPriority", "missionDead", "missionId", "targetIsThreat",
+  "weapon", "ammo", "healthCrate", "inCover", "routeM",
+] as const;
+
+const MAX_DEPTH = 8;
+const MAX_NODES = 64;
+const NUMERIC_OPS = new Set(["+", "-", "*", "/", "min", "max"]);
+const BOOLEAN_OPS = new Set(["and", "or", "!"]);
+const COMPARE_OPS = new Set(["==", "!=", "<", "<=", ">", ">="]);
+const ALL_OPS = new Set(["var", "if", ...NUMERIC_OPS, ...BOOLEAN_OPS, ...COMPARE_OPS]);
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function lookup(env: Record<string, unknown>, name: string): unknown {
+  let cur: unknown = env;
+  for (const part of name.split(".")) {
+    if (!isObject(cur)) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+/**
+ * Evaluate one validated expression.
+ * @pre The expression passed `checkExpr` at load; a runtime failure here is a bug
+ *      (the planner would call it), so it throws with the offending op.
+ * @why A pure tree-walk over the validated AST (no eval/Function, no loop op):
+ *      the policy is checked once per load, then its priorities/costs run inside
+ *      the planner's heuristic, where parsing JSON or compiling code would be a
+ *      per-tick cost.
+ */
+export function evaluate(expr: PolicyExpr, env: Record<string, unknown>): unknown {
+  if (typeof expr !== "object" || expr === null) return expr;
+  const ops = Object.keys(expr);
+  if (ops.length !== 1) throw new Error(`policy expression must have one operator, got ${ops.length}`);
+  const op = ops[0]!;
+  const raw = (expr as Record<string, unknown>)[op];
+  const args = Array.isArray(raw) ? (raw as PolicyExpr[]) : [raw as PolicyExpr];
+  const val = (e: PolicyExpr): unknown => evaluate(e, env);
+  const num = (e: PolicyExpr): number => {
+    const v = val(e);
+    // Literals are validated finite at load; an observation may be Infinity
+    // (`sinceHitMs` with no hit yet, `routeM` for an unreachable point) and the
+    // cost arithmetic must carry it exactly as the old code did.
+    if (typeof v !== "number") throw new Error(`policy ${op}: expected a number, got ${JSON.stringify(v)}`);
+    return v;
+  };
+  const bool = (e: PolicyExpr): boolean => val(e) === true;
+  switch (op) {
+    case "var":
+      if (typeof raw !== "string") throw new Error("policy var: name expected");
+      return lookup(env, raw);
+    case "!":
+      return !bool(args[0]!);
+    case "and":
+      return args.every(bool);
+    case "or":
+      return args.some(bool);
+    case "if":
+      return bool(args[0]!) ? val(args[1]!) : val(args[2]!);
+    case "==":
+      return val(args[0]!) === val(args[1]!);
+    case "!=":
+      return val(args[0]!) !== val(args[1]!);
+    case "<":
+      return num(args[0]!) < num(args[1]!);
+    case "<=":
+      return num(args[0]!) <= num(args[1]!);
+    case ">":
+      return num(args[0]!) > num(args[1]!);
+    case ">=":
+      return num(args[0]!) >= num(args[1]!);
+    case "+":
+      return args.reduce<number>((acc, e) => acc + num(e), 0);
+    case "-":
+      return args.length === 1 ? -num(args[0]!) : args.slice(1).reduce<number>((acc, e) => acc - num(e), num(args[0]!));
+    case "*":
+      return args.reduce<number>((acc, e) => acc * num(e), 1);
+    case "/": {
+      let acc = num(args[0]!);
+      for (const e of args.slice(1)) acc /= num(e);
+      return acc;
+    }
+    case "min":
+      return Math.min(...args.map(num));
+    case "max":
+      return Math.max(...args.map(num));
+    default:
+      throw new Error(`policy: unknown operator "${op}"`);
+  }
+}
+
+type ExprType = "bool" | "number" | "any";
+
+/**
+ * Validate one expression at load: whitelist, depth, node count, finite literals,
+ * known vars, and operand types the evaluator relies on.
+ * @post Throws with `brain <path>` for every rejection; returns the expression type.
+ */
+function checkExpr(
+  raw: unknown,
+  path: string,
+  scope: { params: ReadonlySet<string>; facts: ReadonlySet<string>; allowSlots: boolean },
+  depth = 0,
+  counter = { nodes: 0 },
+): ExprType {
+  counter.nodes += 1;
+  if (counter.nodes > MAX_NODES) throw new Error(`brain ${path}: expression exceeds ${MAX_NODES} nodes`);
+  if (depth > MAX_DEPTH) throw new Error(`brain ${path}: expression depth exceeds ${MAX_DEPTH}`);
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) throw new Error(`brain ${path}: non-finite literal ${raw}`);
+    return "number";
+  }
+  if (typeof raw === "boolean") return "bool";
+  if (typeof raw === "string") {
+    if (scope.allowSlots && raw.startsWith("$")) return "any";
+    throw new Error(`brain ${path}: bare string ${JSON.stringify(raw)} (only "$slot" refs are allowed)`);
+  }
+  if (!isObject(raw)) throw new Error(`brain ${path}: expected an expression, got ${JSON.stringify(raw)}`);
+  const ops = Object.keys(raw);
+  if (ops.length !== 1) throw new Error(`brain ${path}: one operator per expression, got ${ops.length}`);
+  const op = ops[0]!;
+  if (!ALL_OPS.has(op)) throw new Error(`brain ${path}: unknown operator "${op}"`);
+  const argRaw = raw[op];
+  const args = Array.isArray(argRaw) ? argRaw : [argRaw];
+  const check = (e: unknown, d: number): ExprType => checkExpr(e, path, scope, d, counter);
+  if (op === "var") {
+    if (typeof argRaw !== "string") throw new Error(`brain ${path}: var needs a name`);
+    if (argRaw.startsWith("p.")) {
+      if (!scope.params.has(argRaw.slice(2))) throw new Error(`brain ${path}: unknown param "${argRaw}"`);
+      return "number";
+    }
+    if (scope.facts.has(argRaw)) return "bool";
+    if ((POLICY_OBSERVATIONS as readonly string[]).includes(argRaw)) {
+      if (["hp", "sinceHitMs", "threats8", "threats12", "threatD", "missionPriority", "routeM"].includes(argRaw)) return "number";
+      return argRaw === "missionId" ? "any" : "bool";
+    }
+    throw new Error(`brain ${path}: unknown var "${argRaw}" (namespace: p.<param>, a fact, or POLICY_OBSERVATIONS)`);
+  }
+  if (op === "if") {
+    if (args.length !== 3) throw new Error(`brain ${path}: if needs 3 args`);
+    const cond = check(args[0], depth + 1);
+    if (cond !== "bool") throw new Error(`brain ${path}: if condition must be a boolean`);
+    check(args[1], depth + 1);
+    check(args[2], depth + 1);
+    return "any";
+  }
+  if (BOOLEAN_OPS.has(op)) {
+    for (const e of args) if (check(e, depth + 1) !== "bool") throw new Error(`brain ${path}: ${op} operands must be booleans`);
+    return "bool";
+  }
+  if (NUMERIC_OPS.has(op)) {
+    // "any" comes from `if` (both branches checked); a bool operand is the error.
+    for (const e of args) if (check(e, depth + 1) === "bool") throw new Error(`brain ${path}: ${op} operands must be numbers`);
+    return "number";
+  }
+  if (COMPARE_OPS.has(op)) {
+    if (args.length !== 2) throw new Error(`brain ${path}: ${op} needs 2 args`);
+    const literal = (e: unknown): ExprType => (typeof e === "string" ? "any" : check(e, depth + 1));
+    const a = literal(args[0]);
+    const b = literal(args[1]);
+    if ((a === "number" && b === "bool") || (a === "bool" && b === "number")) throw new Error(`brain ${path}: ${op} compares a number with a boolean`);
+    return "bool";
+  }
+  throw new Error(`brain ${path}: unknown operator "${op}"`);
+}
+
+function checkNumber(raw: unknown, path: string, scope: Parameters<typeof checkExpr>[2]): void {
+  // `if` is statically "any": both branches are checked, so bool here is the
+  // only impossible shape for a value expression.
+  if (checkExpr(raw, path, scope) === "bool") throw new Error(`brain ${path}: expected a number expression`);
+}
+
+/**
+ * Merge and validate one `policy` object against the core fact set and the
+ * executors/bindings the grounding code implements.
+ * @post Throws with the JSON path on an unknown key/op/var/exec/bind, a depth or
+ *       node overflow, a non-finite literal, or a goal fact no action produces.
+ */
+export function mergePolicy(raw: unknown): BrainPolicy {
+  const pol = section(raw, "policy");
+  only(pol, ["params", "facts", "actions", "goals", "orders"], "policy");
+  const paramsRaw = section(pol.params, "policy.params");
+  const params: Record<string, number> = {};
+  for (const [key, value] of Object.entries(paramsRaw)) {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`brain policy.params.${key}: expected a finite number`);
+    params[key] = value;
+  }
+  const facts: Record<string, PolicyExpr> = {};
+  const factNames = new Set<string>();
+  const scopeFacts = (): ReadonlySet<string> => factNames;
+  const scope = { params: new Set(Object.keys(params)), facts: new Set(factNames), allowSlots: false };
+  const factsRaw = section(pol.facts, "policy.facts");
+  for (const [name, expr] of Object.entries(factsRaw)) {
+    const sc = { ...scope, facts: scopeFacts() };
+    if (checkExpr(expr, `policy.facts.${name}`, sc) !== "bool") throw new Error(`brain policy.facts.${name}: a fact must be a boolean expression`);
+    facts[name] = expr as PolicyExpr;
+    factNames.add(name);
+  }
+  // Cost/priority/when expressions may read the facts, so they get the final set.
+  const fullScope = { params: scope.params, facts: new Set(factNames), allowSlots: false };
+  const coreFacts = new Set<string>([...factNames, HAS_WEAPON, HAS_AMMO, AT]);
+  const effFacts = new Set<string>(factNames);
+  const actionsRaw = pol.actions;
+  if (!Array.isArray(actionsRaw)) throw new Error("brain policy.actions: expected an array");
+  const actions: PolicyAction[] = [];
+  actionsRaw.forEach((row, i) => {
+    const path = `policy.actions[${i}]`;
+    const a = section(row, path);
+    only(a, ["id", "exec", "bind", "pre", "eff", "cost", "when"], path);
+    if (typeof a.id !== "string" || a.id.length === 0) throw new Error(`brain ${path}.id: expected a name`);
+    if (typeof a.exec !== "string" || !(POLICY_EXECUTORS as readonly string[]).includes(a.exec)) {
+      throw new Error(`brain ${path}.exec: unknown executor ${JSON.stringify(a.exec)}`);
+    }
+    if (typeof a.bind !== "string" || !(POLICY_BINDINGS as readonly string[]).includes(a.bind)) {
+      throw new Error(`brain ${path}.bind: unknown binding ${JSON.stringify(a.bind)}`);
+    }
+    const slot = { ...fullScope, allowSlots: true };
+    const pre = section(a.pre, `${path}.pre`);
+    for (const [key, value] of Object.entries(pre)) {
+      const expect = key === "avail" ? "any" : "bool";
+      const t = checkExpr(value, `${path}.pre.${key}`, slot);
+      if (expect === "bool" && t !== "bool" && !(typeof value === "string" && value.startsWith("$"))) {
+        throw new Error(`brain ${path}.pre.${key}: expected a boolean or "$slot"`);
+      }
+      void t;
+    }
+    const eff = section(a.eff, `${path}.eff`);
+    for (const [key, value] of Object.entries(eff)) {
+      checkExpr(value, `${path}.eff.${key}`, slot);
+      if (key === "used") continue;
+      if (key === "avail") continue;
+      effFacts.add(key);
+    }
+    checkNumber(a.cost, `${path}.cost`, fullScope);
+    if (a.when !== undefined && checkExpr(a.when, `${path}.when`, fullScope) !== "bool") throw new Error(`brain ${path}.when: expected a boolean expression`);
+    actions.push({
+      id: a.id,
+      exec: a.exec,
+      bind: a.bind,
+      ...(a.pre === undefined ? {} : { pre: pre as Record<string, boolean | string> }),
+      ...(a.eff === undefined ? {} : { eff: eff as Record<string, boolean | string> }),
+      cost: a.cost as PolicyExpr,
+      ...(a.when === undefined ? {} : { when: a.when as PolicyExpr }),
+    });
+  });
+  const goalsRaw = pol.goals;
+  if (!Array.isArray(goalsRaw)) throw new Error("brain policy.goals: expected an array");
+  const goals: PolicyGoal[] = [];
+  goalsRaw.forEach((row, i) => {
+    const path = `policy.goals[${i}]`;
+    const g = section(row, path);
+    only(g, ["id", "want", "priority", "insert", "unless"], path);
+    if (typeof g.id !== "string" || g.id.length === 0) throw new Error(`brain ${path}.id: expected a name`);
+    const want = section(g.want, `${path}.want`);
+    for (const [key, value] of Object.entries(want)) {
+      if (value !== true) throw new Error(`brain ${path}.want.${key}: only true is allowed (a goal wants a fact)`);
+      if (!coreFacts.has(key) && !effFacts.has(key)) throw new Error(`brain ${path}.want.${key}: no fact or effect produces it`);
+    }
+    checkNumber(g.priority, `${path}.priority`, fullScope);
+    if (g.insert !== undefined && g.insert !== "mission") throw new Error(`brain ${path}.insert: only "mission"`);
+    if (g.unless !== undefined && checkExpr(g.unless, `${path}.unless`, fullScope) !== "bool") throw new Error(`brain ${path}.unless: expected a boolean expression`);
+    goals.push({
+      id: g.id,
+      want: want as Record<string, boolean | string>,
+      priority: g.priority as PolicyExpr,
+      ...(g.insert === undefined ? {} : { insert: g.insert }),
+      ...(g.unless === undefined ? {} : { unless: g.unless as PolicyExpr }),
+    });
+  });
+  const ordersRaw = section(pol.orders, "policy.orders");
+  const orders: Record<string, PolicyOrder> = {};
+  for (const [name, row] of Object.entries(ordersRaw)) {
+    const path = `policy.orders.${name}`;
+    const o = section(row, path);
+    only(o, ["id", "want", "priority"], path);
+    if (typeof o.id !== "string" || o.id.length === 0) throw new Error(`brain ${path}.id: expected a pattern`);
+    const want = section(o.want, `${path}.want`);
+    for (const [key, value] of Object.entries(want)) {
+      if (typeof value !== "boolean" && typeof value !== "string") throw new Error(`brain ${path}.want.${key}: expected a boolean or "$slot"`);
+    }
+    if (typeof o.priority !== "number" || !Number.isFinite(o.priority)) throw new Error(`brain ${path}.priority: expected a finite number`);
+    orders[name] = { id: o.id, want: want as Record<string, boolean | string>, priority: o.priority };
+  }
+  return { params, facts, actions, goals, orders };
+}
+
+// ---- the observation: the live values the policy expressions read ----------
+
+/** One crate binding: id, place, straight-line distance (the route is per state). */
+export type CrateObs = { id: string; place: string; straight: number };
+
+/** The bindings the grounding code enumerates for one plan build. */
+export type PolicyObservation = {
+  vars: Record<string, unknown>;
+  healthCrates: CrateObs[];
+  ammoCrates: CrateObs[];
+  threat?: { id: number; x: number; y: number; z: number };
+  named?: { id: number; x: number; y: number; z: number };
+  cover?: { x: number; y: number; z: number; place: string };
+  away?: { x: number; y: number; z: number; place: string };
+};
+
+/** The caller-owned hp clock: `at` is set when a health frame drops hp. */
+export type HpClock = { hp: number; at: number };
+
+/** Hostile pawns: the interim team rule (players friendly, NPCs enemy; `enemies` declares). */
+export function hostiles(
+  session: BotSession,
+  enemies?: ReadonlySet<number>,
+): Array<{ id: number; x: number; y: number; z: number }> {
+  const players = session.world.playerIds?.() ?? new Set<number>();
+  return session.world.others().filter((pawn) => {
+    if (session.world.healthOf?.(pawn.id)?.dead === true) return false;
+    if (players.has(pawn.id)) return enemies?.has(pawn.id) === true;
+    return true;
+  });
+}
+
+/** Hostiles inside `meters` with line of sight from the eye (the threat ring). */
+export function threatCount(session: BotSession, meters: number, enemies?: ReadonlySet<number>): number {
+  const self = session.world.self();
+  if (!self) return 0;
+  const boxes = session.world.aabbs ?? [];
+  const eye = { x: self.x, y: self.y + EYE_HEIGHT, z: self.z };
+  let n = 0;
+  for (const pawn of hostiles(session, enemies)) {
+    if (Math.hypot(pawn.x - self.x, pawn.z - self.z) > meters) continue;
+    if (!hasLineOfSight(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z }, boxes)) continue;
+    n += 1;
+  }
+  return n;
+}
+
+/** The nearest hostile with line of sight from the eye, inside `meters`. */
+export function visibleThreat(
+  session: BotSession,
+  enemies?: ReadonlySet<number>,
+  meters = 30,
+): { id: number; x: number; y: number; z: number } | undefined {
+  const self = session.world.self();
+  const boxes = session.world.aabbs ?? [];
+  if (!self) return undefined;
+  const eye = { x: self.x, y: self.y + EYE_HEIGHT, z: self.z };
+  let best: { id: number; x: number; y: number; z: number } | undefined;
+  let bestD = meters;
+  for (const pawn of hostiles(session, enemies)) {
+    const d = Math.hypot(pawn.x - self.x, pawn.z - self.z);
+    if (d > bestD) continue;
+    const target = { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z };
+    if (!hasLineOfSight(eye, target, boxes)) continue;
+    best = pawn;
+    bestD = d;
+  }
+  return best;
+}
+
+/** The watch key for the visible threat: id + its 2 m-rounded pose. */
+export function threatWatchKey(session: BotSession, enemies?: ReadonlySet<number>): string {
+  const threat = visibleThreat(session, enemies);
+  return threat ? `${threat.id}:${Math.round(threat.x / 2)}:${Math.round(threat.z / 2)}` : "-";
+}
+
+/** The last visible threat per session (the live `threatGone`). */
+const lastThreatBySession = new WeakMap<BotSession, number>();
+
+/**
+ * Observe one session for the policy: the vars, the crate bindings, and the
+ * threat/target/cover/away poses.
+ * @post Pure (one WeakMap write for `threatGone`); the crate routes are ranked by
+ *       `ctx.routeCost` when `ctx` is given, straight-line otherwise.
+ */
+export function observeCombat(
+  session: BotSession,
+  clock: HpClock,
+  now: number,
+  opts: { missionTarget?: number; enemies?: ReadonlySet<number>; ctx?: BotCtx },
+): PolicyObservation {
+  const self = session.world.self();
+  const health = session.world.health?.();
+  const hp = health?.hp ?? clock.hp;
+  const threats8 = threatCount(session, 8, opts.enemies);
+  const threats12 = threatCount(session, 12, opts.enemies);
+  const threat = visibleThreat(session, opts.enemies);
+  const boxes = session.world.aabbs ?? [];
+  const eye = self ? { x: self.x, y: self.y + EYE_HEIGHT, z: self.z } : undefined;
+  const available = new Set(session.world.pickups());
+  const graph = session.world.sceneGraph();
+  const healthCrates: CrateObs[] = [];
+  const ammoCrates: CrateObs[] = [];
+  const crateRows = (kind: "health" | "ammo"): CrateObs[] => {
+    const me = self;
+    return session.world.pickupPlacements()
+      .filter((item) => item.kind === kind && available.has(item.id))
+      .map((item) => {
+        const x = (item.minX + item.maxX) / 2;
+        const z = (item.minZ + item.maxZ) / 2;
+        const place = graph ? placeOfPickup(graph, item) : "";
+        const straight = me ? Math.hypot(x - me.x, z - me.z) : 0;
+        let d = straight;
+        if (me && place && opts.ctx) {
+          const at = session.world.placeOf(me)?.id ?? "";
+          const route = opts.ctx.routeCost(at, place, { at } as WorldState);
+          d = Number.isFinite(route) ? route : straight + 10_000;
+        }
+        return { id: item.id, place, straight, d };
+      })
+      .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
+      .slice(0, 6)
+      .map(({ id, place, straight }) => ({ id, place, straight }));
+  };
+  healthCrates.push(...crateRows("health"));
+  ammoCrates.push(...crateRows("ammo"));
+  const missionPawn = opts.missionTarget !== undefined
+    ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
+    : undefined;
+  const target = threat ?? missionPawn;
+  const targetLos = !!(target && eye && hasLineOfSight(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z }, boxes));
+  const targetDead = !!(target && session.world.healthOf?.(target.id)?.dead === true);
+  const lastThreatId = lastThreatBySession.get(session);
+  if (threat) lastThreatBySession.set(session, threat.id);
+  const trackedThreatId = threat ? threat.id : lastThreatId;
+  const threatGone = trackedThreatId !== undefined && !hostiles(session, opts.enemies).some((pawn) => pawn.id === trackedThreatId);
+  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, boxes) : undefined;
+  const away = self && graph && threat ? awayPoint(session, threat) : undefined;
+  const placeOf = (p: { x: number; y: number; z: number }): string => (graph ? session.world.placeOf(p)?.id ?? "" : "");
+  const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
+    ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
+    : undefined;
+  return {
+    vars: {
+      hp,
+      sinceHitMs: now - clock.at,
+      threats8,
+      threats12,
+      threatVisible: !!threat,
+      threatD: threat && self ? Math.hypot(threat.x - self.x, threat.z - self.z) : Infinity,
+      threatGone,
+      targetPresent: !!target,
+      targetLos,
+      targetDead,
+      namedPresent: named !== undefined,
+      namedIsThreat: named !== undefined && named.id === threat?.id,
+      missionAssault: false,
+      missionPriority: 0,
+      missionDead: false,
+      missionId: "",
+      weapon: (session.world.weapon() ?? "").length > 0,
+      ammo: session.world.ammo() > 0,
+      healthCrate: healthCrates.length > 0,
+      inCover: false,
+    },
+    healthCrates,
+    ammoCrates,
+    ...(threat ? { threat } : {}),
+    ...(named ? { named } : {}),
+    ...(cover ? { cover: { ...cover, place: placeOf(cover) } } : {}),
+    ...(away ? { away: { ...away, place: placeOf(away) } } : {}),
+  };
+}
+
+/** The nearest point that breaks the threat's sight line, sampled on the floor. */
+function nearestCoverPoint(
+  session: BotSession,
+  threat: { x: number; y: number; z: number },
+  eye: { x: number; y: number; z: number },
+  threatEye: { x: number; y: number; z: number },
+  boxes: Parameters<typeof hasLineOfSight>[2],
+): { x: number; y: number; z: number } | undefined {
+  const self = session.world.self();
+  if (!self) return undefined;
+  let best: { x: number; y: number; z: number } | undefined;
+  let bestD = 12;
+  for (let step = 0; step < 16; step += 1) {
+    const angle = (step / 16) * Math.PI * 2;
+    for (const dist of [2, 4, 6, 8, 10]) {
+      const point = { x: self.x + Math.sin(angle) * dist, y: self.y, z: self.z + Math.cos(angle) * dist };
+      const d = Math.hypot(point.x - self.x, point.z - self.z);
+      if (d >= bestD) continue;
+      if (!session.world.placeOf(point)) continue;
+      if (hasLineOfSight({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye, boxes)) continue;
+      best = point;
+      bestD = d;
+      break;
+    }
+  }
+  return best;
+}
+
+/** A point twice as far from the threat as the bot is, clamped to this place. */
+function awayPoint(session: BotSession, threat: { x: number; y: number; z: number }): { x: number; y: number; z: number } | undefined {
+  const self = session.world.self();
+  if (!self) return undefined;
+  const dx = self.x - threat.x;
+  const dz = self.z - threat.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.1) return undefined;
+  const point = { x: self.x + (dx / d) * 8, y: self.y, z: self.z + (dz / d) * 8 };
+  return session.world.placeOf(point) ? point : { x: self.x + (dx / d) * 4, y: self.y, z: self.z + (dz / d) * 4 };
+}
+
+// ---- the grounding ---------------------------------------------------------
+
+/** The env a fact expression sees: params, the observation vars, and prior facts. */
+function baseEnv(policy: BrainPolicy, obs: PolicyObservation, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { p: policy.params, ...obs.vars, ...extra };
+}
+
+/** Evaluate the policy's facts in order; a fact may read the facts above it. */
+export function policyFacts(policy: BrainPolicy, obs: PolicyObservation): Record<string, Fact> {
+  const facts: Record<string, Fact> = {};
+  const env: Record<string, unknown> = baseEnv(policy, obs);
+  for (const [name, expr] of Object.entries(policy.facts)) {
+    const value = evaluate(expr, env) === true;
+    if (value) facts[name] = true;
+    env[name] = value;
+  }
+  return facts;
+}
+
+/** One grounding of a binding: the entity, its executor id, and its route. */
+type Grounding = {
+  id: string;
+  ref: Record<string, unknown>;
+  place?: string;
+  slot: "crate" | "strict" | "fire";
+};
+
+/** The grounded id spelling is the executor's contract; the JSON names the template. */
+function groundingId(template: PolicyAction, g: Grounding): string {
+  if (template.exec === "seekHealth") return `seekHealth:${g.id}`;
+  if (template.exec === "reload") return `reload:${g.id}`;
+  if (template.exec === "returnFire") return `returnFire:${g.id}`;
+  if (template.exec === "takeCover") return `takeCover:${g.id}`;
+  if (template.exec === "retreat") return `retreat:${g.id}`;
+  return `${template.exec}:${g.id}`;
+}
+
+function groundings(template: PolicyAction, obs: PolicyObservation): Grounding[] {
+  switch (template.bind) {
+    case "healthCrate":
+      return obs.healthCrates.map((c) => ({ id: c.id, ref: { id: c.id, crate: c.id, place: c.place }, place: c.place, slot: "crate" }));
+    case "ammoCrate":
+      return obs.ammoCrates.map((c) => ({ id: c.id, ref: { id: c.id, crate: c.id, place: c.place }, place: c.place, slot: "crate" }));
+    case "threat":
+    case "threatOrdered":
+      return obs.threat ? [{ id: String(obs.threat.id), ref: { id: obs.threat.id, threat: obs.threat }, slot: "fire" }] : [];
+    case "named":
+      return obs.named ? [{ id: String(obs.named.id), ref: { id: obs.named.id, threat: obs.named }, slot: "fire" }] : [];
+    case "cover": {
+      if (!obs.cover) return [];
+      const key = `${obs.cover.x.toFixed(1)},${obs.cover.z.toFixed(1)}`;
+      return [{ id: key, ref: { id: key, point: obs.cover, place: obs.cover.place }, place: obs.cover.place, slot: "strict" }];
+    }
+    case "retreat": {
+      if (!obs.away) return [];
+      const key = `${obs.away.x.toFixed(1)},${obs.away.z.toFixed(1)}`;
+      return [{ id: key, ref: { id: key, point: obs.away, place: obs.away.place }, place: obs.away.place, slot: "strict" }];
+    }
+    default:
+      return [];
+  }
+}
+
+const routeOf = (slot: Grounding["slot"], place: string | undefined, s: WorldState, ctx: BotCtx): number => {
+  if (!place) return Infinity;
+  const m = ctx.routeCost(String(s.at), place, s);
+  if (slot === "crate") return Number.isFinite(m) && m >= 0 ? m : Infinity;
+  return m > 0 && Number.isFinite(m) ? m : Infinity;
+};
+
+/**
+ * Ground the policy's action templates against one observation.
+ * @post The order is the template order, then each binding's own order (the
+ *       combat vocabulary's exact action-set order); every action is fresh and
+ *       the templates are never mutated; costs re-read the state.
+ * @invariant Expanding the same policy + observation twice yields the same
+ *            action ids and costs (test: policy_grounds_the_same_actions).
+ */
+export function policyActions(policy: BrainPolicy, obs: PolicyObservation, ctx: BotCtx, opts: { target?: number; onNote?: (line: string) => void } = {}): Action<BotCtx>[] {
+  const actions: Action<BotCtx>[] = [];
+  const targetIsThreat = opts.target !== undefined && opts.target === obs.threat?.id;
+  for (const template of policy.actions) {
+    if (template.when && evaluate(template.when, baseEnv(policy, obs, { targetIsThreat })) !== true) continue;
+    for (const g of groundings(template, obs)) {
+      const env = baseEnv(policy, obs, { ...g.ref });
+      const pre: Record<string, Fact> = {};
+      for (const [key, value] of Object.entries(template.pre ?? {})) {
+        if (key === "avail") {
+          const id = String(value).startsWith("$") ? String(g.ref[String(value).slice(1)]) : String(value);
+          pre[availFact(id)] = true;
+          continue;
+        }
+        pre[key] = typeof value === "string" && value.startsWith("$") ? (g.ref[value.slice(1)] as string) : value;
+      }
+      const eff: Record<string, Fact> = {};
+      for (const [key, value] of Object.entries(template.eff ?? {})) {
+        if (key === "used") {
+          const id = String(value).startsWith("$") ? String(g.ref[String(value).slice(1)]) : String(value);
+          eff[availFact(id)] = false;
+          continue;
+        }
+        eff[key] = typeof value === "string" && value.startsWith("$") ? (g.ref[value.slice(1)] as string | number) : value;
+      }
+      const cost = (s: WorldState, c: BotCtx): number => {
+        const routeM = routeOf(g.slot, g.place, s, c);
+        return Number(evaluate(template.cost, { ...baseEnv(policy, obs), ...s, routeM, targetIsThreat }));
+      };
+      actions.push({
+        id: groundingId(template, g),
+        pre,
+        eff,
+        usable: (s, c) => (g.slot === "fire" ? true : Number.isFinite(routeOf(g.slot, g.place, s, c))),
+        cost,
+      });
+    }
+  }
+  return actions;
+}
+
+/**
+ * The policy ladder for one state: every goal row, with the caller's mission
+ * substituted at the `insert: "mission"` row (the assault priority is 60).
+ */
+export function policyGoals(policy: BrainPolicy, state: WorldState, mission: Goal | undefined, obs: PolicyObservation): Goal[] {
+  const goals: Goal[] = [];
+  const env = baseEnv(policy, obs, { ...state });
+  for (const row of policy.goals) {
+    if (row.insert === "mission") {
+      if (!mission) continue;
+      if (row.unless && evaluate(row.unless, { ...env, missionId: mission.id }) === true) continue;
+      goals.push({
+        ...mission,
+        priority: (s) => Number(evaluate(row.priority, { ...env, ...s, missionId: mission.id, missionPriority: mission.priority(s) })) || 0,
+      });
+      continue;
+    }
+    goals.push({ id: row.id, want: row.want, priority: (s) => Number(evaluate(row.priority, { ...env, ...s })) || 0 });
+  }
+  return goals;
+}
+
+/**
+ * One operator verb goal (`assault`/`heal`/`regroup`) from the policy's `orders`.
+ * @post The `$vars` in the id/want are substituted; an unknown name throws.
+ */
+export function policyOrder(policy: BrainPolicy, name: string, vars: Record<string, string | number> = {}): Goal {
+  const row = policy.orders[name];
+  if (!row) throw new Error(`brain policy.orders: no "${name}" order`);
+  const sub = (value: unknown): unknown => {
+    if (typeof value !== "string" || !value.startsWith("$")) return value;
+    const key = value.slice(1);
+    if (!(key in vars)) throw new Error(`brain policy.orders.${name}: missing $${key}`);
+    return vars[key];
+  };
+  const want: Record<string, boolean | string | number> = {};
+  for (const [key, value] of Object.entries(row.want)) want[key] = sub(value) as boolean | string | number;
+  const id = row.id.replace(/\$(\w+)/g, (_m, key: string) => String(sub(`$${key}`)));
+  return { id, want: want as WorldState, priority: () => row.priority };
+}
+
+/** The default brain file, relative to the process cwd. */
+export const DEFAULT_BRAIN_PATH = "brains/soldier-default.json";
+
+let cachedBrain: { path: string; file: BrainFile } | undefined;
+
+/**
+ * Resolve the brain file a host/driver runs when it passes no explicit brain.
+ * @post One read per path per process; a missing or malformed file throws (P1:
+ *       the combat vocabulary is the policy, so there is no silent default).
+ */
+export function resolveBrain(path = process.env.CE_BRAIN ?? DEFAULT_BRAIN_PATH, log?: (line: string) => void): BrainFile {
+  if (cachedBrain?.path === path) return cachedBrain.file;
+  const file = loadBrain(path, log);
+  cachedBrain = { path, file };
+  return file;
 }

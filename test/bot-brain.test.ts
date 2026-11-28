@@ -28,7 +28,13 @@ const { loadSigner, mint } = await import("../src/server/auth/tokens.ts");
 const { startArenaServer } = await import("../src/server/main.ts");
 const { connectBot } = await import("../packages/bot-client/src/connection.ts");
 const { runCli } = await import("../packages/bot-client/src/cli.ts");
-const { patrolLegOutcome, runMission, stuckOutcome } = await import("../packages/bot-client/src/brain.ts");
+const { patrolLegOutcome, runMission: runMissionRaw, stuckOutcome } = await import("../packages/bot-client/src/brain.ts");
+const { loadBrain } = await import("../packages/bot-client/src/brain-json.ts");
+// 238 P1: the combat vocabulary is the brain file's policy; a direct runMission
+// caller must pass it (the CLI/host loads it).
+const policy = loadBrain("brains/soldier-default.json").policy!;
+const runMission = (session: Parameters<typeof runMissionRaw>[0], mission: Parameters<typeof runMissionRaw>[1], opts: Parameters<typeof runMissionRaw>[2] = {}) =>
+  runMissionRaw(session, mission, { policy, ...opts });
 const { parseMission } = await import("../packages/bot-client/src/missions.ts");
 const { moveIntent } = await import("../src/shared/look.ts");
 const { wishTo } = await import("../src/shared/nav/follow.ts");

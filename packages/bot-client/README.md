@@ -311,13 +311,26 @@ offsets) and the predictor's snap/blend.
 - Editing a value is a JSON edit, no build: P0's defaults equal the constants
   the code used to hold. A `--goal`/handler argument still overrides the file
   (an explicit `hunt 1` is not re-read from the doctrine).
-- The loader validates on load: an unknown key, a wrong type, a non-finite
-  number or a `policy` key is an error naming the JSON path (`policy` is P1).
+- The loader validates on load: an unknown key, a wrong type or a non-finite
+  number is an error naming the JSON path.
   The CLI resolves the file once, before connecting, and prints
   `BRAIN file=… id=…`; a bad file exits 1 rather than running the defaults.
 - The doctrine travels with the session's brain (no process-global setting), so
   two brains can run side by side. `brain-json.ts` owns the type, the defaults
   and the loader; `brain.ts`, `commands.ts` and `predict.ts` read the object.
+
+The `policy` block (P1) is the combat vocabulary as data: `params` (the tuning
+numbers), `facts` (expressions proved in order; a fact may read the facts above
+it), `actions` (templates with `exec`/`bind`/`pre`/`eff`/`cost`/`when`),
+`goals` (the ladder; one `insert: "mission"` row) and `orders` (the
+`assault`/`heal`/`regroup` verbs). Expressions use the small JSON-Logic-shaped
+subset (`var`, comparisons, `and`/`or`/`!`, `if`, `+ - * /`, `min`/`max`), are
+validated at load (depth ≤ 8, ≤ 64 nodes, finite literals, a known `exec`, every
+goal fact produced) and are evaluated by a pure interpreter — no `eval`, no
+`Function`. `$crate`/`$place`/`$threat`/`$anchor` are binding slots: code
+enumerates the live entities and expands one fresh action per binding, so the
+JSON never iterates the world. `src/combat.ts` retired when the policy landed;
+the matrices in `test/goap-combat.test.ts` drive the JSON policy.
 
 ## References
 
