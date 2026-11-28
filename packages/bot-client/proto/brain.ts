@@ -14,7 +14,8 @@
 //   binder, never re-parsed from the id; a `safety` plan gets `doctrine.plan.planBudgetMs`, a missed warm
 //   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
 //   `threatPlanBudgetMs`; the combat ladder plans through
-//   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices).
+//   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
+//   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../src/shared/bots/goap.js";

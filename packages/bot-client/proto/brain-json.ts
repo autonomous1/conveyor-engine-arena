@@ -3,18 +3,21 @@
  */
 // ARCHITECTURE: The two JSON tiers of a brain file: the doctrine (executor timers,
 //   tolerances, handler defaults, predict snap/blend) and the policy (facts,
-//   action templates, the goal ladder, the verb orders), plus the pure evaluator
-//   and the grounding that expands a policy into the planner's actions/goals.
-// Wiring: cli.ts loads one file and passes the typed object into runMission;
-//   brain.ts reads the policy through its vocabulary seam; commands.ts uses the
-//   verb orders; predict.ts reads the doctrine's predict tier.
+//   action templates, the goal ladder, the verb orders), plus the pure evaluator,
+//   the grounding that expands a policy into the planner's actions/goals, and the
+//   role-map selection that maps role + risk to a brain file.
+// Wiring: cli.ts selects one file (--brain / --brain-role+--risk / the default)
+//   and passes the typed object into runMission; brain.ts reads the policy through
+//   its vocabulary seam; commands.ts uses the verb orders; predict.ts reads the
+//   doctrine's predict tier.
 // Order: load before the session's first brain call; never at import time; the
 //   expressions are validated and compiled once per load.
 // Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
 //   (test: doctrine_defaults_equal_the_constants); the evaluator never calls a
 //   function, loops, mutates, or names a TS symbol; a grounding expands fresh
 //   actions and never mutates a template; an unknown key or a bad type is a load
-//   error naming its JSON path; no process-global mutable doctrine or policy.
+//   error naming its JSON path; no process-global mutable doctrine or policy; one
+//   resolved brain travels with each session/run.
 import { readFileSync } from "node:fs";
 import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
@@ -1099,10 +1102,15 @@ export function loadRoles(path = "brains/roles.json"): RoleMap {
 export type BrainChoice = { id: string; path: string; role?: string; risk?: string; file: BrainFile };
 
 /**
- * Resolve `--brain <file>` / `--role+--risk` / the default file.
+ * Resolve `--brain <file>` / `--brain-role+--risk` / the default file.
  * @post An explicit file wins; a role picks `roles[role][risk ?? "default"]`
  *       (falling back to `default`); an unknown role returns undefined so the
  *       caller can print `SELECT unknown=<role> no-brain` and start no session.
+ * @why The role map is data, so a squad composition is a `brains/roles.json`
+ *      edit; the caller logs `SELECT ... no-brain` before connecting.
+ * @invariant An explicit file always wins over the role map, and a selected
+ *            brain is the loaded object the session carries (test:
+ *            role_map_resolves_and_refuses).
  */
 export function resolveBrainChoice(
   spec: { file?: string; role?: string; risk?: string },
