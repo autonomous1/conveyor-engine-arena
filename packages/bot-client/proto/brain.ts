@@ -343,7 +343,7 @@ export function combatGoalsFor(session: BotSession, state: WorldState, mission: 
 
 /**
  * Highest-priority goal that plans, with a per-goal heuristic (moved from
- * combat.ts with P1 so the policy can delete it).
+ * the P1 policy seam, so the old hard-coded vocabulary module could be deleted).
  * @post Same ranking and tie rule as `chooseGoal` (priority, then array order);
  *       `actionsFor` narrows the action set per goal (an assault order plans
  *       with the combat set alone).
@@ -371,7 +371,7 @@ export function chooseCombatGoal(
 
 /**
  * A floor heuristic for a goal, in seconds: the cheapest action whose effect
- * satisfies the goal (moved from combat.ts with P1).
+ * satisfies the goal (the P1 policy seam moved it here).
  * @post 0 for goals with no satisfying action; the cheapest such cost otherwise.
  */
 export function combatHeuristic(

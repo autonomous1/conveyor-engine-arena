@@ -1,15 +1,20 @@
 /**
- * The brain file: the doctrine tier (P0) plus the loader that resolves it.
+ * The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
  */
-// ARCHITECTURE: The doctrine tier of a brain file: executor timers, ranges,
-//   tolerances, handler defaults and the predictor's snap/blend, validated at load
-//   and defaulted to the pre-JSON constants.
+// ARCHITECTURE: The two JSON tiers of a brain file: the doctrine (executor timers,
+//   tolerances, handler defaults, predict snap/blend) and the policy (facts,
+//   action templates, the goal ladder, the verb orders), plus the pure evaluator
+//   and the grounding that expands a policy into the planner's actions/goals.
 // Wiring: cli.ts loads one file and passes the typed object into runMission;
-//   brain.ts/commands.ts/predict.ts read it and never resolve a path themselves.
-// Order: load before the session's first brain call; never at import time.
+//   brain.ts reads the policy through its vocabulary seam; commands.ts uses the
+//   verb orders; predict.ts reads the doctrine's predict tier.
+// Order: load before the session's first brain call; never at import time; the
+//   expressions are validated and compiled once per load.
 // Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
-//   (test: doctrine_defaults_equal_the_constants); an unknown key or a bad type
-//   is a load error naming its JSON path; no process-global mutable doctrine.
+//   (test: doctrine_defaults_equal_the_constants); the evaluator never calls a
+//   function, loops, mutates, or names a TS symbol; a grounding expands fresh
+//   actions and never mutates a template; an unknown key or a bad type is a load
+//   error naming its JSON path; no process-global mutable doctrine or policy.
 import { readFileSync } from "node:fs";
 import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
@@ -380,6 +385,10 @@ function lookup(env: Record<string, unknown>, name: string): unknown {
  * Evaluate one validated expression.
  * @pre The expression passed `checkExpr` at load; a runtime failure here is a bug
  *      (the planner would call it), so it throws with the offending op.
+ * @why A pure tree-walk over the validated AST (no eval/Function, no loop op):
+ *      the policy is checked once per load, then its priorities/costs run inside
+ *      the planner's heuristic, where parsing JSON or compiling code would be a
+ *      per-tick cost.
  */
 export function evaluate(expr: PolicyExpr, env: Record<string, unknown>): unknown {
   if (typeof expr !== "object" || expr === null) return expr;
@@ -924,7 +933,10 @@ const routeOf = (slot: Grounding["slot"], place: string | undefined, s: WorldSta
 /**
  * Ground the policy's action templates against one observation.
  * @post The order is the template order, then each binding's own order (the
- *       combat vocabulary's exact action-set order); costs re-read the state.
+ *       combat vocabulary's exact action-set order); every action is fresh and
+ *       the templates are never mutated; costs re-read the state.
+ * @invariant Expanding the same policy + observation twice yields the same
+ *            action ids and costs (test: policy_grounds_the_same_actions).
  */
 export function policyActions(policy: BrainPolicy, obs: PolicyObservation, ctx: BotCtx, opts: { target?: number; onNote?: (line: string) => void } = {}): Action<BotCtx>[] {
   const actions: Action<BotCtx>[] = [];
