@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { DEFAULT_DOCTRINE, loadBrain, type BrainDoctrine } from "../packages/bot-client/src/brain-json.ts";
+import { parseCommand } from "../packages/bot-client/src/commands.ts";
+import { createMotionPredictor } from "../packages/bot-client/src/predict.ts";
+import type { FloorBox } from "../src/shared/movements.ts";
+
+const DEFAULTS = {
+  plan: { replanMs: 5_000, planBudgetMs: 600, threatPlanBudgetMs: 1_500, coldPlanBudgetMs: 4_000 },
+  pursuit: { replanMs: 200, driftM: 1, windowMs: 400, leadM: 6 },
+  attack: {
+    fireMinM: 12,
+    fireMaxM: 18,
+    coverReachM: 0.6,
+    retreatHp: 25,
+    retreatThreats: 2,
+    retreatThreatM: 8,
+    retreatEscapeM: 18,
+    retreatMaxMs: 6_000,
+  },
+  movement: {
+    standToleranceM: 0.35,
+    standGoalY: 0.6,
+    doorReachM: 1.5,
+    rideNearM: 0.6,
+    arrivalM: 0.6,
+    teamSpreadM: 1.2,
+    teamQueueM: 2,
+  },
+  executors: {
+    arm: { attempts: 8, missionMs: 60_000 },
+    reload: { attempts: 6, missionMs: 90_000 },
+    hunt: { minutes: 2, perTargetMs: 60_000 },
+    defend: { minutes: 2, radiusM: 30, holdDriftM: 2, reStandMaxMs: 30_000 },
+    patrol: { minutes: 3 },
+    stand: { missionMs: 90_000 },
+    walk: { legMs: 60_000 },
+    projectile: { throwsMax: 8, offsetsDeg: [0, 25, -25, 50, -50, 90, -90, 135, -135, 180] },
+  },
+  predict: { snapM: 1, blend: 0.2 },
+} as const;
+
+test("doctrine_defaults_equal_the_constants", () => {
+  // P0's hard rule: every default is the constant it replaced. This pins the
+  // full object so a moved value fails here (the P0 parity driver is the trace).
+  assert.deepEqual(DEFAULT_DOCTRINE, DEFAULTS);
+});
+
+test("load_brain_validates_with_json_paths_and_merges_defaults", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "brain-json-"));
+  const file = (name: string, body: unknown): string => {
+    const target = path.join(dir, name);
+    writeFileSync(target, JSON.stringify(body));
+    return target;
+  };
+  try {
+    const loaded = loadBrain(file("good.json", { v: 1, id: "test", role: "soldier", doctrine: { plan: { planBudgetMs: 700 } } }));
+    assert.equal(loaded.id, "test");
+    assert.equal(loaded.doctrine.plan.planBudgetMs, 700);
+    assert.equal(loaded.doctrine.plan.replanMs, 5_000, "a missing key keeps the default");
+
+    assert.throws(
+      () => loadBrain(file("unknown.json", { v: 1, doctrine: { plan: { nope: 1 } } })),
+      /doctrine\.plan\.nope/,
+      "an unknown doctrine key names the JSON path",
+    );
+    assert.throws(
+      () => loadBrain(file("type.json", { v: 1, doctrine: { attack: { retreatHp: "25" } } })),
+      /doctrine\.attack\.retreatHp/,
+      "a wrong type names the JSON path",
+    );
+    assert.throws(
+      () => loadBrain(file("policy.json", { v: 1, policy: {} })),
+      /lands in P1/,
+      "P0 rejects the policy tier",
+    );
+    assert.throws(
+      () => loadBrain(file("version.json", { v: 2 })),
+      /v must be 1/,
+    );
+    // Two loads are independent (no module-global doctrine).
+    const again = loadBrain(file("second.json", { v: 1, doctrine: { plan: { planBudgetMs: 900 } } }));
+    assert.equal(again.doctrine.plan.planBudgetMs, 900);
+    assert.equal(DEFAULT_DOCTRINE.plan.planBudgetMs, 600);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a_doctrine_reaches_the_handler_default_and_the_predictor", () => {
+  const custom: BrainDoctrine = {
+    ...DEFAULT_DOCTRINE,
+    executors: {
+      ...DEFAULT_DOCTRINE.executors,
+      hunt: { ...DEFAULT_DOCTRINE.executors.hunt, minutes: 1 },
+      defend: { ...DEFAULT_DOCTRINE.executors.defend, minutes: 3, radiusM: 15 },
+    },
+    predict: { snapM: 1, blend: 0.5 },
+  };
+  assert.deepEqual(parseCommand({ name: "defend", args: {} }, custom), { name: "defend", minutes: 3, radius: 15 });
+  const hunt = parseCommand({ name: "hunt", args: {} }, custom);
+  assert.ok(!("error" in hunt));
+  assert.equal(hunt.minutes, 1);
+  // The CLI order still wins over the doctrine.
+  assert.deepEqual(parseCommand({ name: "defend", args: { minutes: 1, radius: 40 } }, custom), { name: "defend", minutes: 1, radius: 40 });
+
+  const boxes: FloorBox[] = [{ minX: -50, maxX: 50, minZ: -50, maxZ: 50, minY: 0, maxY: 0 }];
+  const tower = (blend: number) => {
+    const p = createMotionPredictor(true, { snapM: 1, blend });
+    p.advance({ x: 0, y: 0, z: 0, yaw: 0 }, undefined, boxes, 0.35);
+    return p.advance({ x: 1, y: 0, z: 0, yaw: 0 }, { moveX: 0, moveZ: 0, yaw: 0 }, boxes, 0.35);
+  };
+  const blended = tower(0.5);
+  const base = tower(DEFAULT_DOCTRINE.predict.blend);
+  assert.notEqual(blended?.x, base?.x, "predict.blend 0.5 must move the pose");
+});

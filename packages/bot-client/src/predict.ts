@@ -11,6 +11,7 @@ import {
   wishPlanar,
   type FloorBox,
 } from "../../../src/shared/movements.js";
+import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 
 /**
  * Predicted feet plus planar velocity and yaw; the y is the floor under the move.
@@ -29,18 +30,15 @@ export type PredictPose = {
  */
 export type AuthoritativePose = { x: number; y: number; z: number; yaw: number };
 
-const SNAP_M = 1;
-const BLEND = 0.2;
-
 /**
- * The bot's motion model: snap above 1 m error, blend 20% otherwise.
+ * The bot's motion model: snap above `snapM` error, blend `blend` otherwise.
  */
 export type MotionPredictor = {
   readonly predictOwned: boolean;
   pose(): PredictPose | undefined;
   /**
    * Integrate the previous command, then pull toward the snapshot.
-   * An error above 1 m snaps. Otherwise each tick closes 20% of the gap.
+   * An error above `snapM` snaps. Otherwise each tick closes `blend` of the gap.
    */
   advance(
     auth: AuthoritativePose | undefined,
@@ -53,8 +51,9 @@ export type MotionPredictor = {
 
 /**
  * Create a predictor; false makes advance() copy authority exactly.
+ * @param doctrine the `predict` tier; defaults to the base-tree snap 1 m / blend 20%.
  */
-export function createMotionPredictor(predictOwned = true): MotionPredictor {
+export function createMotionPredictor(predictOwned = true, doctrine: BrainDoctrine["predict"] = DEFAULT_DOCTRINE.predict): MotionPredictor {
   let pose: PredictPose | undefined;
   return {
     predictOwned,
@@ -80,13 +79,13 @@ export function createMotionPredictor(predictOwned = true): MotionPredictor {
       }
       if (auth && pose) {
         const err = Math.hypot(auth.x - pose.x, auth.z - pose.z);
-        if (err > SNAP_M) {
+        if (err > doctrine.snapM) {
           pose = { x: auth.x, y: auth.y, z: auth.z, vx: 0, vz: 0, yaw: auth.yaw };
         } else {
           pose = {
-            x: pose.x + (auth.x - pose.x) * BLEND,
-            y: pose.y + (auth.y - pose.y) * BLEND,
-            z: pose.z + (auth.z - pose.z) * BLEND,
+            x: pose.x + (auth.x - pose.x) * doctrine.blend,
+            y: pose.y + (auth.y - pose.y) * doctrine.blend,
+            z: pose.z + (auth.z - pose.z) * doctrine.blend,
             vx: pose.vx,
             vz: pose.vz,
             yaw: pose.yaw,

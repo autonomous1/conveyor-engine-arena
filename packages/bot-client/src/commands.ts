@@ -1,6 +1,7 @@
 /**
  * The bot command layer: twenty-one typed handlers over a connected BotSession.
- * Node-only: no CLI, no token, no filesystem.
+ * Node-only: no CLI, no token, no filesystem. The caller passes the doctrine;
+ * absent = DEFAULT_DOCTRINE (the CLI resolves the brain file).
  */
 // ARCHITECTURE: The bot's twenty-one-handler command surface: parse, dispatch,
 //   status, and the cooperative abort, over a connected session.
@@ -11,8 +12,12 @@
 //   at 100 except `regroup` (45), and `defend` is a posture loop, not the
 //   one-shot 198 goal.
 // Invariants: a second `dispatch` while busy rejects with `code:1,
-//   why:"busy"` (test: dispatch_rejects_while_busy).
+//   why:"busy"` (test: dispatch_rejects_while_busy); every handler default
+//   (arm/reload attempts and mission ms, hunt/patrol/defend minutes, defend
+//   radius, stand/walk ms, projectile throws/offsets) comes from the doctrine,
+//   and a CLI order still overrides it.
 import type { BotSession } from "./connection.js";
+import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
 import { assaultGoal, healGoal, regroupGoal } from "./combat.js";
 import { parseMission } from "./missions.js";
@@ -107,7 +112,12 @@ export type DispatchOptions = { onLine?: (line: string) => void; claim?: "goal" 
 /**
  * Create Command Host Options type.
  */
-export type CreateCommandHostOptions = { session: BotSession; log: (line: string) => void };
+export type CreateCommandHostOptions = {
+  session: BotSession;
+  log: (line: string) => void;
+  /** The resolved doctrine; absent = DEFAULT_DOCTRINE. */
+  doctrine?: BrainDoctrine;
+};
 
 /**
  * Command Host type.
@@ -138,7 +148,7 @@ export type CommandHost = {
  *       returns `{error:"unknown-task"}`; bad arguments return the handler's
  *       own string (`bad-args`/`unsupported-weapon`).
  */
-export function parseCommand(raw: { name: string; args?: Record<string, unknown> }): Command | { error: string } {
+export function parseCommand(raw: { name: string; args?: Record<string, unknown> }, doctrine: BrainDoctrine = DEFAULT_DOCTRINE): Command | { error: string } {
   const a = raw.args ?? {};
   switch (raw.name) {
     case "arm":
@@ -192,7 +202,7 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
     case "reload":
       return { name: "reload", ...(typeof a.crate === "string" && a.crate.length > 0 ? { crate: a.crate } : {}) };
     case "hunt": {
-      const minutes = a.minutes === undefined ? 2 : Number(a.minutes);
+      const minutes = a.minutes === undefined ? doctrine.executors.hunt.minutes : Number(a.minutes);
       if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 10) return { error: "bad-args" };
       const weapon = a.weapon === undefined ? "laser" : String(a.weapon);
       if (weapon === "grenade") return { error: "unsupported-weapon" };
@@ -205,7 +215,7 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
         return { error: "bad-args" };
       }
       const places = (rawPlaces as string[]).map((p) => p.trim());
-      const minutes = a.minutes === undefined ? 3 : Number(a.minutes);
+      const minutes = a.minutes === undefined ? doctrine.executors.patrol.minutes : Number(a.minutes);
       if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 10) return { error: "bad-args" };
       return { name: "patrol", places, minutes };
     }
@@ -224,7 +234,7 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
           : [5, 10, 20];
       if (bands.length === 0 || bands.some((n) => !Number.isFinite(n) || n <= 0 || n > 30)) return { error: "bad-args" };
       const throwsRaw = a.throws === undefined ? 4 : Number(a.throws);
-      if (!Number.isInteger(throwsRaw) || throwsRaw < 1 || throwsRaw > 8) return { error: "bad-args" };
+      if (!Number.isInteger(throwsRaw) || throwsRaw < 1 || throwsRaw > doctrine.executors.projectile.throwsMax) return { error: "bad-args" };
       const secondsRaw = a.seconds === undefined ? 120 : Number(a.seconds);
       if (!Number.isFinite(secondsRaw) || secondsRaw < 10) return { error: "bad-args" };
       return {
@@ -260,8 +270,8 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
     case "survive":
       return { name: "survive" };
     case "defend": {
-      const minutes = a.minutes === undefined ? 2 : Number(a.minutes);
-      const radius = a.radius === undefined ? 30 : Number(a.radius);
+      const minutes = a.minutes === undefined ? doctrine.executors.defend.minutes : Number(a.minutes);
+      const radius = a.radius === undefined ? doctrine.executors.defend.radiusM : Number(a.radius);
       if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 10) return { error: "bad-args" };
       if (!Number.isFinite(radius) || radius <= 0 || radius > 60) return { error: "bad-args" };
       return { name: "defend", minutes, radius };
@@ -312,6 +322,8 @@ export function reloadVerdict(
 export function createCommandHost(options: CreateCommandHostOptions): CommandHost {
   const session = options.session;
   const log = options.log;
+  // One doctrine per host: an explicit one (the CLI), else the brain file.
+  const doctrine = options.doctrine ?? DEFAULT_DOCTRINE;
   /** The moved bodies call `record(...)`; the host's sink is `log`. */
   const record = log;
   const world = session.world;
@@ -381,7 +393,7 @@ const walkWithRecovery = async (target: { x: number; z: number }, ms: number, la
     const me = world.self();
     if (!me) return false;
     const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= 0.6) {
+    if (d <= doctrine.movement.arrivalM) {
       session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
       await sleep(120);
       return true;
@@ -425,6 +437,7 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
   try {
     const code = await runMission(session, mission, {
       timeoutMs: ms,
+      doctrine,
       onTick: abortTick,
       log: (line) => {
         record(`  ${label} ${line}`);
@@ -479,7 +492,7 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
   const tried = new Set<string>();
   // Re-scan each attempt: a concurrent seat may take a prop between the scan
   // and the plan, and the stale snapshot then fails every remaining candidate.
-  for (let attempt = 0; attempt < 8 && (world.weapon() ?? "") === ""; attempt += 1) {
+  for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
     const candidate = availableProps("weapon").find((row) => !tried.has(row.item.id));
     if (!candidate) break;
     tried.add(candidate.item.id);
@@ -490,7 +503,8 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
       continue;
     }
     const code = await runMission(session, mission, {
-      timeoutMs: 60_000,
+      timeoutMs: doctrine.executors.arm.missionMs,
+      doctrine,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => record(`  arm ${line}`),
@@ -510,6 +524,7 @@ const runMissionTask = async (missionText: string, label: string, claim?: "goal"
   try {
     const code = await runMission(session, mission, {
       timeoutMs: TASK_TIMEOUT_MS,
+      doctrine,
       claim,
       operatorId,
       onTick: abortTick,
@@ -552,7 +567,7 @@ const standHandler = async (a: Record<string, unknown>): Promise<CommandResult> 
   if (Math.abs(me.y - y) > 0.75) return { ok: false, code: 1, why: "wrong-floor" };
   if (abortRequested) return { ok: false, code: 4, why: "aborted" };
   record(`STAND start x=${x} z=${z} yaw=${yawArg ?? "keep"}`);
-  const ok = await walkWithRecovery({ x, z }, 90_000, "stand");
+  const ok = await walkWithRecovery({ x, z }, doctrine.executors.stand.missionMs, "stand");
   if (abortRequested) return { ok: false, code: 4, why: "aborted" };
   if (!ok) {
     const at = world.self();
@@ -603,6 +618,7 @@ const gotoAtHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
   try {
     const code = await runMission(session, mission, {
       timeoutMs: TASK_TIMEOUT_MS,
+      doctrine,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => {
@@ -627,21 +643,19 @@ const gotoAtHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
   }
 };
 
-const RELOAD_TIMEOUT_MS = 90_000;
 type Placement = { id: string; kind?: string; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
 
 // Task 156/202: the hunt's mid-run cycle (the 108 driver's heal/reload). It
 // re-scans the ammo crates on every failure (the arm/getkey pattern): a fresh
 // `runMission` per attempt also gives the retry `reason=initial` and the cold
 // budget, so a transient mid-mission `threat` no-plan does not end the hunt.
-const RELOAD_ATTEMPTS = 6;
 const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId?: number): Promise<{ ok: boolean; code: number; why?: string; ammo: number; crate?: string }> => {
   const firstScan = availableProps("ammo");
   if (firstScan.length === 0) return { ok: false, code: 1, why: "no-crate", ammo: world.ammo() };
   const tried = new Set<string>();
   const attempts: Array<{ crate: string; why: string }> = [];
   let lastCode = 1;
-  for (let i = 0; i < RELOAD_ATTEMPTS; i += 1) {
+  for (let i = 0; i < doctrine.executors.reload.attempts; i += 1) {
     const fresh = availableProps("ammo");
     const ranked = pin
       ? [...fresh.filter((row) => row.item.id === pin), ...fresh.filter((row) => row.item.id !== pin)]
@@ -660,7 +674,8 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
       if (!mission) return { ok: false, code: 1, why: "bad-args", ammo: world.ammo(), crate: crate.id };
       let lastNoPlan: string | null = null;
       const code = await runMission(session, mission, {
-        timeoutMs: RELOAD_TIMEOUT_MS,
+        timeoutMs: doctrine.executors.reload.missionMs,
+        doctrine,
         claim,
         operatorId,
         onTick: abortTick,
@@ -702,7 +717,7 @@ const reloadHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
 
 const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const startedAt = Date.now();
-  const minutes = a.minutes === undefined ? 2 : Number(a.minutes);
+  const minutes = a.minutes === undefined ? doctrine.executors.hunt.minutes : Number(a.minutes);
   if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 10) return { ok: false, code: 1, why: "bad-args" };
   const weapon = a.weapon === undefined ? "laser" : String(a.weapon);
   if (weapon === "grenade") return { ok: false, code: 1, why: "unsupported-weapon" };
@@ -733,7 +748,8 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
       const healStarted = Date.now();
       record(`HEAL start hp=${world.health()?.hp ?? "?"}`);
       const healCode = await runBrain(session, healGoal(), {
-        timeoutMs: Math.min(60_000, Math.max(1_000, deadline - Date.now())),
+        timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - Date.now())),
+        doctrine,
         claim: opts?.claim, operatorId: opts?.operatorId,
         onTick: abortTick,
         log: (line) => record(`  heal ${line}`),
@@ -765,7 +781,8 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
     // `hpPressured` and the visible threat decide the next action. The claim
     // stays off (free-for-all: two seats may chase the same pawn).
     const code = await runBrain(session, assaultGoal(tgt.id), {
-      timeoutMs: Math.min(60_000, Math.max(1_000, deadline - Date.now())),
+      timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - Date.now())),
+      doctrine,
       claim: false,
       onTick: abortTick,
       log: (line) => {
@@ -799,7 +816,7 @@ const patrolHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
     return { ok: false, code: 1, why: "bad-args" };
   }
   const places = (raw as string[]).map((p) => p.trim());
-  const minutes = a.minutes === undefined ? 3 : Number(a.minutes);
+  const minutes = a.minutes === undefined ? doctrine.executors.patrol.minutes : Number(a.minutes);
   if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 10) return { ok: false, code: 1, why: "bad-args" };
   const mission = parseMission(`patrol:${places.join(",")}`);
   if (!mission) return { ok: false, code: 1, why: "bad-args" };
@@ -821,6 +838,7 @@ const patrolHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
   try {
     code = await runMission(session, mission, {
       timeoutMs: minutes * 60_000,
+      doctrine,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => {
@@ -856,6 +874,7 @@ const retrieveHandler = async (a: Record<string, unknown>, opts?: DispatchOption
   let lastNoPlan: string | null = null;
   const code = await runMission(session, mission, {
     timeoutMs: TASK_TIMEOUT_MS,
+    doctrine,
     claim: opts?.claim, operatorId: opts?.operatorId,
     onTick: abortTick,
     log: (line) => {
@@ -891,6 +910,7 @@ const getkeyHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions
     }
     const code = await runMission(session, mission, {
       timeoutMs: 45_000,
+      doctrine,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
       log: (line) => record(`  getkey ${line}`),
@@ -917,7 +937,7 @@ const walkHandler = async (a: Record<string, unknown>): Promise<CommandResult> =
     if (abortRequested) return { ok: false, code: 4, why: "aborted" };
     const p = points[i]!;
     record(`WALK leg=${i + 1}/${points.length} to=${p.x},${p.z}`);
-    const ok = await walkWithRecovery(p, 60_000, `walk${i + 1}`);
+    const ok = await walkWithRecovery(p, doctrine.executors.walk.legMs, `walk${i + 1}`);
     const me = world.self();
     record(`WALK leg=${i + 1} ok=${ok} at=${me ? `${me.x.toFixed(1)},${me.y.toFixed(1)},${me.z.toFixed(1)}` : "?"} hp=${world.healthOf(selfId)?.hp ?? null}`);
     if (!ok) return { ok: false, code: 3, why: `stuck:${p.x},${p.z}` };
@@ -1108,7 +1128,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       const me = world.self();
       if (!me) return false;
       const d = Math.hypot(me.x - target.x, me.z - target.z);
-      if (d <= 0.6) {
+      if (d <= doctrine.movement.arrivalM) {
         session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
         await sleep(120);
         return true;
@@ -1233,12 +1253,13 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
     if (!mission) return false;
     const code = await runMission(session, mission, {
       timeoutMs,
+      doctrine,
       log: (l) => record(`  ${label} ${l}`),
       error: (l) => record(`  ${label} ERROR ${l}`),
     });
     return code === 0;
   };
-  const OFFSETS = [0, 25, -25, 50, -50, 90, -90, 135, -135, 180];
+  const OFFSETS = doctrine.executors.projectile.offsetsDeg;
   function pickLosPoint(band: number, tried: ReadonlySet<number>): { x: number; z: number; y: number; offset: number } | undefined {
     if (targetId === undefined) return undefined;
     const me = world.self();
@@ -1661,7 +1682,7 @@ const projectileHandler = async (a: Record<string, unknown>): Promise<CommandRes
       : [5, 10, 20];
   if (bands.length === 0 || bands.some((n) => !Number.isFinite(n) || n <= 0 || n > 30)) return { ok: false, code: 1, why: "bad-args" };
   const throwsRaw = a.throws === undefined ? 4 : Number(a.throws);
-  if (!Number.isInteger(throwsRaw) || throwsRaw < 1 || throwsRaw > 8) return { ok: false, code: 1, why: "bad-args" };
+  if (!Number.isInteger(throwsRaw) || throwsRaw < 1 || throwsRaw > doctrine.executors.projectile.throwsMax) return { ok: false, code: 1, why: "bad-args" };
   const secondsRaw = a.seconds === undefined ? 120 : Number(a.seconds);
   if (!Number.isFinite(secondsRaw) || secondsRaw < 10) return { ok: false, code: 1, why: "bad-args" };
   const seconds = Math.min(secondsRaw, TASK_TIMEOUT_MS / 1000);
@@ -1683,6 +1704,7 @@ const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory
   try {
     const code = await runBrain(session, { ...goal, priority: () => 100 }, {
       timeoutMs: TASK_TIMEOUT_MS,
+      doctrine,
       claim,
       operatorId,
       onTick: abortTick,
@@ -1748,8 +1770,8 @@ const surviveHandler = async (_a: Record<string, unknown>, opts?: DispatchOption
  *      is live, so it cannot hold a spot.
  */
 const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult> => {
-  const minutes = Math.max(0.1, Math.min(10, Number(a.minutes ?? 2)));
-  const radius = Math.max(4, Math.min(60, Number(a.radius ?? 30)));
+  const minutes = Math.max(0.1, Math.min(10, Number(a.minutes ?? doctrine.executors.defend.minutes)));
+  const radius = Math.max(4, Math.min(60, Number(a.radius ?? doctrine.executors.defend.radiusM)));
   const deadline = Date.now() + minutes * 60_000;
   const me0 = world.self();
   if (!me0) return { ok: false, code: 1, why: "lost-self" };
@@ -1780,6 +1802,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
       record(`DEFEND acquire id=${nearest.pawn.id} d=${nearest.d.toFixed(1)}`);
       const code = await runAttack(session, nearest.pawn.id, {
         timeoutMs: Math.min(60_000, Math.max(5_000, deadline - Date.now())),
+        doctrine,
         onTick: abortTick,
         log: (line) => record(`  defend ${line}`),
         error: (line) => record(`  defend ERROR ${line}`),
@@ -1796,7 +1819,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
     }
     // Nothing in the ring: hold the exact spot (drift back if a chase moved us).
     const drift = Math.hypot(self.x - hold.x, self.z - hold.z);
-    if (drift > 2) await standAtPoint({ x: hold.x, z: hold.z }, Math.min(30_000, Math.max(2_000, deadline - Date.now())), "defend hold");
+    if (drift > doctrine.executors.defend.holdDriftM) await standAtPoint({ x: hold.x, z: hold.z }, Math.min(doctrine.executors.defend.reStandMaxMs, Math.max(2_000, deadline - Date.now())), "defend hold");
     else await sleep(250);
   }
   record(`DEFEND end attacks=${attacks} kills=${kills} hp=${world.health()?.hp ?? "?"}`);
@@ -1820,6 +1843,7 @@ const regroupHandler = async (a: Record<string, unknown>, opts?: DispatchOptions
   let lastNoPlan: string | null = null;
   const code = await runBrain(session, regroupGoal(place), {
     timeoutMs: TASK_TIMEOUT_MS,
+    doctrine,
     claim: opts?.claim, operatorId: opts?.operatorId,
     onTick: abortTick,
     log: (line) => {
@@ -1860,7 +1884,7 @@ const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptio
 };
 
   async function dispatch(request: CommandRequest, opts: DispatchOptions = {}): Promise<CommandResult> {
-    const parsed = parseCommand(request);
+    const parsed = parseCommand(request, doctrine);
     if ("error" in parsed) return { ok: false, code: 1, why: parsed.error };
     if (busy) return { ok: false, code: 1, why: "busy" };
     const handler = HANDLERS[parsed.name];

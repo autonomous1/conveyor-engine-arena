@@ -298,6 +298,27 @@ The **bot-developer** writes `proto/`, `probe/`, the drivers under `tests/`, the
 the token, the runs, and the `src/` → `proto/` re-sync. The shared contract
 (`src/shared/**`) is read-only for both bot lanes.
 
+## 4. Brains: the JSON doctrine
+
+A run reads one brain file: `--brain <file>`, default
+`brains/soldier-default.json` (`npm run ce-bot -- run ... --brain ...`). The
+`doctrine` section carries the executor's tuning as data — plan budgets, pursuit
+cadence, the fire/retreat bands, stand/door/arrival tolerances, team spacing,
+the handler defaults (`arm`/`reload` attempts and mission ms, `hunt`/`patrol`/
+`defend` minutes, `defend` radius, `stand`/`walk` ms, the projectile throws and
+offsets) and the predictor's snap/blend.
+
+- Editing a value is a JSON edit, no build: P0's defaults equal the constants
+  the code used to hold. A `--goal`/handler argument still overrides the file
+  (an explicit `hunt 1` is not re-read from the doctrine).
+- The loader validates on load: an unknown key, a wrong type, a non-finite
+  number or a `policy` key is an error naming the JSON path (`policy` is P1).
+  The CLI resolves the file once, before connecting, and prints
+  `BRAIN file=… id=…`; a bad file exits 1 rather than running the defaults.
+- The doctrine travels with the session's brain (no process-global setting), so
+  two brains can run side by side. `brain-json.ts` owns the type, the defaults
+  and the loader; `brain.ts`, `commands.ts` and `predict.ts` read the object.
+
 ## References
 
 - [`probe/README.md`](probe/README.md) — the full suite/shell surface, the tree

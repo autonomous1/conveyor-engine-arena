@@ -6,12 +6,15 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { runMission } from "./brain.js";
+import { loadBrain, type BrainDoctrine } from "./brain-json.js";
+
+const DEFAULT_BRAIN_PATH = "brains/soldier-default.json";
 import { BotAuthRejected, BotRejected, connectBot, type BotSession } from "./connection.js";
 import { parseMission } from "./missions.js";
 import { openNodeSocket } from "./node-socket.js";
 
 const HELP = `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player]
-ce-bot run --url <ws://host> --token-file <path> --goal <mission> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa] [--count <n>] [--timeout-s <seconds>]
+ce-bot run --url <ws://host> --token-file <path> --goal <mission> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa] [--count <n>] [--timeout-s <seconds>] [--brain <file>]
 
 connect  Open a seat, print a world-model summary every 5s, and stay idle.
 run      Chase a mission until it is met, it cannot be planned, or the timeout.
@@ -34,6 +37,7 @@ Options:
   --goal          Mission text (run only)
   --count         Connections to open (run only, default 1). Names are bot-1..bot-N when count > 1.
   --timeout-s     Seconds before run gives up (default 300)
+  --brain         The brain JSON (default: brains/soldier-default.json)
   --help          Show this help
 
 Exit codes: 0 goal met, 1 usage or connection error, 2 no plan, 3 timeout, 4 auth or seat rejected.
@@ -54,6 +58,7 @@ type Args = {
   goal?: string;
   count?: number;
   timeoutS?: number;
+  brain?: string;
 };
 
 type Io = {
@@ -95,7 +100,8 @@ function parseArgs(argv: readonly string[]): Args {
       const timeoutS = Number(text);
       if (!Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error(`bad timeout ${text}`);
       out.timeoutS = timeoutS;
-    } else if (arg === "--role") {
+    } else if (arg === "--brain") out.brain = value();
+    else if (arg === "--role") {
       const role = value();
       if (role !== "bot" && role !== "qa" && role !== "player") throw new Error(`bad role ${role}`);
       out.role = role;
@@ -191,6 +197,15 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
     return 1;
   }
 
+  let doctrine: BrainDoctrine | undefined;
+  if (args.command === "run") {
+    try {
+      doctrine = loadBrain(args.brain ?? DEFAULT_BRAIN_PATH, (line) => error(line)).doctrine;
+    } catch (err) {
+      error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
   const count = args.command === "run" ? args.count ?? 1 : 1;
   const role = args.command === "run" ? args.role ?? "bot" : args.role;
   const timeoutMs = (args.timeoutS ?? 300) * 1000;
@@ -230,6 +245,7 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
 
   const codes = await Promise.all(sessions.map((session) => runMission(session, mission!, {
     timeoutMs,
+    doctrine,
     log,
     error,
   })));

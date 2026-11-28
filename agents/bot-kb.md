@@ -67,7 +67,7 @@ charged here; the safety pool keeps 250 ms.
 Pursuit has its own cadence (`PURSUE_*`): re-plan at 5 Hz, re-plan on drift, a
 two-pose velocity window, and a lead cap. Combat policy: a fire band of 12–18 m,
 the body turns and settles (`FACE_SETTLE_MS`) before the frame fires, and a
-retreat below `RETREAT_HP` or against `RETREAT_THREATS` within `RETREAT_THREAT_M`,
+retreat below `retreatHp` or against `retreatThreats` within `retreatThreatM` (the doctrine's attack tier),
 then cover. `createMotionPredictor` (`predict.ts`) snaps above 1 m of error and
 blends 20% otherwise.
 

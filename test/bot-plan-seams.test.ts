@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { plan } from "../src/shared/bots/goap.ts";
+import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 
 const BRAIN = readFileSync(new URL("../packages/bot-client/src/brain.ts", import.meta.url), "utf8");
 
@@ -20,8 +21,10 @@ test("plan_step_map_covers_every_kind", () => {
 });
 
 test("warm_plan_budget_is_600ms", () => {
-  assert.match(BRAIN, /const PLAN_BUDGET_MS = 600;/);
-  assert.match(BRAIN, /const COLD_PLAN_BUDGET_MS = 4_000;/);
+  // 236 P0: the budgets moved from brain.ts's constants into the doctrine. The
+  // test keeps its name (the `warm_plan_budget_is_600ms` @invariant reference).
+  assert.equal(DEFAULT_DOCTRINE.plan.planBudgetMs, 600);
+  assert.equal(DEFAULT_DOCTRINE.plan.coldPlanBudgetMs, 4_000);
   // A 300 ms warm plan: 250 ms expires after h(start); 600 ms fits (the budget math).
   const run = (deadlineMs: number) => {
     let clock = 0;

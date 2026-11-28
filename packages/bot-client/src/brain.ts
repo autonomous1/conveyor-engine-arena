@@ -7,13 +7,13 @@
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
-// Invariants: A pursue plan is rebuilt on >=1 m target drift or 200 ms; the straight line is the fallback;
+// Invariants: A pursue plan is rebuilt on `doctrine.pursuit.driftM` target drift or `replanMs`; the straight line is the fallback;
 //   the retreat plans one cover/away point, replans only on stuck/a cover LOS failure, and holds when no
 //   point plans; the stand fact and the stand walk measure one plan-resolved goal, y included;
 //   every plan-step kind has one binder in STEP_BINDERS, and a step's kind/arg are set by its
-//   binder, never re-parsed from the id; a `safety` plan gets PLAN_BUDGET_MS, a missed warm
-//   attempt retries once at COLD_PLAN_BUDGET_MS, and a `threat` plan gets
-//   THREAT_PLAN_BUDGET_MS; the combat ladder plans through
+//   binder, never re-parsed from the id; a `safety` plan gets `doctrine.plan.planBudgetMs`, a missed warm
+//   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
+//   `threatPlanBudgetMs`; the combat ladder plans through
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices).
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -35,6 +35,7 @@ import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
+import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 import { hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { nearestCover } from "../../../src/shared/bots/cover.js";
 import { assaultGoal, chooseCombatGoal, combatActions, combatFacts, combatGoals, combatHeuristic, threatWatchKey, type HpClock } from "./combat.js";
@@ -42,60 +43,21 @@ import { assaultGoal, chooseCombatGoal, combatActions, combatFacts, combatGoals,
 const STEP_MS = 1000 / INPUT_HZ;
 const RIDE_SUMMON_MS = 30_000;
 const RIDE_WAIT_MS = 60_000;
-const RIDE_NEAR_M = 0.6;
-const REPLAN_MS = 5_000;
 /** A pawn this far above its place's base stands on a raised surface (a crate top). */
 const RAISED_EPS = 0.05;
-/** XZ distance and yaw tolerance for the stand fact and the stand action's done check. */
-const STAND_TOLERANCE = 0.35;
-/** Y tolerance for the stand goal: the follower's `WAYPOINT_Y` (nav/follow.ts) — a 0.5 m step passes, a 4 m gap fails. */
-const STAND_GOAL_Y = 0.6;
-/**
- * Budget for a periodic `safety` replan: the same state, warm route nets.
- * The route heuristic's warm plans measure 79–259 ms; 250 ms sits inside that
- * distribution, so a plan that missed it fell to the 4 s cold retry (177).
- * 600 ms removes the retry for the measured plans.
- * @invariant `safety` plans get PLAN_BUDGET_MS; a missed warm attempt retries
- *            once at COLD_PLAN_BUDGET_MS. (test: warm_plan_budget_is_600ms)
- */
-const PLAN_BUDGET_MS = 600;
-/**
- * Budget for a `threat` replan (the 1 Hz threat watch): a mid-fight state change
- * where a shooter moved. The hunt-3 live heal plan measured 976 ms on the new
- * map's 277-ground-action set, over the 600 ms warm budget, so the first heal
- * replan found nothing; 1.5 s covers it without the 4 s input-loop block.
- */
-const THREAT_PLAN_BUDGET_MS = 1_500;
-/**
- * Budget for a plan after the state changed: the mission's first plan, and the
- * first plan after a finished action, a door/pickup change, or a `stuck`.
- * `goap.plan` calls `h(start)` before its first `expired()` check, so a new
- * state's cold route compile is charged here; the 5-step patrol reach measures
- * 832–2000 ms cold (task 134), and the live stuck replan spent 291 ms compiling
- * before `expanded=0` (task 136). `safety` alone keeps the 250 ms.
- * @why A cap, not a delay: a goal that plans in 20 ms still returns in 20 ms.
- */
-const COLD_PLAN_BUDGET_MS = 4_000;
-/** Pursuit re-plan cadence (5 Hz), the intercept drift that forces one, and the lead cap. */
-const PURSUE_REPLAN_MS = 200;
-const PURSUE_DRIFT_M = 1;
-/** Velocity window: the two-pose difference is too noisy to lead on. */
-const PURSUE_WINDOW_MS = 400;
-/** A target cannot be led further than this; the walker plans ~5 s ahead. */
-const PURSUE_LEAD_M = 6;
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
-/** 212/214: the pawn is at a planned door when this close to its body. */
-const DOOR_REACH = 1.5;
-/** 217: team goto-at spread — the assigned vertex on this polygon. */
-const TEAM_SPREAD_R = 1.2;
+/** 217: team goto-at spread — the assigned vertex angle on this polygon. */
 const TEAM_SPREAD_A = 0;
-/** 218: followers queue this far behind the near door stand. */
-const TEAM_QUEUE_M = 2;
 const PICKUP_WAIT_MS = 2_000;
 const NO_GRAPH = "no scene graph (token lacks scene-graph scope?)";
+// The executor timers, pursuit cadence, engagement band, retreat thresholds,
+// stand/door/arrival tolerances, team spacing and the plan budgets are doctrine
+// (brain-json.ts DEFAULT_DOCTRINE; task 235 P0). P0's defaults are exactly the
+// constants this block used to hold; `DOOR_REACH 1.5` was already dead in the
+// base tree (no reader) and is kept as `movement.doorReachM` unread — a finding.
 
 /**
  * Mission tuning: timeout, local prediction, log sinks, planner expansion caps,
@@ -123,6 +85,8 @@ export type BrainOptions = {
   claim?: boolean | "goal" | "advisory";
   /** The human operator's pawn: excluded from team leader/rank (217). */
   operatorId?: number;
+  /** The resolved doctrine; absent = DEFAULT_DOCTRINE (the base-tree constants). */
+  doctrine?: BrainDoctrine;
 };
 
 /**
@@ -345,6 +309,7 @@ function interceptPoint(
   target: { x: number; z: number },
   velocity: { x: number; z: number },
   speed: number,
+  leadM: number,
 ): { x: number; z: number } {
   const moving = Math.hypot(velocity.x, velocity.z);
   const k = moving > speed ? speed / moving : 1;
@@ -353,7 +318,7 @@ function interceptPoint(
   let x = target.x;
   let z = target.z;
   for (let i = 0; i < 3; i += 1) {
-    const lead = Math.min(moving * t, PURSUE_LEAD_M);
+    const lead = Math.min(moving * t, leadM);
     x = target.x + dir.x * lead;
     z = target.z + dir.z * lead;
     t = Math.hypot(x - pose.x, z - pose.z) / speed;
@@ -373,10 +338,11 @@ function planPursuit(
   target: { x: number; y: number; z: number },
   velocity: { x: number; z: number },
   cache: ReturnType<typeof createNavCache>,
+  pursuit: BrainDoctrine["pursuit"],
 ): { points: Triple[]; grid: Grid; intercept: { x: number; z: number } } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;
-  const intercept = interceptPoint(pose, target, velocity, PURSUE_SPEED);
+  const intercept = interceptPoint(pose, target, velocity, PURSUE_SPEED, pursuit.leadM);
   const plan = planPath(graph, pose, { x: intercept.x, y: target.y, z: intercept.z }, doorGate(session), {
     view: navView(session, new Set()),
     cache,
@@ -445,14 +411,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     return 2;
   }
   const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
-  // Policy knobs live here, not at module scope, so the codemap delta of this
-  // change stays a line shift.
-  /**
-   * Fire band: inside it stand and shoot, closer back-step, farther pursue.
-   * @why point-blank fighting at respawn time is how the 125 hunts died.
-   */
-  const FIRE_MIN_M = 12;
-  const FIRE_MAX_M = 18;
+  const D = opts.doctrine ?? DEFAULT_DOCTRINE;
   /**
    * The body turns before the shot.
    * @why the fire frame's yaw is authoritative, so the body must turn first or the
@@ -460,13 +419,6 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
    */
   const FACE_SETTLE_MS = 150;
   const FACE_RAD = 0.05;
-  /** Hold cover when wounded; break contact when nearly dead or surrounded. */
-  const COVER_REACH_M = 0.6;
-  const RETREAT_HP = 25;
-  const RETREAT_THREATS = 2;
-  const RETREAT_THREAT_M = 8;
-  const RETREAT_ESCAPE_M = 18;
-  const RETREAT_MAX_MS = 6_000;
   const STANDOFF_LOG_MS = 500;
   /** Non-player pawns within `radius` of `me`. */
   const threatsNear = (me: { x: number; z: number }, radius: number): number => {
@@ -501,7 +453,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     for (const pawn of session.world.others()) {
       if (session.world.playerIds().has(pawn.id)) continue;
       const d = Math.hypot(pawn.x - me.x, pawn.z - me.z);
-      if (d <= RETREAT_THREAT_M) {
+      if (d <= D.attack.retreatThreatM) {
         sumX += pawn.x;
         sumZ += pawn.z;
         count += 1;
@@ -529,7 +481,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     } else {
       log("attack: retreat cover none");
     }
-    for (const distance of [RETREAT_ESCAPE_M, 14, 10, 6]) {
+    for (const distance of [D.attack.retreatEscapeM, 14, 10, 6]) {
       for (const side of [0, 0.5, -0.5]) {
         const a = away + side;
         candidates.push({ x: me.x + Math.sin(a) * distance, z: me.z + Math.cos(a) * distance, kind: "away" });
@@ -573,7 +525,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         if (session.world.playerIds().has(pawn.id)) continue;
         nearest = Math.min(nearest, Math.hypot(pawn.x - nowSelf.x, pawn.z - nowSelf.z));
       }
-      if (nearest > RETREAT_ESCAPE_M) return;
+      if (nearest > D.attack.retreatEscapeM) return;
       const step = plan!.follower.step(pose(), otherPawns(session), ++tick);
       session.input.sendInput(step.input);
       if (step.status !== "running") {
@@ -621,7 +573,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       return 2;
     }
     seen.push({ x: target.x, z: target.z, at: now });
-    while (seen.length > 1 && now - seen[0]!.at > PURSUE_WINDOW_MS) seen.shift();
+    while (seen.length > 1 && now - seen[0]!.at > D.pursuit.windowMs) seen.shift();
     const oldest = seen[0]!;
     const windowMs = now - oldest.at;
     const velocity = windowMs > 0
@@ -643,11 +595,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const range = Math.hypot(dx, dz);
     const los = hasLineOfSightDag(dag, eye, targetPoint);
     // Fight or flee before trading: a nearly dead or surrounded bot breaks contact.
-    const threats = threatsNear(me, RETREAT_THREAT_M);
-    if (health && (health.hp < RETREAT_HP || threats >= RETREAT_THREATS)) {
+    const threats = threatsNear(me, D.attack.retreatThreatM);
+    if (health && (health.hp < D.attack.retreatHp || threats >= D.attack.retreatThreats)) {
       log(`attack: retreat hp=${health.hp} threats=${threats}`);
       // The retreat shares the attack deadline; `now` is this tick's clock.
-      await retreatFrom(me, target, Math.min(deadline, now + RETREAT_MAX_MS));
+      await retreatFrom(me, target, Math.min(deadline, now + D.attack.retreatMaxMs));
       return 2;
     }
     // Wounded: reach the cover point once, then hold it without firing.
@@ -658,7 +610,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       const hold = coverHold;
       if (hold) {
-        if (Math.hypot(hold.x - me.x, hold.z - me.z) > COVER_REACH_M) {
+        if (Math.hypot(hold.x - me.x, hold.z - me.z) > D.attack.coverReachM) {
           const yaw = Math.atan2(hold.x - me.x, hold.z - me.z);
           session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
         } else {
@@ -678,13 +630,13 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       log("attack: no_ammo");
       return 2;
     }
-    if (range > FIRE_MAX_M || !los) {
+    if (range > D.attack.fireMaxM || !los) {
       const pose: Pose = { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw };
       const stale = pursuit === undefined
-        || now - pursuit.at >= PURSUE_REPLAN_MS
-        || Math.hypot(pursuit.target.x - target.x, pursuit.target.z - target.z) >= PURSUE_DRIFT_M;
+        || now - pursuit.at >= D.pursuit.replanMs
+        || Math.hypot(pursuit.target.x - target.x, pursuit.target.z - target.z) >= D.pursuit.driftM;
       if (stale) {
-        const planned = planPursuit(session, pose, target, velocity, cache);
+        const planned = planPursuit(session, pose, target, velocity, cache, D.pursuit);
         if (planned) {
           // Stamp after planning so the 200 ms cadence starts when the plan exists.
           const plannedAt = Date.now();
@@ -725,7 +677,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         await delay(FACE_SETTLE_MS);
         continue;
       }
-      if (range < FIRE_MIN_M) {
+      if (range < D.attack.fireMinM) {
         session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
         if (now >= nextStandoffLog) {
           nextStandoffLog = now + STANDOFF_LOG_MS;
@@ -792,6 +744,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   const startedAt = Date.now();
   const secs = () => ((Date.now() - startedAt) / 1000).toFixed(2);
   if (!(await waitForGraph(session, deadline, error))) return 2;
+  const D = opts.doctrine ?? DEFAULT_DOCTRINE;
 
   let stand: Stand | undefined;
   const standTarget = (goal as Partial<StandGoal>).stand;
@@ -826,7 +779,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
    */
   let resolvedStand: { x: number; y: number; z: number; yaw: number } | undefined;
 
-  const predictor = createMotionPredictor(opts.predictOwned !== false);
+  const predictor = createMotionPredictor(opts.predictOwned !== false, D.predict);
   const cache = createNavCache();
   const collected = new Set<string>();
   let sticky: string | undefined;
@@ -984,9 +937,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       ...combatFacts(session, hpClock, Date.now(), { missionTarget: missionTarget() ?? undefined, enemies: opts.enemies }),
     };
     const self = session.world.self();
-    if (stand && resolvedStand && self && Math.hypot(self.x - resolvedStand.x, self.z - resolvedStand.z) <= STAND_TOLERANCE &&
-        Math.abs(self.y - resolvedStand.y) <= STAND_GOAL_Y &&
-        (!standYawSet || Math.abs(angleDiff(self.yaw, resolvedStand.yaw)) <= STAND_TOLERANCE)) state[STAND] = stand.key;
+    if (stand && resolvedStand && self && Math.hypot(self.x - resolvedStand.x, self.z - resolvedStand.z) <= D.movement.standToleranceM &&
+        Math.abs(self.y - resolvedStand.y) <= D.movement.standGoalY &&
+        (!standYawSet || Math.abs(angleDiff(self.yaw, resolvedStand.yaw)) <= D.movement.standToleranceM)) state[STAND] = stand.key;
     return state;
   };
 
@@ -1092,9 +1045,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const n1 = teamIds1.length;
     const spread = n1 > 1 && rank1 >= 0
       ? {
-          x: stand.x + TEAM_SPREAD_R * Math.cos(TEAM_SPREAD_A + (2 * Math.PI * rank1) / n1),
+          x: stand.x + D.movement.teamSpreadM * Math.cos(TEAM_SPREAD_A + (2 * Math.PI * rank1) / n1),
           y: stand.y,
-          z: stand.z + TEAM_SPREAD_R * Math.sin(TEAM_SPREAD_A + (2 * Math.PI * rank1) / n1),
+          z: stand.z + D.movement.teamSpreadM * Math.sin(TEAM_SPREAD_A + (2 * Math.PI * rank1) / n1),
           yaw: stand.yaw,
         }
       : stand;
@@ -1114,8 +1067,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // At the goal's XZ but off its floor: no walk can finish here. Fail the
     // start so the brain's fail streak returns the mission instead of spinning.
     const here0 = session.world.self();
-    if (here0 && Math.hypot(here0.x - goal.x, here0.z - goal.z) <= STAND_TOLERANCE &&
-        Math.abs(here0.y - goal.y) > STAND_GOAL_Y) return undefined;
+    if (here0 && Math.hypot(here0.x - goal.x, here0.z - goal.z) <= D.movement.standToleranceM &&
+        Math.abs(here0.y - goal.y) > D.movement.standGoalY) return undefined;
     let follow = makeFollow(walked);
     let use: UseState | undefined;
     let phase: "walk" | "press" | "retry" = "walk";
@@ -1150,8 +1103,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           return "running";
         }
         const self = session.world.self();
-        if (self && Math.hypot(self.x - goal.x, self.z - goal.z) <= STAND_TOLERANCE) {
-          if (Math.abs(self.y - goal.y) > STAND_GOAL_Y) return "failed";
+        if (self && Math.hypot(self.x - goal.x, self.z - goal.z) <= D.movement.standToleranceM) {
+          if (Math.abs(self.y - goal.y) > D.movement.standGoalY) return "failed";
           if (!stopped) {
             stopped = true;
             send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
@@ -1244,7 +1197,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const self = session.world.self();
         if (!self) return "running";
         const cab = session.world.cabs().find((item) => item.id === from.shaft);
-        const atLanding = Math.hypot(self.x - landing.x, self.z - landing.z) <= RIDE_NEAR_M;
+        const atLanding = Math.hypot(self.x - landing.x, self.z - landing.z) <= D.movement.rideNearM;
         if (phase === "landing") {
           this.moving = true;
           if (atLanding) {
@@ -1295,7 +1248,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           exitFollow = makeFollow(outWalk);
           exitDestination = target;
         }
-        if (Math.hypot(self.x - exitDestination.x, self.z - exitDestination.z) <= RIDE_NEAR_M) return "done";
+        if (Math.hypot(self.x - exitDestination.x, self.z - exitDestination.z) <= D.movement.rideNearM) return "done";
         const step = exitFollow.step(current, otherPawns(session), nowTick);
         send(step.input);
         return step.status === "stuck" ? "stuck" : "running";
@@ -1327,7 +1280,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const dx = stand.x - body0.position[0];
         const dz = stand.z - body0.position[2];
         const len = Math.hypot(dx, dz) || 1;
-        const dist = TEAM_QUEUE_M * rank0;
+        const dist = D.movement.teamQueueM * rank0;
         const nx = dx / len;
         const nz = dz / len;
         // 222: the queue is behind the door (normal); the follower's own near
@@ -1653,7 +1606,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           return "running";
         }
         const self = session.world.self();
-        if (self && Math.hypot(self.x - x, self.z - z) <= 0.6) return "done";
+        if (self && Math.hypot(self.x - x, self.z - z) <= D.movement.arrivalM) return "done";
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
         if (step.status === "stuck") return "stuck";
@@ -1694,6 +1647,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     void runAttack(session, targetId, {
       log,
       error,
+      doctrine: D,
       onTick: () => {
         opts.onTick?.();
         // A brain replan supersedes this fight; the throw unwinds the attack.
@@ -1832,7 +1786,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const parts = watchParts(session, opts.enemies);
     let reason = "";
     if (!plan) reason = pending || "initial";
-    else if (Date.now() - planAt >= REPLAN_MS) reason = "safety";
+    else if (Date.now() - planAt >= D.plan.replanMs) reason = "safety";
     else if (parts.doors !== watchDoors) reason = "door";
     else if (parts.pickups !== watchPickups && !activePickup) reason = "pickup";
     else if (parts.threat !== watchThreat && Date.now() - threatReplanAt >= 1_000) reason = "threat";
@@ -1873,7 +1827,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       // same-state refresh, so it stays on the warm budget. `threat` is a
       // mid-fight state change (a moving shooter) and gets 1.5 s: the hunt-3
       // heal plan measured 976 ms, over the 600 ms warm budget.
-      const budgetMs = opts.planMs ?? (reason === "threat" ? THREAT_PLAN_BUDGET_MS : reason === "safety" ? PLAN_BUDGET_MS : COLD_PLAN_BUDGET_MS);
+      const budgetMs = opts.planMs ?? (reason === "threat" ? D.plan.threatPlanBudgetMs : reason === "safety" ? D.plan.planBudgetMs : D.plan.coldPlanBudgetMs);
       // Build the ladder's action set before the plan clock starts: the combat
       // cover scan walks the scene AABBs (188), and charging it to the plan
       // deadline made a valid plan start already expired.
@@ -1912,7 +1866,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (!plan && reason === "safety") {
         plan = chooseCombatGoal(state, ladder, planActions, groundedCtx, (g) => ({
           ...planOpts(g),
-          deadlineMs: Math.min(deadline, Date.now() + COLD_PLAN_BUDGET_MS),
+          deadlineMs: Math.min(deadline, Date.now() + D.plan.coldPlanBudgetMs),
         }), (g) => (g.want.threatDown === true ? combat : planActions));
       }
       const planMs = Date.now() - planStarted;

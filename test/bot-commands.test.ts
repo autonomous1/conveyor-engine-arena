@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCommandHost, parseCommand } from "../packages/bot-client/src/commands.ts";
+import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 
 const NAMES = ["arm", "goto", "stand", "path", "gotoAt", "walk", "reload", "hunt", "patrol", "retrieve", "getkey", "projectile", "seekHealth", "takeCover", "returnFire", "retreat", "rearm", "survive", "defend", "assault", "regroup"];
 
@@ -187,6 +188,23 @@ test("status_is_typed_and_trimmed_in_order", async () => {
   assert.ok(JSON.stringify(two).length <= 256, `${JSON.stringify(two).length}`);
   assert.equal("pos" in two, false);
   assert.equal("last" in two, false, "last is dropped second");
+});
+
+test("handler_defaults_come_from_the_doctrine", () => {
+  // 236 P0: the parser default is the doctrine's executor default; an explicit
+  // CLI order still wins.
+  const doctrine = {
+    ...DEFAULT_DOCTRINE,
+    executors: {
+      ...DEFAULT_DOCTRINE.executors,
+      hunt: { ...DEFAULT_DOCTRINE.executors.hunt, minutes: 1 },
+      defend: { ...DEFAULT_DOCTRINE.executors.defend, minutes: 3, radiusM: 15 },
+    },
+  };
+  assert.deepEqual(parseCommand({ name: "defend", args: {} }, doctrine), { name: "defend", minutes: 3, radius: 15 });
+  assert.deepEqual(parseCommand({ name: "defend", args: { radius: 40 } }, doctrine), { name: "defend", minutes: 3, radius: 40 });
+  const hunt = parseCommand({ name: "hunt", args: {} }, doctrine);
+  assert.ok(!("error" in hunt) && hunt.minutes === 1);
 });
 
 test("command_names_match_the_registry", () => {
