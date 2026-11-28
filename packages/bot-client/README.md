@@ -352,6 +352,9 @@ Add a brain by adding its JSON, a `brains` row, and the role's risk bundle; a
 resolved brain is loaded once per process (path cache), so a file edit needs a
 new process.
 
+The file format, the genome whitelist and the GA harness (with the P3 noise
+caveats) are in [`brains/README.md`](../../brains/README.md).
+
 ## References
 
 - [`probe/README.md`](probe/README.md) — the full suite/shell surface, the tree
