@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const which = process.argv[2];
 const failures = [];
@@ -18,6 +19,7 @@ console.log(`check:${which} ok`);
 
 function checkWeb() {
   checkSharedSources();
+  checkBrains();
   const js = readFileSync("dist/web/client.js", "utf8");
   const meta = JSON.parse(readFileSync("dist/web/meta.json", "utf8"));
   for (const name of ["createArenaHost", "EngineWsServer", "memoryPair", "compileGame", "preloadGameFiles"]) {
@@ -27,6 +29,40 @@ function checkWeb() {
     if (input.includes("src/server/") || input.includes("conveyor-engine-transport-ws") || input.includes("conveyor-engine-world") || input.includes("conveyor-engine-assets")) {
       failures.push(`web bundle input ${input}`);
     }
+  }
+}
+
+/**
+ * The deployed tree carries every `brains/*.json` byte-identically; the default
+ * brain must also carry the P1 policy (a doctrine-only copy cannot plan).
+ * @why The host serves dist/web and the bot loads brains/<file> from its cwd;
+ *      a build that omits or staleness-copies the directory is a silent
+ *      "seat cannot start" deployment.
+ */
+function checkBrains() {
+  const dir = "brains";
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const src = readFileSync(join(dir, name), "utf8");
+    const built = join("dist/web/brains", name);
+    if (!existsSync(built)) {
+      failures.push(`${built}: missing (npm run build)`);
+      continue;
+    }
+    if (readFileSync(built, "utf8") !== src) failures.push(`${built}: stale copy (npm run build)`);
+  }
+  const defaultBrain = "dist/web/brains/soldier-default.json";
+  if (!existsSync(defaultBrain)) return;
+  let brain;
+  try {
+    brain = JSON.parse(readFileSync(defaultBrain, "utf8"));
+  } catch (err) {
+    failures.push(`${defaultBrain}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
+    return;
+  }
+  if (brain.v !== 1) failures.push(`${defaultBrain}: v must be 1`);
+  if (!brain.policy?.actions?.length || !brain.policy?.goals?.length) {
+    failures.push(`${defaultBrain}: no policy (a doctrine-only brain cannot plan)`);
   }
 }
 

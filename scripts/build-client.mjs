@@ -37,3 +37,8 @@ const basis = "node_modules/three/examples/jsm/libs/basis";
 await mkdir("dist/web/assets/basis", { recursive: true });
 await cp(`${basis}/basis_transcoder.js`, "dist/web/assets/basis/basis_transcoder.js");
 await cp(`${basis}/basis_transcoder.wasm`, "dist/web/assets/basis/basis_transcoder.wasm");
+
+// 243: the brain files are runtime configuration for the bot; ship them with
+// the served tree (the whole directory, so a new brain needs no script edit).
+await rm("dist/web/brains", { recursive: true, force: true });
+await cp("brains", "dist/web/brains", { recursive: true });

@@ -29,7 +29,7 @@ npm run dev
 
 Open that URL. The host binds to `127.0.0.1`. Set `PORT` to use another port. After a build, `npm start` launches `dist/server/main.js` without rebuilding.
 
-Static files come from `dist/web`. `/arena.json` is generated in memory from the compiled game file. Paths outside that bundle, including source maps, `node_modules`, and `/pkg`, respond with 404.
+Static files come from `dist/web`. `/arena.json` is generated in memory from the compiled game file. Paths outside that bundle, including source maps, `node_modules`, and `/pkg`, respond with 404. The bundle also carries the bot's brain files at `dist/web/brains/` — runtime configuration, not a secret.
 
 ## Solo / static deploy
 
@@ -43,6 +43,8 @@ npx serve dist/solo
 Open the URL with no query flag. Assets are relative (`./assets/`, `./game/`), so the same build works under a subpath when the URL ends with a slash (`npx serve dist`, then open `/solo/`). `?noclip=1` turns noclip on for that tab.
 
 `npm run build` is unchanged: `dist/web/` plus the Node host. That client bundle does not contain the host. Set `wsUrl` in `web/game/arena.game.json` to a `ws:` or `wss:` URL when the page and the host are on different origins. `?ws=` overrides it for one tab. Omit `wsUrl` and the client uses the page origin, which is what `npm start` does.
+
+`npm run build` also ships `brains/` to `dist/web/brains/` (the `check:web` gate fails on a missing or stale brain). The bot loads `brains/soldier-default.json` relative to its process cwd, so run it with the deployed root as its cwd, or pass `--brain <path>` (`CE_BRAIN` is the command host's override). A brain-only layout can point `--brain` anywhere; a split layout keeps one root.
 
 ## Controls
 
@@ -256,6 +258,7 @@ dev/scenes/   Authoring SVGs and editable source models (pre-bake)
 web/game/     arena.game.json and bake outputs (placements, doors, collision)
 web/assets/   Runtime models and textures (including .cut.glb / KTX2 products)
 web/index.html
+brains/       JSON brain files (doctrine + policy); built to dist/web/brains
 scripts/      Client bundle, bake.sh, placeholder art
 test/         Manifest, host, movement, shadows, doors, static world
 dist/         Build output (host serves dist/web, runs dist/server)
