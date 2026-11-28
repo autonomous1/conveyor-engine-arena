@@ -337,6 +337,21 @@ enumerates the live entities and expands one fresh action per binding, so the
 JSON never iterates the world. `src/combat.ts` retired when the policy landed;
 the matrices in `test/goap-combat.test.ts` drive the JSON policy.
 
+### Selecting a brain (P2)
+
+`brains/roles.json` maps a *brain role* + risk to a brain file:
+`--brain-role soldier` picks `roles.soldier[--risk ?? "default"]`;
+`--risk low|medium|high` selects the bundle (an absent risk falls back to the
+role's `default`). `--brain <file>` wins over the map, and the seat's
+`--role bot|qa|player` is a different flag (the brain one is `--brain-role`).
+An unknown role is refused before connecting: `SELECT unknown=<role> no-brain`
+(exit 2); an unknown `--risk` value is `bad risk` (exit 1). The map is validated
+at load (every bundle names a known brain id; a bad shape or JSON names its path),
+and the selected brain logs `BRAIN brain=<id> role=<role> risk=<risk> path=<file>`.
+Add a brain by adding its JSON, a `brains` row, and the role's risk bundle; a
+resolved brain is loaded once per process (path cache), so a file edit needs a
+new process.
+
 ## References
 
 - [`probe/README.md`](probe/README.md) — the full suite/shell surface, the tree

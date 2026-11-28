@@ -6,15 +6,14 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { runMission } from "./brain.js";
-import { loadBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
+import { DEFAULT_BRAIN_PATH, resolveBrainChoice, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 
-const DEFAULT_BRAIN_PATH = "brains/soldier-default.json";
 import { BotAuthRejected, BotRejected, connectBot, type BotSession } from "./connection.js";
 import { parseMission } from "./missions.js";
 import { openNodeSocket } from "./node-socket.js";
 
 const HELP = `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player]
-ce-bot run --url <ws://host> --token-file <path> --goal <mission> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa] [--count <n>] [--timeout-s <seconds>] [--brain <file>]
+ce-bot run --url <ws://host> --token-file <path> --goal <mission> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa] [--count <n>] [--timeout-s <seconds>] [--brain <file>] [--brain-role <role>] [--risk low|medium|high]
 
 connect  Open a seat, print a world-model summary every 5s, and stay idle.
 run      Chase a mission until it is met, it cannot be planned, or the timeout.
@@ -33,11 +32,13 @@ Options:
   --model         Character id (default: arena.json modelChoices[0])
   --scene-graph   Scene graph JSON used before the host frame arrives
   --regions       Baked regions JSON used before the host frame arrives
-  --role          Expected welcome role. connect has no default. run defaults to bot.
+  --role          Expected welcome role (the SEAT role). connect has no default. run defaults to bot.
   --goal          Mission text (run only)
   --count         Connections to open (run only, default 1). Names are bot-1..bot-N when count > 1.
   --timeout-s     Seconds before run gives up (default 300)
-  --brain         The brain JSON (default: brains/soldier-default.json)
+  --brain         An explicit brain JSON (wins over the role map)
+  --brain-role    A brain role from brains/roles.json (e.g. soldier, commander)
+  --risk          The role's risk bundle (default: the role's default)
   --help          Show this help
 
 Exit codes: 0 goal met, 1 usage or connection error, 2 no plan, 3 timeout, 4 auth or seat rejected.
@@ -59,6 +60,8 @@ type Args = {
   count?: number;
   timeoutS?: number;
   brain?: string;
+  brainRole?: string;
+  risk?: string;
 };
 
 type Io = {
@@ -101,6 +104,12 @@ function parseArgs(argv: readonly string[]): Args {
       if (!Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error(`bad timeout ${text}`);
       out.timeoutS = timeoutS;
     } else if (arg === "--brain") out.brain = value();
+    else if (arg === "--brain-role") out.brainRole = value();
+    else if (arg === "--risk") {
+      const risk = value();
+      if (risk !== "low" && risk !== "medium" && risk !== "high") throw new Error(`bad risk ${risk}`);
+      out.risk = risk;
+    }
     else if (arg === "--role") {
       const role = value();
       if (role !== "bot" && role !== "qa" && role !== "player") throw new Error(`bad role ${role}`);
@@ -201,9 +210,20 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
   let policy: BrainPolicy | undefined;
   if (args.command === "run") {
     try {
-      const brainFile = loadBrain(args.brain ?? DEFAULT_BRAIN_PATH, (line) => error(line));
-      doctrine = brainFile.doctrine;
-      policy = brainFile.policy;
+      const choice = resolveBrainChoice(
+        {
+          ...(args.brain === undefined ? {} : { file: args.brain }),
+          ...(args.brainRole === undefined ? {} : { role: args.brainRole }),
+          ...(args.risk === undefined ? {} : { risk: args.risk }),
+        },
+        (line) => log(line),
+      );
+      if (!choice) {
+        error(`SELECT unknown=${args.brainRole ?? "?"} no-brain`);
+        return 2;
+      }
+      doctrine = choice.file.doctrine;
+      policy = choice.file.policy;
     } catch (err) {
       error(err instanceof Error ? err.message : String(err));
       return 1;
