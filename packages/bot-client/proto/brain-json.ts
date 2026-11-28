@@ -291,7 +291,7 @@ export function loadBrain(path: string, log?: (line: string) => void): BrainFile
   const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : "brain";
   const doctrine = mergeDoctrine(obj.doctrine);
   const policy = obj.policy === undefined ? undefined : mergePolicy(obj.policy);
-  log?.(`BRAIN file=${path} id=${id}${obj.role === undefined ? "" : ` role=${String(obj.role)}`}${obj.risk === undefined ? "" : ` risk=${String(obj.risk)}`}`);
+  log?.(`BRAIN brain=${id}${obj.role === undefined ? "" : ` role=${String(obj.role)}`}${obj.risk === undefined ? "" : ` risk=${String(obj.risk)}`} path=${path}`);
   log?.(`BRAIN doctrine=${JSON.stringify(doctrine)}`);
   if (policy) log?.(`BRAIN policy params=${Object.keys(policy.params).length} facts=${Object.keys(policy.facts).length} actions=${policy.actions.length} goals=${policy.goals.map((g) => g.id).join(",")}`);
   return {
@@ -1035,4 +1035,94 @@ export function resolveBrain(path = process.env.CE_BRAIN ?? DEFAULT_BRAIN_PATH, 
   const file = loadBrain(path, log);
   cachedBrain = { path, file };
   return file;
+}
+
+// ---------------------------------------------------------------------------
+// P2 — selection: a role map (`brains/roles.json`) from role + risk to a brain.
+// ---------------------------------------------------------------------------
+
+/** One brain file's identity in the role map. */
+export type RoleMapEntry = { path: string; role: string; risk: string };
+
+/** The role map: brain ids to files, and each role's per-risk bundle. */
+export type RoleMap = {
+  v: 1;
+  brains: Record<string, RoleMapEntry>;
+  roles: Record<string, Record<string, string>>;
+};
+
+/**
+ * Load and validate `brains/roles.json` (default `brains/roles.json`).
+ * @post A role's bundle must name a brain in `brains`; a bad shape throws with
+ *       the JSON path.
+ */
+export function loadRoles(path = "brains/roles.json"): RoleMap {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    throw new Error(`roles ${path}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`roles ${path}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
+  }
+  const obj = section(parsed, "roles");
+  if (obj.v !== 1) throw new Error(`roles ${path}: v must be 1`);
+  const brainsRaw = section(obj.brains, "roles.brains");
+  const brains: Record<string, RoleMapEntry> = {};
+  for (const [id, row] of Object.entries(brainsRaw)) {
+    const r = section(row, `roles.brains.${id}`);
+    if (typeof r.path !== "string" || r.path.length === 0) throw new Error(`roles ${path}: roles.brains.${id}.path must be a file path`);
+    if (typeof r.role !== "string" || r.role.length === 0) throw new Error(`roles ${path}: roles.brains.${id}.role must be a role`);
+    if (typeof r.risk !== "string" || r.risk.length === 0) throw new Error(`roles ${path}: roles.brains.${id}.risk must be a risk level`);
+    brains[id] = { path: r.path, role: r.role, risk: r.risk };
+  }
+  const rolesRaw = section(obj.roles, "roles.roles");
+  const roles: Record<string, Record<string, string>> = {};
+  for (const [role, row] of Object.entries(rolesRaw)) {
+    const r = section(row, `roles.roles.${role}`);
+    const bundles: Record<string, string> = {};
+    for (const [risk, id] of Object.entries(r)) {
+      if (typeof id !== "string") throw new Error(`roles ${path}: roles.roles.${role}.${risk} must be a brain id`);
+      if (!brains[id]) throw new Error(`roles ${path}: roles.roles.${role}.${risk} names unknown brain "${id}"`);
+      bundles[risk] = id;
+    }
+    roles[role] = bundles;
+  }
+  return { v: 1, brains, roles };
+}
+
+/** A resolved selection: the brain file plus the identity that chose it. */
+export type BrainChoice = { id: string; path: string; role?: string; risk?: string; file: BrainFile };
+
+/**
+ * Resolve `--brain <file>` / `--role+--risk` / the default file.
+ * @post An explicit file wins; a role picks `roles[role][risk ?? "default"]`
+ *       (falling back to `default`); an unknown role returns undefined so the
+ *       caller can print `SELECT unknown=<role> no-brain` and start no session.
+ */
+export function resolveBrainChoice(
+  spec: { file?: string; role?: string; risk?: string },
+  log?: (line: string) => void,
+): BrainChoice | undefined {
+  if (spec.file !== undefined) {
+    const file = loadBrain(spec.file, log);
+    return { id: file.id, path: spec.file, ...(file.role === undefined ? {} : { role: file.role }), ...(file.risk === undefined ? {} : { risk: file.risk }), file };
+  }
+  if (spec.role !== undefined) {
+    const map = loadRoles();
+    const bundle = map.roles[spec.role];
+    if (!bundle) return undefined;
+    const id = bundle[spec.risk ?? "default"] ?? bundle.default;
+    if (!id || !map.brains[id]) return undefined;
+    const entry = map.brains[id];
+    const file = loadBrain(entry.path, log);
+    log?.(`SELECT role=${spec.role} risk=${spec.risk ?? "default"} → brain=${id}`);
+    return { id, path: entry.path, role: entry.role, risk: entry.risk, file };
+  }
+  const file = loadBrain(DEFAULT_BRAIN_PATH, log);
+  return { id: file.id, path: DEFAULT_BRAIN_PATH, file };
 }

@@ -1,0 +1,709 @@
+{
+  "v": 1,
+  "id": "commander-flank",
+  "role": "commander",
+  "risk": "high",
+  "doctrine": {
+    "plan": {
+      "replanMs": 5000,
+      "planBudgetMs": 600,
+      "threatPlanBudgetMs": 1500,
+      "coldPlanBudgetMs": 4000
+    },
+    "pursuit": {
+      "replanMs": 200,
+      "driftM": 1,
+      "windowMs": 400,
+      "leadM": 6
+    },
+    "attack": {
+      "fireMinM": 12,
+      "fireMaxM": 18,
+      "coverReachM": 0.6,
+      "retreatHp": 35,
+      "retreatThreats": 2,
+      "retreatThreatM": 8,
+      "retreatEscapeM": 18,
+      "retreatMaxMs": 6000
+    },
+    "movement": {
+      "standToleranceM": 0.35,
+      "standGoalY": 0.6,
+      "doorReachM": 1.5,
+      "rideNearM": 0.6,
+      "arrivalM": 0.6,
+      "teamSpreadM": 1.2,
+      "teamQueueM": 2
+    },
+    "executors": {
+      "arm": {
+        "attempts": 8,
+        "missionMs": 60000
+      },
+      "reload": {
+        "attempts": 6,
+        "missionMs": 90000
+      },
+      "hunt": {
+        "minutes": 2,
+        "perTargetMs": 60000
+      },
+      "defend": {
+        "minutes": 2,
+        "radiusM": 30,
+        "holdDriftM": 2,
+        "reStandMaxMs": 30000
+      },
+      "patrol": {
+        "minutes": 3
+      },
+      "stand": {
+        "missionMs": 90000
+      },
+      "walk": {
+        "legMs": 60000
+      },
+      "projectile": {
+        "throwsMax": 8,
+        "offsetsDeg": [
+          0,
+          25,
+          -25,
+          50,
+          -50,
+          90,
+          -90,
+          135,
+          -135,
+          180
+        ]
+      }
+    },
+    "predict": {
+      "snapM": 1,
+      "blend": 0.2
+    }
+  },
+  "policy": {
+    "params": {
+      "hpHigh": 70,
+      "hpWounded": 50,
+      "hpCritical": 25,
+      "underFireMs": 1500,
+      "threatM": 30,
+      "threatRingM": 8,
+      "safeRingM": 12,
+      "threatNearM": 12,
+      "minM": 0.5,
+      "walkMps": 4,
+      "fireS": 6,
+      "coverWoundedMul": 0.6,
+      "fireWoundedMul": 2,
+      "retreatThreats": 2,
+      "criticalHealCost": 0.01
+    },
+    "facts": {
+      "hpHigh": {
+        "<=": [
+          {
+            "var": "p.hpHigh"
+          },
+          {
+            "var": "hp"
+          }
+        ]
+      },
+      "hpWounded": {
+        "<=": [
+          {
+            "var": "hp"
+          },
+          {
+            "var": "p.hpWounded"
+          }
+        ]
+      },
+      "hpCritical": {
+        "<": [
+          {
+            "var": "hp"
+          },
+          {
+            "var": "p.hpCritical"
+          }
+        ]
+      },
+      "underFire": {
+        "<=": [
+          {
+            "var": "sinceHitMs"
+          },
+          {
+            "var": "p.underFireMs"
+          }
+        ]
+      },
+      "hpPressured": {
+        "or": [
+          {
+            "var": "hpCritical"
+          },
+          {
+            "and": [
+              {
+                "var": "hpWounded"
+              },
+              {
+                ">=": [
+                  {
+                    "var": "threats8"
+                  },
+                  {
+                    "var": "p.retreatThreats"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "safe": {
+        "and": [
+          {
+            "!": [
+              {
+                "var": "underFire"
+              }
+            ]
+          },
+          {
+            "==": [
+              {
+                "var": "threats12"
+              },
+              0
+            ]
+          }
+        ]
+      },
+      "needsRetreat": {
+        "or": [
+          {
+            "var": "hpPressured"
+          },
+          {
+            "and": [
+              {
+                "var": "hpWounded"
+              },
+              {
+                "!": [
+                  {
+                    "var": "safe"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "hasWeapon": {
+        "var": "weapon"
+      },
+      "hasAmmo": {
+        "var": "ammo"
+      },
+      "canHeal": {
+        "var": "healthCrate"
+      },
+      "threatVisible": {
+        "var": "threatVisible"
+      },
+      "threatNear": {
+        "and": [
+          {
+            "var": "threatVisible"
+          },
+          {
+            "<": [
+              {
+                "var": "threatD"
+              },
+              {
+                "var": "p.threatNearM"
+              }
+            ]
+          }
+        ]
+      },
+      "targetDown": {
+        "var": "targetDead"
+      },
+      "threatDown": {
+        "var": "missionDead"
+      },
+      "defended": {
+        "or": [
+          {
+            "and": [
+              {
+                "var": "targetPresent"
+              },
+              {
+                "or": [
+                  {
+                    "!": [
+                      {
+                        "var": "targetLos"
+                      }
+                    ]
+                  },
+                  {
+                    "var": "targetDead"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "var": "threatGone"
+          },
+          {
+            "and": [
+              {
+                "!": [
+                  {
+                    "var": "threatVisible"
+                  }
+                ]
+              },
+              {
+                "!": [
+                  {
+                    "var": "underFire"
+                  }
+                ]
+              },
+              {
+                "!": [
+                  {
+                    "var": "targetPresent"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "actions": [
+      {
+        "id": "seekHealth",
+        "exec": "seekHealth",
+        "bind": "healthCrate",
+        "pre": {
+          "hpWounded": true,
+          "avail": "$crate",
+          "at": "$place",
+          "safe": true
+        },
+        "eff": {
+          "hpHigh": true,
+          "used": "$crate"
+        },
+        "cost": {
+          "if": [
+            {
+              "var": "hpCritical"
+            },
+            {
+              "var": "p.criticalHealCost"
+            },
+            {
+              "/": [
+                {
+                  "max": [
+                    {
+                      "var": "p.minM"
+                    },
+                    {
+                      "var": "routeM"
+                    }
+                  ]
+                },
+                {
+                  "var": "p.walkMps"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "reload",
+        "exec": "reload",
+        "bind": "ammoCrate",
+        "pre": {
+          "hasAmmo": false,
+          "avail": "$crate",
+          "at": "$place"
+        },
+        "eff": {
+          "hasAmmo": true,
+          "used": "$crate"
+        },
+        "cost": {
+          "/": [
+            {
+              "max": [
+                {
+                  "var": "p.minM"
+                },
+                {
+                  "var": "routeM"
+                }
+              ]
+            },
+            {
+              "var": "p.walkMps"
+            }
+          ]
+        }
+      },
+      {
+        "id": "takeCover",
+        "exec": "takeCover",
+        "bind": "cover",
+        "pre": {
+          "underFire": true,
+          "threatVisible": true
+        },
+        "eff": {
+          "inCover": true,
+          "defended": true
+        },
+        "cost": {
+          "*": [
+            {
+              "/": [
+                {
+                  "max": [
+                    {
+                      "var": "p.minM"
+                    },
+                    {
+                      "var": "routeM"
+                    }
+                  ]
+                },
+                {
+                  "var": "p.walkMps"
+                }
+              ]
+            },
+            {
+              "if": [
+                {
+                  "var": "hpWounded"
+                },
+                {
+                  "var": "p.coverWoundedMul"
+                },
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "returnFireThreat",
+        "exec": "returnFire",
+        "bind": "threat",
+        "pre": {
+          "hasWeapon": true,
+          "hasAmmo": true,
+          "threatVisible": true
+        },
+        "eff": {
+          "defended": true
+        },
+        "cost": {
+          "*": [
+            {
+              "var": "p.fireS"
+            },
+            {
+              "if": [
+                {
+                  "var": "hpWounded"
+                },
+                {
+                  "var": "p.fireWoundedMul"
+                },
+                1
+              ]
+            }
+          ]
+        },
+        "when": {
+          "!": [
+            {
+              "var": "targetIsThreat"
+            }
+          ]
+        }
+      },
+      {
+        "id": "returnFireThreatOrdered",
+        "exec": "returnFire",
+        "bind": "threatOrdered",
+        "when": {
+          "var": "targetIsThreat"
+        },
+        "pre": {
+          "hasWeapon": true,
+          "hasAmmo": true,
+          "threatVisible": true
+        },
+        "eff": {
+          "defended": true,
+          "threatDown": true
+        },
+        "cost": {
+          "*": [
+            {
+              "var": "p.fireS"
+            },
+            {
+              "if": [
+                {
+                  "var": "hpWounded"
+                },
+                {
+                  "var": "p.fireWoundedMul"
+                },
+                1
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "retreat",
+        "exec": "retreat",
+        "bind": "retreat",
+        "pre": {
+          "needsRetreat": true
+        },
+        "eff": {
+          "safe": true
+        },
+        "cost": {
+          "/": [
+            {
+              "max": [
+                {
+                  "var": "p.minM"
+                },
+                {
+                  "var": "routeM"
+                }
+              ]
+            },
+            {
+              "var": "p.walkMps"
+            }
+          ]
+        }
+      },
+      {
+        "id": "returnFireNamed",
+        "exec": "returnFire",
+        "bind": "named",
+        "pre": {
+          "hasWeapon": true,
+          "hasAmmo": true
+        },
+        "eff": {
+          "threatDown": true,
+          "defended": true
+        },
+        "cost": {
+          "*": [
+            {
+              "var": "p.fireS"
+            },
+            {
+              "if": [
+                {
+                  "var": "hpWounded"
+                },
+                {
+                  "var": "p.fireWoundedMul"
+                },
+                1
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "goals": [
+      {
+        "id": "survive",
+        "want": {
+          "hpHigh": true
+        },
+        "priority": {
+          "if": [
+            {
+              "var": "hpPressured"
+            },
+            90,
+            0
+          ]
+        }
+      },
+      {
+        "id": "heal",
+        "want": {
+          "hpHigh": true
+        },
+        "priority": {
+          "if": [
+            {
+              "and": [
+                {
+                  "var": "hpWounded"
+                },
+                {
+                  "!": [
+                    {
+                      "var": "hpPressured"
+                    }
+                  ]
+                }
+              ]
+            },
+            80,
+            0
+          ]
+        }
+      },
+      {
+        "id": "defend",
+        "want": {
+          "defended": true
+        },
+        "priority": {
+          "if": [
+            {
+              "and": [
+                {
+                  "var": "underFire"
+                },
+                {
+                  "!": [
+                    {
+                      "var": "hpCritical"
+                    }
+                  ]
+                }
+              ]
+            },
+            70,
+            0
+          ]
+        }
+      },
+      {
+        "id": "rearm",
+        "want": {
+          "hasAmmo": true
+        },
+        "priority": {
+          "if": [
+            {
+              "and": [
+                {
+                  "or": [
+                    {
+                      "var": "missionAssault"
+                    },
+                    {
+                      "var": "underFire"
+                    }
+                  ]
+                },
+                {
+                  "var": "hasWeapon"
+                },
+                {
+                  "!": [
+                    {
+                      "var": "hasAmmo"
+                    }
+                  ]
+                }
+              ]
+            },
+            55,
+            0
+          ]
+        }
+      },
+      {
+        "id": "mission",
+        "want": {},
+        "insert": "mission",
+        "priority": {
+          "if": [
+            {
+              "var": "missionAssault"
+            },
+            70,
+            {
+              "var": "missionPriority"
+            }
+          ]
+        },
+        "unless": {
+          "==": [
+            {
+              "var": "missionId"
+            },
+            "heal"
+          ]
+        }
+      },
+      {
+        "id": "idle",
+        "want": {},
+        "priority": 10
+      }
+    ],
+    "orders": {
+      "assault": {
+        "id": "assault:$target",
+        "want": {
+          "threatDown": true
+        },
+        "priority": 60
+      },
+      "heal": {
+        "id": "heal",
+        "want": {
+          "hpHigh": true
+        },
+        "priority": 80
+      },
+      "regroup": {
+        "id": "regroup:$anchor",
+        "want": {
+          "at": "$anchor"
+        },
+        "priority": 45
+      }
+    }
+  }
+}

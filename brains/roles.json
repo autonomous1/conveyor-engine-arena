@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "brains": {
+    "soldier-default": {
+      "path": "brains/soldier-default.json",
+      "role": "soldier",
+      "risk": "medium"
+    },
+    "commander-flank": {
+      "path": "brains/commander-flank.json",
+      "role": "commander",
+      "risk": "high"
+    }
+  },
+  "roles": {
+    "soldier": {
+      "default": "soldier-default",
+      "medium": "soldier-default",
+      "low": "soldier-default"
+    },
+    "commander": {
+      "default": "commander-flank",
+      "high": "commander-flank",
+      "medium": "soldier-default"
+    }
+  }
+}
