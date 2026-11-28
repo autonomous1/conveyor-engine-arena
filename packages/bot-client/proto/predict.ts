@@ -11,7 +11,7 @@ import {
   wishPlanar,
   type FloorBox,
 } from "../../../src/shared/movements.js";
-import { DEFAULT_DOCTRINE, type Doctrine } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 
 /**
  * Predicted feet plus planar velocity and yaw; the y is the floor under the move.
@@ -53,7 +53,7 @@ export type MotionPredictor = {
  * Create a predictor; false makes advance() copy authority exactly.
  * @param doctrine the `predict` tier; defaults to the base-tree snap 1 m / blend 20%.
  */
-export function createMotionPredictor(predictOwned = true, doctrine: Doctrine["predict"] = DEFAULT_DOCTRINE.predict): MotionPredictor {
+export function createMotionPredictor(predictOwned = true, doctrine: BrainDoctrine["predict"] = DEFAULT_DOCTRINE.predict): MotionPredictor {
   let pose: PredictPose | undefined;
   return {
     predictOwned,

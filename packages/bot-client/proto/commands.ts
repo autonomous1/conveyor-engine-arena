@@ -1,7 +1,7 @@
 /**
  * The bot command layer: twenty-one typed handlers over a connected BotSession.
- * Node-only: no CLI, no token. The host resolves the brain JSON only when the
- * caller passes no `doctrine` (task 235 P0); the CLI/command suite own argv.
+ * Node-only: no CLI, no token, no filesystem. The caller passes the doctrine;
+ * absent = DEFAULT_DOCTRINE (the CLI resolves the brain file).
  */
 // ARCHITECTURE: The bot's twenty-one-handler command surface: parse, dispatch,
 //   status, and the cooperative abort, over a connected session.
@@ -17,7 +17,7 @@
 //   radius, stand/walk ms, projectile throws/offsets) comes from the doctrine,
 //   and a CLI order still overrides it.
 import type { BotSession } from "./connection.js";
-import { DEFAULT_DOCTRINE, resolveDoctrine, type Doctrine } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
 import { assaultGoal, healGoal, regroupGoal } from "./combat.js";
 import { parseMission } from "./missions.js";
@@ -115,8 +115,8 @@ export type DispatchOptions = { onLine?: (line: string) => void; claim?: "goal" 
 export type CreateCommandHostOptions = {
   session: BotSession;
   log: (line: string) => void;
-  /** The resolved doctrine; absent = the brain file `resolveDoctrine` names. */
-  doctrine?: Doctrine;
+  /** The resolved doctrine; absent = DEFAULT_DOCTRINE. */
+  doctrine?: BrainDoctrine;
 };
 
 /**
@@ -148,7 +148,7 @@ export type CommandHost = {
  *       returns `{error:"unknown-task"}`; bad arguments return the handler's
  *       own string (`bad-args`/`unsupported-weapon`).
  */
-export function parseCommand(raw: { name: string; args?: Record<string, unknown> }, doctrine: Doctrine = DEFAULT_DOCTRINE): Command | { error: string } {
+export function parseCommand(raw: { name: string; args?: Record<string, unknown> }, doctrine: BrainDoctrine = DEFAULT_DOCTRINE): Command | { error: string } {
   const a = raw.args ?? {};
   switch (raw.name) {
     case "arm":
@@ -323,7 +323,7 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   const session = options.session;
   const log = options.log;
   // One doctrine per host: an explicit one (the CLI), else the brain file.
-  const doctrine = options.doctrine ?? resolveDoctrine(log);
+  const doctrine = options.doctrine ?? DEFAULT_DOCTRINE;
   /** The moved bodies call `record(...)`; the host's sink is `log`. */
   const record = log;
   const world = session.world;

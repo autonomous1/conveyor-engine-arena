@@ -6,7 +6,9 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { runMission } from "./brain.js";
-import { DEFAULT_BRAIN_PATH, loadBrain, type Doctrine } from "./brain-json.js";
+import { loadBrain, type BrainDoctrine } from "./brain-json.js";
+
+const DEFAULT_BRAIN_PATH = "brains/soldier-default.json";
 import { BotAuthRejected, BotRejected, connectBot, type BotSession } from "./connection.js";
 import { parseMission } from "./missions.js";
 import { openNodeSocket } from "./node-socket.js";
@@ -195,7 +197,7 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
     return 1;
   }
 
-  let doctrine: Doctrine | undefined;
+  let doctrine: BrainDoctrine | undefined;
   if (args.command === "run") {
     try {
       doctrine = loadBrain(args.brain ?? DEFAULT_BRAIN_PATH, (line) => error(line)).doctrine;

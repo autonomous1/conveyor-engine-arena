@@ -35,7 +35,7 @@ import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
-import { DEFAULT_DOCTRINE, type Doctrine } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, type BrainDoctrine } from "./brain-json.js";
 import { hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { nearestCover } from "../../../src/shared/bots/cover.js";
 import { assaultGoal, chooseCombatGoal, combatActions, combatFacts, combatGoals, combatHeuristic, threatWatchKey, type HpClock } from "./combat.js";
@@ -86,7 +86,7 @@ export type BrainOptions = {
   /** The human operator's pawn: excluded from team leader/rank (217). */
   operatorId?: number;
   /** The resolved doctrine; absent = DEFAULT_DOCTRINE (the base-tree constants). */
-  doctrine?: Doctrine;
+  doctrine?: BrainDoctrine;
 };
 
 /**
@@ -338,7 +338,7 @@ function planPursuit(
   target: { x: number; y: number; z: number },
   velocity: { x: number; z: number },
   cache: ReturnType<typeof createNavCache>,
-  pursuit: Doctrine["pursuit"],
+  pursuit: BrainDoctrine["pursuit"],
 ): { points: Triple[]; grid: Grid; intercept: { x: number; z: number } } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;

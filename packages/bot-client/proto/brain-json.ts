@@ -1,26 +1,22 @@
 /**
  * The brain file: the doctrine tier (P0) plus the loader that resolves it.
- *
- * ARCHITECTURE: The typed `Doctrine` object and its JSON loader; the executor
- *   timers, ranges, tolerances, handler defaults and the predictor's snap/blend.
- * Wiring: `proto/brain.ts` reads DEFAULT_DOCTRINE (and a `doctrine` option);
- *   `proto/commands.ts` resolves a host's doctrine (an explicit one, else
- *   `CE_BRAIN`/`brains/soldier-default.json`) and passes it to every executor;
- *   `proto/cli.ts` resolves `--brain`.
- * Order: DEFAULT_DOCTRINE is today's constants — the P0 defaults-parity gate
- *   (`probe/doctrine-parity.ts`) diffs the base trace against the wired one.
- * Invariants: every doctrine value is a finite number (or a finite number list);
- *   a load error names the JSON path; no expression or code is accepted at P0.
  */
+// ARCHITECTURE: The doctrine tier of a brain file: executor timers, ranges,
+//   tolerances, handler defaults and the predictor's snap/blend, validated at load
+//   and defaulted to the pre-JSON constants.
+// Wiring: cli.ts loads one file and passes the typed object into runMission;
+//   brain.ts/commands.ts/predict.ts read it and never resolve a path themselves.
+// Order: load before the session's first brain call; never at import time.
+// Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
+//   (test: doctrine_defaults_equal_the_constants); an unknown key or a bad type
+//   is a load error naming its JSON path; no process-global mutable doctrine.
 import { readFileSync } from "node:fs";
 
-// `DEFAULT_DOCTRINE` is the base tree's constants, moved verbatim. The P0 rule:
-// a default here that is not the constant it replaced is a behaviour change.
 /**
  * The doctrine tier: how long, how far and how patiently the executors act.
  * @see agents/research/2026-11-28-brain-json-transition.md §4 (the schema)
  */
-export type Doctrine = {
+export type BrainDoctrine = {
   plan: { replanMs: number; planBudgetMs: number; threatPlanBudgetMs: number; coldPlanBudgetMs: number };
   pursuit: { replanMs: number; driftM: number; windowMs: number; leadM: number };
   attack: {
@@ -63,10 +59,10 @@ export type Doctrine = {
  *
  * @why planBudgetMs 600 is deliberately wider than the 79–259 ms warm plans
  *      (177); coldPlanBudgetMs 4000 is a cap, not a delay (134/136/154).
- * @invariant Every key here equals the constant it replaced; the P0 parity gate
- *            (probe/doctrine-parity.ts, test lands with the 236 port).
+ * @invariant Every key here equals the constant it replaced
+ *            (test: doctrine_defaults_equal_the_constants).
  */
-export const DEFAULT_DOCTRINE: Doctrine = {
+export const DEFAULT_DOCTRINE: BrainDoctrine = {
   plan: { replanMs: 5_000, planBudgetMs: 600, threatPlanBudgetMs: 1_500, coldPlanBudgetMs: 4_000 },
   pursuit: { replanMs: 200, driftM: 1, windowMs: 400, leadM: 6 },
   attack: {
@@ -102,15 +98,13 @@ export const DEFAULT_DOCTRINE: Doctrine = {
 };
 
 /** A loaded brain file: the identity header plus the doctrine tier (policy is P1). */
-export type BrainFile = {
+type BrainFile = {
   v: 1;
   id: string;
   role?: string;
   risk?: string;
-  doctrine: Doctrine;
+  doctrine: BrainDoctrine;
 };
-
-export const DEFAULT_BRAIN_PATH = "brains/soldier-default.json";
 
 function section(raw: unknown, path: string): Record<string, unknown> {
   if (raw === undefined) return {};
@@ -118,6 +112,18 @@ function section(raw: unknown, path: string): Record<string, unknown> {
     throw new Error(`brain ${path}: expected an object, got ${JSON.stringify(raw)}`);
   }
   return raw as Record<string, unknown>;
+}
+
+/**
+ * Reject every key the P0 schema does not name.
+ * @why The schema is closed: a P1 key (`policy`) or a typo must fail the run it
+ *      was meant to tune instead of silently running the defaults.
+ */
+function only(raw: Record<string, unknown>, allowed: readonly string[], path: string): void {
+  for (const key of Object.keys(raw)) {
+    if (allowed.includes(key)) continue;
+    throw new Error(`brain ${path}.${key}: unknown key`);
+  }
 }
 
 /** One finite number from `raw`, or `fallback` when the key is absent. */
@@ -141,25 +147,40 @@ function nums(raw: Record<string, unknown>, key: string, path: string, fallback:
 
 /**
  * Merge one `doctrine` object over DEFAULT_DOCTRINE, validating every known key.
- * @post A missing group/key keeps the default; a wrong type or a non-finite
- *       number throws with the JSON path (`doctrine.attack.retreatHp`).
+ * @post A missing group/key keeps the default; an unknown key, a wrong type or a
+ *       non-finite number throws with the JSON path (`doctrine.attack.retreatHp`).
  */
-export function mergeDoctrine(raw: unknown): Doctrine {
+function mergeDoctrine(raw: unknown): BrainDoctrine {
   const doc = section(raw, "doctrine");
+  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict"], "doctrine");
   const plan = section(doc.plan, "doctrine.plan");
+  only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs"], "doctrine.plan");
   const pursuit = section(doc.pursuit, "doctrine.pursuit");
+  only(pursuit, ["replanMs", "driftM", "windowMs", "leadM"], "doctrine.pursuit");
   const attack = section(doc.attack, "doctrine.attack");
+  only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs"], "doctrine.attack");
   const movement = section(doc.movement, "doctrine.movement");
+  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM"], "doctrine.movement");
   const exec = section(doc.executors, "doctrine.executors");
+  only(exec, ["arm", "reload", "hunt", "defend", "patrol", "stand", "walk", "projectile"], "doctrine.executors");
   const arm = section(exec.arm, "doctrine.executors.arm");
+  only(arm, ["attempts", "missionMs"], "doctrine.executors.arm");
   const reload = section(exec.reload, "doctrine.executors.reload");
+  only(reload, ["attempts", "missionMs"], "doctrine.executors.reload");
   const hunt = section(exec.hunt, "doctrine.executors.hunt");
+  only(hunt, ["minutes", "perTargetMs"], "doctrine.executors.hunt");
   const defend = section(exec.defend, "doctrine.executors.defend");
+  only(defend, ["minutes", "radiusM", "holdDriftM", "reStandMaxMs"], "doctrine.executors.defend");
   const patrol = section(exec.patrol, "doctrine.executors.patrol");
+  only(patrol, ["minutes"], "doctrine.executors.patrol");
   const stand = section(exec.stand, "doctrine.executors.stand");
+  only(stand, ["missionMs"], "doctrine.executors.stand");
   const walk = section(exec.walk, "doctrine.executors.walk");
+  only(walk, ["legMs"], "doctrine.executors.walk");
   const projectile = section(exec.projectile, "doctrine.executors.projectile");
+  only(projectile, ["throwsMax", "offsetsDeg"], "doctrine.executors.projectile");
   const predict = section(doc.predict, "doctrine.predict");
+  only(predict, ["snapM", "blend"], "doctrine.predict");
   const D = DEFAULT_DOCTRINE;
   return {
     plan: {
@@ -229,8 +250,10 @@ export function mergeDoctrine(raw: unknown): Doctrine {
 
 /**
  * Load and validate one brain file.
- * @post A JSON syntax error, a wrong `v`, or a wrong-typed doctrine value throws
- *       with the file path and the JSON path in the message.
+ * @post A JSON syntax error, a wrong `v`, an unknown key, a wrong-typed doctrine
+ *       value or a `policy` key throws with the file and JSON paths.
+ * @why The CLI resolves `--brain` once, before the session's first brain call; a
+ *      malformed file must fail the run it was meant to tune.
  */
 export function loadBrain(path: string, log?: (line: string) => void): BrainFile {
   let text: string;
@@ -246,6 +269,11 @@ export function loadBrain(path: string, log?: (line: string) => void): BrainFile
     throw new Error(`brain ${path}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
   }
   const obj = section(parsed, "brain");
+  for (const key of Object.keys(obj)) {
+    if (["v", "id", "role", "risk", "doctrine"].includes(key)) continue;
+    if (key === "policy") throw new Error(`brain ${path}: unknown key "policy" (lands in P1)`);
+    throw new Error(`brain ${path}: unknown key "${key}"`);
+  }
   if (obj.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(obj.v)}`);
   const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : "brain";
   const doctrine = mergeDoctrine(obj.doctrine);
@@ -258,33 +286,4 @@ export function loadBrain(path: string, log?: (line: string) => void): BrainFile
     ...(typeof obj.risk === "string" ? { risk: obj.risk } : {}),
     doctrine,
   };
-}
-
-let cached: { path: string; doctrine: Doctrine } | undefined;
-
-/**
- * The doctrine a host uses when the caller passes none: `CE_BRAIN`, else
- * `brains/soldier-default.json`, relative to the process cwd.
- *
- * @why A missing file falls back to DEFAULT_DOCTRINE with a `BRAIN warn` line
- *      (a driver must not crash because a config file is absent), but a file
- *      that exists and is wrong throws: a typo in the JSON must fail the run it
- *      was meant to tune, not silently run the defaults.
- */
-export function resolveDoctrine(log?: (line: string) => void): Doctrine {
-  const path = process.env.CE_BRAIN ?? DEFAULT_BRAIN_PATH;
-  if (cached?.path === path) return cached.doctrine;
-  let brain: BrainFile;
-  try {
-    brain = loadBrain(path, log);
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("ENOENT")) {
-      log?.(`BRAIN warn=${err.message} defaults=1`);
-      cached = { path, doctrine: DEFAULT_DOCTRINE };
-      return DEFAULT_DOCTRINE;
-    }
-    throw err;
-  }
-  cached = { path, doctrine: brain.doctrine };
-  return brain.doctrine;
 }
