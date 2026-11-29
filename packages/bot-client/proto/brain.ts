@@ -392,6 +392,60 @@ export function combatHeuristic(
   };
 }
 
+/**
+ * 247: is a box within `dist` of the short segment ahead? A 2D slab test against
+ * the pawn's radius, restricted to boxes that overlap the body's y range. The
+ * direct-steering paths (the straight attack fallback, the cover hold) use it to
+ * slide along a wall instead of walking perpendicular into it.
+ */
+function wallAhead(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): boolean {
+  const dx = Math.sin(yaw) * dist;
+  const dz = Math.cos(yaw) * dist;
+  const r = session.world.pawnRadius;
+  const y0 = at.y;
+  const y1 = at.y + session.world.pawnHeight;
+  for (const box of session.world.aabbs) {
+    if (box.maxY !== undefined && box.maxY <= y0 + 0.05) continue;
+    if (box.minY !== undefined && box.minY >= y1) continue;
+    const minX = box.minX - r;
+    const maxX = box.maxX + r;
+    const minZ = box.minZ - r;
+    const maxZ = box.maxZ + r;
+    let t0 = 0;
+    let t1 = 1;
+    const p = [-dx, dx, -dz, dz];
+    const q = [at.x - minX, maxX - at.x, at.z - minZ, maxZ - at.z];
+    let hit = true;
+    for (let i = 0; i < 4; i += 1) {
+      const pi = p[i]!;
+      const qi = q[i]!;
+      if (pi === 0) {
+        if (qi < 0) { hit = false; break; }
+        continue;
+      }
+      const t = qi / pi;
+      if (pi < 0) {
+        if (t > t1) { hit = false; break; }
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) { hit = false; break; }
+        if (t < t1) t1 = t;
+      }
+    }
+    if (hit) return true;
+  }
+  return false;
+}
+
+/** The first yaw offset that is clear ahead, or 0 (cornered). */
+function slideYaw(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): number {
+  if (!wallAhead(session, at, yaw, dist)) return yaw;
+  for (const side of [0.6, -0.6, 1.2, -1.2, 1.8, -1.8]) {
+    if (!wallAhead(session, at, yaw + side, dist)) return yaw + side;
+  }
+  return yaw;
+}
+
 function playerOnSegment(
   from: { x: number; y: number; z: number },
   to: { x: number; y: number; z: number },
@@ -552,6 +606,14 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   }
   const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
   const D = opts.doctrine ?? DEFAULT_DOCTRINE;
+  /** 247 instrumentation: the attack movement source (plan=1 is a planned path). */
+  let lastAttackPhase = "";
+  const attackLine = (phase: string, plan: number, range: number, los: boolean): void => {
+    if (phase === lastAttackPhase) return;
+    lastAttackPhase = phase;
+    const me = session.world.self();
+    log(`ATTACK seat=${me?.id ?? "?"} phase=${phase} target=${targetId} range=${range.toFixed(1)} los=${los ? 1 : 0} plan=${plan} at=${me ? `${me.x.toFixed(2)},${me.z.toFixed(2)}` : "?"}`);
+  };
   /**
    * The body turns before the shot.
    * @why the fire frame's yaw is authoritative, so the body must turn first or the
@@ -737,6 +799,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     // Fight or flee before trading: a nearly dead or surrounded bot breaks contact.
     const threats = threatsNear(me, D.attack.retreatThreatM);
     if (health && (health.hp < D.attack.retreatHp || threats >= D.attack.retreatThreats)) {
+      attackLine("retreat", 0, range, los);
       log(`attack: retreat hp=${health.hp} threats=${threats}`);
       // The retreat shares the attack deadline; `now` is this tick's clock.
       await retreatFrom(me, target, Math.min(deadline, now + D.attack.retreatMaxMs));
@@ -750,9 +813,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       const hold = coverHold;
       if (hold) {
+        attackLine("cover", 0, range, los);
         if (Math.hypot(hold.x - me.x, hold.z - me.z) > D.attack.coverReachM) {
           const yaw = Math.atan2(hold.x - me.x, hold.z - me.z);
-          session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
+          const slide = slideYaw(session, me, yaw, 1.0);
+          session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
         } else {
           const broken = !hasLineOfSightDag(dag, eye, targetPoint);
           if (broken !== hold.broken) {
@@ -791,6 +856,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           pursuit = undefined;
         }
       }
+      attackLine(pursuit ? "pursue" : "straight", pursuit ? 1 : 0, range, los);
       if (pursuit) {
         tick += 1;
         const step = pursuit.follower.step(pose, otherPawns(session), tick);
@@ -798,7 +864,14 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         if (step.status !== "running") pursuit = undefined;
       } else {
         const yaw = Math.atan2(dx, dz);
-        session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
+        // 247: no-plan straight steering must not walk perpendicular into a box.
+        const slide = slideYaw(session, me, yaw, 1.2);
+        if (slide !== yaw) {
+          if (lastAttackPhase !== "straight-slide") log(`attack: straight slide at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${yaw.toFixed(2)}->${slide.toFixed(2)}`);
+          session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
+        } else {
+          session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
+        }
         if (!fallbackLogged) {
           fallbackLogged = true;
           log("attack: straight fallback");
@@ -808,6 +881,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     } else {
       const aimYaw = Math.atan2(dx, dz);
       const pitch = Math.atan2(targetPoint.y - eye.y, range);
+      attackLine("face", pursuit ? 1 : 0, range, los);
       if (Math.abs(angleDiff(me.yaw, aimYaw)) > FACE_RAD) {
         if (!facing) {
           facing = true;
@@ -818,12 +892,14 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         continue;
       }
       if (range < D.attack.fireMinM) {
+        attackLine("standoff", 1, range, los);
         session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
         if (now >= nextStandoffLog) {
           nextStandoffLog = now + STANDOFF_LOG_MS;
           log(`attack: standoff range=${range.toFixed(1)}`);
         }
       } else if (now >= nextFire) {
+        attackLine("fire", 1, range, los);
         const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
           && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
         if (player) {
@@ -837,6 +913,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     }
     await delay(50);
   }
+  attackLine("timeout", 0, 0, false);
   log("attack: timeout");
   return 3;
 }
@@ -945,6 +1022,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let failStreak = 0;
   let lastCmd: FollowInput | undefined;
   let lastReason = "initial";
+  /** 246 instrumentation: the last place the pawn was seen in. */
+  let lastPlace: string | undefined;
+  /** 246: consecutive identical `failed` steps at the same place (the re-issue guard). */
+  let failedSig = "";
+  let failedCount = 0;
+  /** 246: the last finished door step, for the crossing guard. */
+  let lastDoorDone: { id: string; at: number; place: string } | undefined;
   /** The caller-owned hp clock for `underFire` (a drop within 1.5 s). */
   // Start at the live hp, not 100: a run that begins at hp 50 used to stamp a
   // "drop" on its first state build and report underFire for 1.5 s with no
@@ -1119,6 +1203,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const follow = makeFollow(walked);
     const releaseDoor = (): void => {
       if (!doorClaim) return;
+      log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released`);
       session.claims.release(doorClaim);
       doorClaim = undefined;
     };
@@ -1403,7 +1488,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const doorId = cut < 0 ? arg : arg.slice(0, cut);
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
     const stand = chooseStand(doorId, named, pose);
-    if (!stand) return undefined;
+    if (!stand) return undefined; // DOORSTEP no-stand is logged below once rank is known
     // 218: the leader takes the near stand; the followers wait 2 m behind it so
     // they cannot crowd the doorway and stall the leader.
     const self0 = session.world.self();
@@ -1443,11 +1528,47 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const leaderId = teamIds[0];
     const isLeader = self !== undefined && self.id === leaderId;
     const claimKey = `door:${team ?? "-"}:${doorId}`;
+    const stepStarted = Date.now();
+    /** 246 instrumentation: the door step lifecycle, with the failure branch named. */
+    const doorStep = (phase: "start" | "done" | "failed", why: string, at?: Pose): void => {
+      const s1 = session.world.self();
+      const pl = s1 ? session.world.placeOf(s1)?.id ?? "?" : "?";
+      log(`DOORSTEP seat=${s1?.id ?? "?"} rank=${rank} door=${doorId} named=${named ?? "-"} side=${here !== undefined && standPlace === here ? "near" : "far"} phase=${phase} why=${why} at=${at ? `${at.x.toFixed(2)},${at.z.toFixed(2)}` : "-"} place=${pl} dt=${((Date.now() - stepStarted) / 1000).toFixed(2)}`);
+    };
     if (isLeader) session.claims.acquire(claimKey, 30_000);
     let owned = false;
+    let ownedLogged = false;
+    // 245: rank-chain the claim. A follower only contends for the door once the
+    // previous rank's pawn is past the stand; without this the step that happens
+    // to be created first owns the first-come claim and the queue inverts.
+    let gatePassed = rank === 0;
+    let gateWait = 0;
+    let prevSeen = false;
+    const prevId = rank > 0 ? teamIds[rank - 1] : undefined;
+    const releaseClaim = (): void => {
+      if (doorClaim !== claimKey) return;
+      log(`door claim=${claimKey} owner=${session.world.self()?.id ?? "?"} event=released reason=door-step-done`);
+      session.claims.release(claimKey);
+      doorClaim = undefined;
+    };
     log(`door ${doorId} named=${named ?? "-"} stand=${standPlace} side=${here !== undefined && standPlace === here ? "near" : "far"} claim=${claimKey} lead=${leaderId ?? "-"} rank=${rank}`);
+    /** 245 instrumentation: the queue/step-up geometry, per seat, once per phase. */
+    const queueLine = (phase: string, at?: Pose): void => {
+      const body1 = session.world.doorBody(doorId);
+      const self1 = session.world.self();
+      const dx1 = stand.x - (body1?.position[0] ?? 0);
+      const dz1 = stand.z - (body1?.position[2] ?? 0);
+      const len1 = Math.hypot(dx1, dz1) || 1;
+      const dDoor = Math.hypot(stand.x - (body1?.position[0] ?? 0), stand.z - (body1?.position[2] ?? 0));
+      log(`QUEUE seat=${self1?.id ?? "?"} rank=${rank} phase=${phase} door=${body1 ? `${body1.position[0].toFixed(2)},${body1.position[2].toFixed(2)}` : "?"} n=${(dx1 / len1).toFixed(3)},${(dz1 / len1).toFixed(3)} stand=${stand.x.toFixed(2)},${stand.z.toFixed(2)} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} near=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} dDoor=${dDoor.toFixed(2)}${at ? ` at=${at.x.toFixed(2)},${at.z.toFixed(2)}` : ""}`);
+    };
+    queueLine("create");
     let walked = walkToPoint(pose, queue, new Set());
-    if (!walked) return undefined;
+    if (!walked) {
+      doorStep("failed", "walk");
+      return undefined;
+    }
+    doorStep("start", "create", pose);
     let follow = makeFollow(walked);
     let atQueue = rank0 > 0;
     return {
@@ -1459,10 +1580,35 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       onDone() {
         sticky = `door:${doorId}`;
       },
-      tick(current, nowTick) {
+      tick(current, nowTick, now) {
         const self = session.world.self();
         if (!owned) {
-          const row = session.world.claims().get(claimKey);
+          const row0 = session.world.claims().get(claimKey);
+          if (!gatePassed && prevId !== undefined) {
+            // The previous rank's acquire + release is the pass signal: it lives
+            // in the host claim table, so it works across processes (a position
+            // test misfires when the previous rank walks near the door early).
+            if (row0?.owner === prevId) prevSeen = true;
+            const gone = row0 === undefined || row0.owner !== prevId;
+            if (prevSeen && gone) gatePassed = true;
+            if (!prevSeen && gone && gateWait !== 0 && now - gateWait >= 12_000) {
+              log(`QUEUE rank=${rank} defer-timeout=12.0s reason=prev-never-claimed`);
+              gatePassed = true;
+            }
+            if (!gatePassed) {
+              if (gateWait === 0) gateWait = now;
+              if (now - gateWait >= 12_000) {
+                log(`QUEUE rank=${rank} defer-timeout=12.0s reason=prev-not-released`);
+                gatePassed = true;
+              } else {
+                const stepGate = follow.step(current, otherPawns(session), nowTick);
+                send(stepGate.input);
+                if (stepGate.status === "stuck") return "stuck";
+                return "running";
+              }
+            }
+          }
+          const row = row0;
           // 227: the leader retries too. The host table is first-come
           // (`claims.ts` ignores a claim while another pawn owns the key); a
           // follower whose beginDoor ran first can hold the door, and the old
@@ -1471,6 +1617,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           // and only the `stuck` recovery at 162.5 s freed it.
           if (row === undefined) session.claims.acquire(claimKey, 30_000);
           owned = self !== undefined && session.world.claims().get(claimKey)?.owner === self.id;
+          if (owned && !ownedLogged) {
+            ownedLogged = true;
+            log(`door claim=${claimKey} owner=${self?.id ?? "?"} rank=${rank} event=acquired`);
+          }
           if (!owned) {
             const step = follow.step(current, otherPawns(session), nowTick);
             send(step.input);
@@ -1488,18 +1638,32 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           return "running";
         }
         if (atQueue && rank0 > 0) {
-          // At the queue, now step up to the near stand with the leader gone.
-          const near = walkToPoint(current, nearStand, new Set());
-          if (!near) return "failed";
+          // 245: step up along the door normal to the stand itself. The tangent
+          // offset fanned the line sideways (rank 2 landed in the hall wall) and
+          // let a follower finish beside the leader instead of behind it.
+          queueLine("stepup", current);
+          const near = walkToPoint(current, stand, new Set());
+          if (!near) {
+            doorStep("failed", "step-up", current);
+            return "failed";
+          }
           follow = makeFollow(near);
           atQueue = false;
           return "running";
         }
-        if (self && Math.hypot(self.x - stand.x, self.z - stand.z) <= 0.3) return "done";
+        if (self && Math.hypot(self.x - stand.x, self.z - stand.z) <= 0.3) {
+          releaseClaim();
+          doorStep("done", "-", current);
+          return "done";
+        }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
         if (step.status === "stuck") return "stuck";
-        if (step.status === "arrived") return "done";
+        if (step.status === "arrived") {
+          releaseClaim();
+          doorStep("done", "-", current);
+          return "done";
+        }
         return "running";
       },
     };
@@ -1920,6 +2084,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         ? { hp: hpNow, at: Date.now() }
         : { hp: hpNow, at: hpClock.at };
     }
+    const placeNow = here();
+    if (placeNow !== undefined && placeNow !== lastPlace) {
+      log(`PLACE seat=${session.world.self()?.id ?? "?"} from=${lastPlace ?? "-"} to=${placeNow} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} t=${secs()}s`);
+      lastPlace = placeNow;
+    }
     const state = worldState();
     if (satisfies(state, goal.want)) return 0;
 
@@ -2012,6 +2181,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           deadlineMs: Math.min(deadline, Date.now() + D.plan.coldPlanBudgetMs),
         }), (g) => (g.want.threatDown === true ? combat : planActions));
       }
+      // 246: a crossing is not immediately re-planned in reverse. If the plan's
+      // first step is the door we just came through, drop it and re-plan once;
+      // if the door is the only route, give up with code 2 instead of flipping.
+      if (plan?.steps[0] && lastDoorDone !== undefined
+        && plan.steps[0].startsWith(`goToDoor:${lastDoorDone.id}:`)
+        && Date.now() - lastDoorDone.at < 10_000) {
+        const first = plan.steps[0];
+        log(`door re-issue suppressed id=${first} since=${((Date.now() - lastDoorDone.at) / 1000).toFixed(1)}s place=${here() ?? "-"}`);
+        const withoutDoor = planActions.filter((act) => act.id !== first);
+        plan = chooseCombatGoal(state, ladder, withoutDoor, groundedCtx, planOpts, (g) => (g.want.threatDown === true ? combat : withoutDoor));
+        if (!plan || (plan.steps[0] ?? "").startsWith(`goToDoor:${lastDoorDone.id}:`)) {
+          log(`door: give up after crossing id=${lastDoorDone.id} at=${lastDoorDone.place}`);
+          return 2;
+        }
+      }
       const planMs = Date.now() - planStarted;
       log(`plan done ${planMs}ms steps=${plan?.steps.length ?? 0} expanded=${plan?.expanded ?? 0}`);
       exec = undefined;
@@ -2062,6 +2246,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const result = exec.tick(pose, tick, Date.now());
     tick += 1;
     if (result === "done") {
+      if (exec.kind === "goToDoor") {
+        lastDoorDone = { id: exec.arg.split(":")[0] ?? "", at: Date.now(), place: here() ?? "-" };
+      }
       exec.onDone?.();
       finish(exec);
       pending = `${exec.id} finished`;
@@ -2072,6 +2259,19 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       stuckRetries = 0;
     } else if (result === "failed") {
       finish(exec, true);
+      // 246: a failed step is not re-issued unchanged. The same step failing
+      // twice at the same place is a dead end: return code 2 to the caller
+      // instead of looping the planner over the same goal.
+      const sig = `${exec.id}|${here() ?? "-"}`;
+      if (sig === failedSig) failedCount += 1;
+      else {
+        failedSig = sig;
+        failedCount = 1;
+      }
+      if (failedCount >= 2) {
+        log(`failed: give up id=${exec.id} at=${here() ?? "-"} count=${failedCount}`);
+        return 2;
+      }
       pending = `${exec.id} failed`;
       plan = undefined;
       exec = undefined;
@@ -2101,6 +2301,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   }
   } finally {
     if (doorClaim) {
+      log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released reason=mission-end`);
       session.claims.release(doorClaim);
       doorClaim = undefined;
     }
