@@ -262,3 +262,140 @@ test("doorStand for a room door overlaps that door's use volume", () => {
     assert.equal(picked?.id, ROOM_DOOR, side);
   }
 });
+
+test("follower_stays_out_of_blocked_cells", () => {
+  // The 248 offline repro: an L wall, a 0.25 m grid at the pawn radius, the
+  // planned path around the corner, and the follower integrated at MOVE_SPEED/20 Hz
+  // with no collision rejection — the pose the bot's own grid calls blocked is the
+  // live wall contact. HEAD enters a blocked cell at tick 22.
+  const R = 0.35;
+  const area = { minX: 0, minZ: 0, maxX: 12, maxZ: 12 };
+  const boxes: Box[] = [
+    { minX: 3, maxX: 3.4, minZ: 0, maxZ: 6, minY: 0, maxY: 2.1 },
+    { minX: 3, maxX: 8, minZ: 6, maxZ: 6.4, minY: 0, maxY: 2.1 },
+  ];
+  const grid = gridOf(area, boxes, R);
+  const path = findLocalPath(grid, { x: 2, z: 1 }, { x: 7.5, z: 7.5 });
+  assert.ok(path);
+  const blockedAt = (x: number, z: number): number => {
+    const i = Math.floor((x - grid.minX) / grid.cell);
+    const j = Math.floor((z - grid.minZ) / grid.cell);
+    if (i < 0 || j < 0 || i >= grid.w || j >= grid.h) return 2;
+    return grid.blocked[j * grid.w + i] ?? 2;
+  };
+  const follower = createFollower(path, grid, { radius: R });
+  let pose = poseAt(path[0]![0], path[0]![2], path[0]![1]);
+  let blocked = 0;
+  let first = "";
+  let status = "running";
+  for (let tick = 0; tick < 400 && status === "running"; tick += 1) {
+    const step = follower.step(pose, [], tick);
+    status = step.status;
+    if (status !== "running") break;
+    const stepLen = MOVE_SPEED * MOVE_DT;
+    const next = {
+      x: pose.x + Math.sin(step.input.yaw) * stepLen,
+      z: pose.z + Math.cos(step.input.yaw) * stepLen,
+    };
+    if (blockedAt(next.x, next.z) !== 0) {
+      blocked += 1;
+      if (first === "") first = `tick=${tick} pose=${next.x.toFixed(2)},${next.z.toFixed(2)}`;
+    }
+    pose = { ...pose, x: next.x, z: next.z, yaw: step.input.yaw };
+  }
+  assert.equal(status, "arrived", `status ${status} at ${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+  assert.equal(blocked, 0, `blocked-cell ticks ${blocked}; first ${first}`);
+});
+
+test("follower_passes_a_doorway", () => {
+  // Task-133's hall leaf: a 1.073 m gap between two 0.2 m frame boxes, radius
+  // 0.35. The follower must pass without stopping and without its centre entering
+  // a frame box (the old zero wish froze here for 90 s).
+  const R = 0.35;
+  const area = { minX: 0, minZ: 0, maxX: 10, maxZ: 4 };
+  const frames: Box[] = [
+    { minX: 4.8, maxX: 5, minZ: 0, maxZ: 1.4635, minY: 0, maxY: 2.1 },
+    { minX: 4.8, maxX: 5, minZ: 2.5365, maxZ: 4, minY: 0, maxY: 2.1 },
+  ];
+  const grid = gridOf(area, frames, R);
+  const path = findLocalPath(grid, { x: 2, z: 2 }, { x: 8, z: 2 });
+  assert.ok(path);
+  const follower = createFollower(path, grid, { radius: R });
+  const pose = poseAt(path[0]![0], path[0]![2], path[0]![1]);
+  let status = "running";
+  let inFrame = "";
+  for (let tick = 0; tick < 400 && status === "running"; tick += 1) {
+    for (const box of frames) {
+      if (pose.x > box.minX && pose.x < box.maxX && pose.z > box.minZ && pose.z < box.maxZ) {
+        inFrame = `tick=${tick} pose=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`;
+      }
+    }
+    const step = follower.step(pose, [], tick);
+    status = step.status;
+    if (status !== "running") break;
+    integrate(pose, step.input, grid);
+  }
+  assert.equal(status, "arrived", `status ${status} at ${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+  assert.equal(inFrame, "", `the centre entered a frame box: ${inFrame}`);
+});
+
+test("follower_keeps_clear_of_a_wall_parallel_path", () => {
+  const R = 0.5;
+  const area = { minX: -1, maxX: 10, minZ: -1, maxZ: 3 };
+  const wall: Box = { minX: 0, maxX: 8, minZ: 0, maxZ: 0.4, minY: 0, maxY: 2 };
+  const grid = gridOf(area, [wall], R);
+  const path: Array<[number, number, number]> = [[1, 0, 1], [8, 0, 1]];
+  const follower = createFollower(path, grid, { radius: R });
+  const pose = poseAt(1, 1);
+  let status = "running";
+  let overlap = "";
+  let blocked = 0;
+  for (let tick = 0; tick < 400 && status === "running"; tick += 1) {
+    if (capsuleOverlapsAabb(pose.x, pose.y, pose.z, R, PAWN_HEIGHT, wall)) overlap = `tick=${tick} pose=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`;
+    const i = Math.floor((pose.x - grid.minX) / grid.cell);
+    const j = Math.floor((pose.z - grid.minZ) / grid.cell);
+    if (i >= 0 && j >= 0 && i < grid.w && j < grid.h && grid.blocked[j * grid.w + i] !== 0) blocked += 1;
+    const step = follower.step(pose, [], tick);
+    status = step.status;
+    if (status !== "running") break;
+    integrate(pose, step.input, grid);
+  }
+  assert.equal(status, "arrived", `status ${status} at ${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+  assert.equal(blocked, 0, "the follower entered a blocked cell");
+  assert.equal(overlap, "", `capsule overlap: ${overlap}`);
+});
+
+test("follower_never_holds_at_a_blocked_probe", () => {
+  // The fake doorway the 0.25 m grid cannot represent: follower_passes_a_doorway's
+  // two 0.2 m frames and 1.073 m gap at R = 0.45, plus a wall behind the start so
+  // the back candidate is blocked too and `fitWish` reaches its final fallback.
+  // 249 returned a zero wish at the blocked strip: the 133 freeze.
+  const R = 0.45;
+  const area = { minX: 0, minZ: 0, maxX: 10, maxZ: 4 };
+  const boxes: Box[] = [
+    { minX: 4.8, maxX: 5, minZ: 0, maxZ: 1.4635, minY: 0, maxY: 2.1 },
+    { minX: 4.8, maxX: 5, minZ: 2.5365, maxZ: 4, minY: 0, maxY: 2.1 },
+    { minX: 0, maxX: 2, minZ: 0, maxZ: 4, minY: 0, maxY: 2.1 },
+  ];
+  const grid = gridOf(area, boxes, R);
+  const path: Array<[number, number, number]> = [[2.5, 0, 2], [8, 0, 2]];
+  const follower = createFollower(path, grid, { radius: R });
+  const pose = poseAt(2.5, 2);
+  let hold = "";
+  let furthest = pose.x;
+  let status = "running";
+  let tick = 0;
+  for (; tick < 200 && status === "running"; tick += 1) {
+    const step = follower.step(pose, [], tick);
+    if (step.input.moveX ** 2 + step.input.moveZ ** 2 === 0 && hold === "") {
+      hold = `tick=${tick} pose=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`;
+    }
+    status = step.status;
+    if (status !== "running") break;
+    integrate(pose, step.input, grid);
+    if (pose.x > furthest) furthest = pose.x;
+  }
+  assert.equal(hold, "", `held at a blocked probe: ${hold}`);
+  assert.equal(status, "stuck", `status ${status} at ${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+  assert.ok(furthest > 4, `did not reach the blocked strip: x ${furthest.toFixed(2)}`);
+});

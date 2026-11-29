@@ -10,7 +10,10 @@
 // Order: per-walk state — `createFollower` after the grid exists, then one
 //   `step` per host tick.
 // Invariants: `stuck` latches for the life of the walk; `passSign` is held
-//   until the blocking pawn is behind.
+//   until the blocking pawn is behind; a blocked probe does not stop the walk
+//   (when every probe is blocked the wish stays the pure-pursuit straight and
+//   the host's collision resolves the contact), and `stuck` still latches after
+//   `STUCK_TICKS` without progress (133).
 import {
   DOOR_GAP_DEPTH_M,
   DOOR_USE_OUTWARD_M,
@@ -45,6 +48,8 @@ const AVOID_GAP = 1.5;
 const AVOID_CAP = 0.6;
 /** Blocked-cell probe along the wish. */
 const PROBE = 0.5;
+/** The probe walks the segment in grid-sized steps; a corner can hide between samples. */
+const PROBE_STEP = 0.25;
 /** Right-hand cell probe. A blocked cell flips the pass to the left. */
 const SIDE_PROBE = 0.6;
 /** Under this much closure in `STUCK_TICKS` the follower reports stuck. */
@@ -161,7 +166,8 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     const rz = fx;
     const rightBlocked = cellBlocked(grid, pose.x + rx * SIDE_PROBE + fx * 0.3, pose.z + rz * SIDE_PROBE + fz * 0.3);
     const steered = avoid(pose, others, scale, fx, fz, rx, rz, rightBlocked);
-    const input = fitWish(pose, yaw, steered.forward, steered.strafe, rightBlocked);
+    const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
+    const input = fitWish(pose, yaw, steered.forward, steered.strafe, rightBlocked, probeM);
     noteProgress(pose, tick);
     return { input, status: stuck ? "stuck" : "running" };
   }
@@ -276,16 +282,23 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
   }
 
   /**
-   * Steer the wish around a blocked probe cell, and never to a standstill.
-   * @post When both the slide and the straight probe are blocked, the wish is
-   *       the pure-pursuit `straight` — the host's collision resolves the
-   *       contact — so the walk keeps moving and `step` still reports `stuck`
-   *       after `STUCK_TICKS` without progress.
-   * @why A 0.25 m probe grid cannot hold the 0.073 m corridor a 1.073 m doorway
-   *      leaves at a 0.5 m radius, so "blocked" is not a reason to stop; the
-   *      zero wish froze the bot at the open hall leaf for 90 s (task 133).
+   * Steer the wish around a blocked cell, following the current segment when the
+   * pure-pursuit lookahead would cut a corner.
+   * @post The candidate order is forward → current waypoint → both slides → the
+   *       back point; when all are blocked the wish is the pure-pursuit
+   *       `straight` — the host's collision resolves the contact — so the walk
+   *       keeps moving and `step` still reports `stuck` after `STUCK_TICKS`
+   *       without progress.
+   * @why The 1.2 m pure-pursuit point is on the next segment at a turn, so the
+   *      yaw cuts the inside corner across cells the 0.5 m probe never saw (the
+   *      248 repro: 7 of 42 ticks in a blocked cell; the live walk contacts).
+   *      A 0.25 m probe grid cannot represent a half-radius doorway gap, so the
+   *      four candidate directions are tried before the straight fallback; a
+   *      zero wish here is the 133 freeze (goap-tasks-28: 61 stuck vs 3).
+   * @invariant A wall-parallel walk and the L corner keep every tick's cell free
+   *            (test: follower_stays_out_of_blocked_cells).
    */
-  function fitWish(pose: Pose, yaw: number, forward: number, strafe: number, rightBlocked: boolean): FollowInput {
+  function fitWish(pose: Pose, yaw: number, forward: number, strafe: number, rightBlocked: boolean, probeM: number): FollowInput {
     const command = (f: number, s: number): FollowInput => {
       const wish = moveIntent(yaw, f, s);
       return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
@@ -293,16 +306,47 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     const blockedAhead = (candidate: FollowInput): boolean => {
       const mag = Math.hypot(candidate.moveX, candidate.moveZ);
       if (!(mag > 1e-4)) return false;
-      return cellBlocked(grid, pose.x + (candidate.moveX / mag) * PROBE, pose.z + (candidate.moveZ / mag) * PROBE);
+      const dx = candidate.moveX / mag;
+      const dz = candidate.moveZ / mag;
+      // Sample the whole near segment, not just its end: a corner's blocked cell
+      // can sit between the pose and a free lookahead point (the 248 tick-22
+      // case, where 0.5 m is already past the wall corner).
+      const far = Math.max(PROBE, probeM);
+      for (let dist = PROBE_STEP; dist <= far + 1e-9; dist += PROBE_STEP) {
+        if (cellBlocked(grid, pose.x + dx * dist, pose.z + dz * dist)) return true;
+      }
+      if (cellBlocked(grid, pose.x + dx * far, pose.z + dz * far)) return true;
+      return false;
     };
     const input = command(forward, strafe);
     if (!blockedAhead(input)) return input;
+    // The lookahead is on the next segment at a turn: follow this segment's
+    // waypoint until the next one is clear, instead of cutting the corner.
+    const here = path[index]!;
+    if (xz(pose, here) > 1e-6) {
+      const toWaypoint = wishTo(pose, here, 1);
+      if (!blockedAhead(toWaypoint)) return toWaypoint;
+    }
     const away = strafe !== 0 ? -strafe : rightBlocked ? -AVOID_CAP : AVOID_CAP;
     const slide = command(Math.max(forward, 0.2), away);
-    const straight = command(forward, 0);
     if (!blockedAhead(slide)) return slide;
-    if (!blockedAhead(straight)) return straight;
-    return straight;
+    const mirror = command(Math.max(forward, 0.2), -away);
+    if (!blockedAhead(mirror)) return mirror;
+    // A corner switched the waypoint within 0.5 m; when the next segment is not
+    // clear yet, step back toward the point we came from (the corner) until it is.
+    if (index > 0) {
+      const back = path[index - 1]!;
+      if (xz(pose, back) > 1e-6) {
+        const toBack = wishTo(pose, back, 1);
+        if (!blockedAhead(toBack)) return toBack;
+      }
+    }
+    // Every direction is blocked. Keep the pure-pursuit wish: a zero wish
+    // stalls the walk, the host's collision has no heading to resolve, and
+    // `noteProgress` latches `stuck` — the 133 freeze. The straight wish lets
+    // the host resolve the contact and still latches `stuck` when the walk
+    // truly does not progress (goap-tasks-28: 61 stuck vs 3 for the hold).
+    return command(forward, 0);
   }
 
   function noteProgress(pose: Pose, tick: number): void {
