@@ -15,6 +15,9 @@
 //   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
 //   `threatPlanBudgetMs`; the combat ladder plans through
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
+//   the follower grid is built at `FOLLOWER_GRID_CELL` (0.1 m) so a 0.147 m door
+//   strip has a free cell centre; the route/leg grids stay 0.25 m (the portal
+//   crosses the door);
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -58,6 +61,15 @@ const RIDE_WAIT_MS = 60_000;
 const RAISED_EPS = 0.05;
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
+/**
+ * The follower's walk-grid cell: the narrowest door strip at r=0.45 is 0.147 m,
+ * so a 0.25 m centre-sampled grid has no free cell across the leaf; 0.1 m always
+ * lands a centre inside a 0.147 m strip.
+ * @internal Exported for test/bot-grid-cell.test.ts; `gridFor` is the only consumer.
+ * @why The 1.0472 m narrowest leaf leaves 0.147 m after the two 0.45 m radii; a
+ *      0.25 m cell centre can miss that strip entirely (251 alignment lottery).
+ */
+export const FOLLOWER_GRID_CELL = 0.1;
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
 /** 217: team goto-at spread — the assigned vertex angle on this polygon. */
@@ -479,6 +491,7 @@ function planPursuit(
   velocity: { x: number; z: number },
   cache: ReturnType<typeof createNavCache>,
   pursuit: BrainDoctrine["pursuit"],
+  trace?: (line: string) => void,
 ): { points: Triple[]; grid: Grid; intercept: { x: number; z: number } } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;
@@ -490,7 +503,7 @@ function planPursuit(
   });
   if (!plan.ok) return undefined;
   const points = plan.points.map(triple);
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose)), intercept };
+  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace), intercept };
 }
 
 /**
@@ -504,6 +517,7 @@ function planToPoint(
   pose: Pose,
   point: { x: number; z: number; y?: number },
   cache: ReturnType<typeof createNavCache>,
+  trace?: (line: string) => void,
 ): { points: Triple[]; grid: Grid } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;
@@ -514,7 +528,7 @@ function planToPoint(
   });
   if (!plan.ok) return undefined;
   const points = plan.points.map(triple);
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose)) };
+  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace) };
 }
 
 /**
@@ -636,7 +650,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         const key = `${c.x.toFixed(2)},${c.z.toFixed(2)}`;
         if (tried.has(key)) continue;
         tried.add(key);
-        const planned = planToPoint(session, pose(), c, cache);
+        const planned = planToPoint(session, pose(), c, cache, log);
         if (!planned) {
           if (c.kind === "cover") log(`attack: retreat cover unreachable to=${c.x.toFixed(2)},${c.z.toFixed(2)}`);
           continue;
@@ -776,7 +790,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         || now - pursuit.at >= D.pursuit.replanMs
         || Math.hypot(pursuit.target.x - target.x, pursuit.target.z - target.z) >= D.pursuit.driftM;
       if (stale) {
-        const planned = planPursuit(session, pose, target, velocity, cache, D.pursuit);
+        const planned = planPursuit(session, pose, target, velocity, cache, D.pursuit, log);
         if (planned) {
           // Stamp after planning so the 200 ms cadence starts when the plan exists.
           const plannedAt = Date.now();
@@ -1604,14 +1618,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     if (route.steps.length === 0) {
       if (here() === place) {
         const points: Triple[] = [[pose.x, pose.y, pose.z]];
-        return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose)) };
+        return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
       }
       return undefined;
     }
     const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
     const points = legs.points.map(triple);
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose)) };
+    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
   };
 
   const walkToPoint = (
@@ -1628,7 +1642,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // the feet-floor grid first; planPath then keeps the local path up there.
     let goal = target;
     if (pose.y > floorBase(graph, pose) + RAISED_EPS && target.y >= pose.y - RAISED_EPS) {
-      const grid = gridFor(session, graph, [[pose.x, pose.y, pose.z], [target.x, target.y, target.z]], omit, pose.y);
+      const grid = gridFor(session, graph, [[pose.x, pose.y, pose.z], [target.x, target.y, target.z]], omit, pose.y, log);
       const snapped = nearestFreeCell(grid, target.x, target.z, 1, pose.y);
       if (snapped) goal = { x: snapped.x, y: pose.y, z: snapped.z };
     }
@@ -1656,7 +1670,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           const points = toDoor.points.map(triple);
           return {
             points,
-            grid: gridFor(session, graph, points, omit, placeY(graph, pose)),
+            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
             door: { id: doorId, target: goal },
           };
         }
@@ -1691,7 +1705,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             const points = toDoor.points.map(triple);
             return {
               points,
-              grid: gridFor(session, graph, points, omit, placeY(graph, pose)),
+              grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
               door: { id: doorId, target: goal },
             };
           }
@@ -1701,7 +1715,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       return undefined;
     }
     const points = plan.points.map(triple);
-    return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose)) };
+    return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose), log) };
   };
 
   /**
@@ -2342,6 +2356,7 @@ function gridFor(
   points: readonly Triple[],
   omit: ReadonlySet<string>,
   baseY: number,
+  trace?: (line: string) => void,
 ): Grid {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -2366,12 +2381,15 @@ function gridFor(
   for (const door of view.doors) if (!door.open) shut.add(door.id);
   // 204: same cab fix as outsideGridFor — see the comment there.
   const cabs = session.world.cabs?.() ?? [];
-  return buildGrid(area, navBoxes(view, graph, shut, cabs), {
-    cell: 0.25,
+  const started = Date.now();
+  const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
+    cell: FOLLOWER_GRID_CELL,
     radius: view.pawnRadius,
     height: view.pawnHeight,
     baseY,
   });
+  trace?.(`GRID cell=${FOLLOWER_GRID_CELL} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
+  return grid;
 }
 
 function placeY(graph: SceneGraph, pose: Pose): number {
