@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runBrain } from "../packages/bot-client/src/brain.ts";
+import { loadBrain } from "../packages/bot-client/src/brain-json.ts";
 import { reach } from "../src/shared/bots/goals.ts";
 import { planRoute } from "../src/shared/nav/route.ts";
 import { stopOf } from "../src/shared/scene-graph.ts";
 import { connectTestBot, startLiveArena, until } from "./support/live-arena.ts";
 
 const SHAFT = "brutalist-building-1-cbake-0.e1";
+const policy = loadBrain("brains/soldier-default.json").policy!;
 
 test("a rider at building-1-cbake-0 can leave the cab at floor 3", { timeout: 120_000 }, async (t) => {
   const arena = await startLiveArena();
@@ -34,12 +36,12 @@ test("a rider at building-1-cbake-0 can leave the cab at floor 3", { timeout: 12
       return;
     }
     const logs: string[] = [];
-    const toLanding = await runBrain(session, reach(portal.a), { timeoutMs: 60_000, log: (line) => logs.push(line) });
+    const toLanding = await runBrain(session, reach(portal.a), { policy, timeoutMs: 60_000, log: (line) => logs.push(line) });
     assert.equal(toLanding, 0, logs.join("\n"));
     const hall = graph.placeById.get(SHAFT) as { joins?: Array<string | undefined> } | undefined;
     const target = hall?.joins?.find((id): id is string => typeof id === "string" && id.includes("floor-3"));
     assert.ok(target, "no floor-3 hall join");
-    const code = await runBrain(session, reach(target), { timeoutMs: 120_000, log: (line) => logs.push(line) });
+    const code = await runBrain(session, reach(target), { policy, timeoutMs: 120_000, log: (line) => logs.push(line) });
     assert.equal(code, 0, logs.join("\n"));
     assert.ok(logs.some((line) => line.includes("start ride:")), logs.join("\n"));
     const end = session.world.self()!;

@@ -8,12 +8,14 @@ import { chooseGoal } from "../src/shared/bots/goap.ts";
 import { resolveStand } from "../src/shared/nav/stand.ts";
 import { placeAt, stopOf } from "../src/shared/scene-graph.ts";
 import { runMission } from "../packages/bot-client/src/brain.ts";
+import { loadBrain } from "../packages/bot-client/src/brain-json.ts";
 import { parseMission } from "../packages/bot-client/src/missions.ts";
 
 const loaded = loadArena();
 const graph = loaded.sceneGraph!;
 const door = loaded.view.doors.find((item) => item.id.startsWith("brutalist-building-1-cbake.door-1-1"))!;
 const stand = resolveStand({ kind: "door", doorId: door.id }, graph, loaded.view.doors)!;
+const policy = loadBrain("brains/soldier-default.json").policy!;
 
 test("stand_goal_plans_a_route_then_the_stand", () => {
   const goal = standAt({ kind: "door", doorId: door.id });
@@ -128,6 +130,7 @@ test("a_bare_stand_point_latches_the_stand_fact_without_a_yaw", async () => {
   const logs: string[] = [];
   const started = Date.now();
   const code = await runMission(standOnlySession(pawn) as never, parseMission("stand:0,0,0")!, {
+    policy,
     timeoutMs: 3_000,
     planMs: 2_000,
     predictOwned: false,

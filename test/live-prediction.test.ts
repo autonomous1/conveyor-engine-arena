@@ -9,7 +9,8 @@ test("live_predictor_tracks_host", { timeout: 60_000 }, async () => {
   try {
     const first = await until(() => session.world.self(), 5_000, "no owned pawn");
     const predictor = createMotionPredictor(true);
-    const cmd = { moveX: 0, moveZ: 1, yaw: 0 };
+    // The spawn pad's +Z is a wall (the pawn stops after 0.62 m); +X is open.
+    const cmd = { moveX: 1, moveZ: 0, yaw: 0 };
     let maxError = 0;
     const deadline = Date.now() + 1_500;
     while (Date.now() < deadline) {
@@ -20,7 +21,7 @@ test("live_predictor_tracks_host", { timeout: 60_000 }, async () => {
       await delay(20);
     }
     const last = session.world.self()!;
-    assert.ok(Math.abs(last.z - first.z) > 1, `moved ${Math.abs(last.z - first.z)}`);
+    assert.ok(Math.abs(last.x - first.x) > 1, `moved ${Math.abs(last.x - first.x)}`);
     assert.ok(maxError < 1.5, `max error ${maxError}`);
   } finally {
     session.close();

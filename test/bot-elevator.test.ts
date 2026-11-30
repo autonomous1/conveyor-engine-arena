@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runBrain } from "../packages/bot-client/src/brain.ts";
+import { loadBrain } from "../packages/bot-client/src/brain-json.ts";
 import { reach } from "../src/shared/bots/goals.ts";
 import { planRoute } from "../src/shared/nav/route.ts";
 import { stopOf } from "../src/shared/scene-graph.ts";
 import { connectTestBot, startLiveArena, until } from "./support/live-arena.ts";
+
+const policy = loadBrain("brains/soldier-default.json").policy!;
 
 test("a bot rides an elevator to an upper stop", { timeout: 120_000 }, async (t) => {
   const arena = await startLiveArena();
@@ -34,9 +37,9 @@ test("a bot rides an elevator to an upper stop", { timeout: 120_000 }, async (t)
     }
     const from = stopOf(portal.a)!;
     const logs: string[] = [];
-    const start = await runBrain(session, reach(portal.a), { timeoutMs: 60_000, log: (line) => logs.push(line) });
+    const start = await runBrain(session, reach(portal.a), { policy, timeoutMs: 60_000, log: (line) => logs.push(line) });
     assert.equal(start, 0, logs.join("\n"));
-    const code = await runBrain(session, reach(portal.b), { timeoutMs: 120_000, log: (line) => logs.push(line) });
+    const code = await runBrain(session, reach(portal.b), { policy, timeoutMs: 120_000, log: (line) => logs.push(line) });
     assert.equal(code, 0, logs.join("\n"));
     assert.ok(logs.some((line) => line.includes("start ride:")), logs.join("\n"));
     assert.ok(!logs.some((line) => line.includes("finish ride:") && line.includes("failed")), logs.join("\n"));

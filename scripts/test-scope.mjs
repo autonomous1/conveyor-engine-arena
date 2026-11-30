@@ -8,6 +8,23 @@ import { pathToFileURL } from "node:url";
 
 /** File concurrency for `node --test`; the env override is the profile knob. */
 const concurrency = process.env.TEST_CONCURRENCY ?? String(Math.max(1, availableParallelism() - 1));
+/**
+ * Live-arena and wall-clock files: run these in one serial process so a loaded
+ * runner cannot change the measurement (253). The rest keep the file concurrency.
+ */
+const SERIAL_FILES = new Set([
+  "bot-arbiter.test.ts",
+  "bot-attack.test.ts",
+  "bot-brain-real-graph.test.ts",
+  "bot-client.test.ts",
+  "bot-elevator.test.ts",
+  "bot-escape-door.test.ts",
+  "elevator-exit.test.ts",
+  "goap-ride.test.ts",
+  "host-seats.test.ts",
+  "host-teams.test.ts",
+  "live-prediction.test.ts",
+]);
 
 export function allTests() {
   return readdirSync("test").filter((file) => file.endsWith(".test.ts")).sort();
@@ -178,12 +195,29 @@ function main() {
     if (noBuild) for (const command of commands) console.log(`build skipped: ${command}`);
     else for (const command of pending) run(command.split(" ").slice(2));
   }
-  const child = spawnSync(
-    process.execPath,
-    ["--import", "./scripts/ts-ext-register.mjs", "--test", `--test-concurrency=${concurrency}`, ...selected.map((file) => `test/${file}`)],
-    { stdio: "inherit" },
-  );
-  process.exit(child.status ?? 1);
+  const serial = selected.filter((file) => SERIAL_FILES.has(file));
+  const parallel = selected.filter((file) => !SERIAL_FILES.has(file));
+  const runTests = (files, fileConcurrency) =>
+    spawnSync(
+      process.execPath,
+      ["--import", "./scripts/ts-ext-register.mjs", "--test", `--test-concurrency=${fileConcurrency}`, ...files.map((file) => `test/${file}`)],
+      { stdio: "inherit" },
+    );
+  let status = 0;
+  if (serial.length > 0) {
+    // One process per file: the host-brain exit index and the live port are
+    // process-wide, so a shared process is not isolated enough (253).
+    for (const file of serial) {
+      console.log(`serial ${file}`);
+      const child = runTests([file], 1);
+      if (child.status !== 0) status = child.status ?? 1;
+    }
+  }
+  if (parallel.length > 0) {
+    const child = runTests(parallel, concurrency);
+    if (child.status !== 0 && status === 0) status = child.status ?? 1;
+  }
+  process.exit(status);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
