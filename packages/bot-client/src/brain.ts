@@ -15,9 +15,10 @@
 //   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
 //   `threatPlanBudgetMs`; the combat ladder plans through
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
-//   the follower grid is built at `FOLLOWER_GRID_CELL` (0.1 m) so a 0.147 m door
-//   strip has a free cell centre; the route/leg grids stay 0.25 m (the portal
-//   crosses the door);
+//   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
+//   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
+//   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
+//   0.25 m (the portal crosses the door);
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -27,7 +28,7 @@ import { buildWorldState, STAND, type WorldSnapshot } from "../../../src/shared/
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { EYE_HEIGHT, INPUT_HZ, moveIntent } from "../../../src/shared/look.js";
 import { MOVE_SPEED, type FloorBox } from "../../../src/shared/movements.js";
-import { createFollower, doorStand, wishTo, type FollowInput, type FollowPawn, type Pose } from "../../../src/shared/nav/follow.js";
+import { createFollower, doorPassage, doorStand, wishTo, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../src/shared/nav/follow.js";
 import { buildGrid, findLocalPath, navBoxes, specForPlace, type Grid } from "../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../src/shared/nav/legs.js";
 import { planPath } from "../../../src/shared/nav/path.js";
@@ -62,14 +63,21 @@ const RAISED_EPS = 0.05;
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
 /**
- * The follower's walk-grid cell: the narrowest door strip at r=0.45 is 0.147 m,
- * so a 0.25 m centre-sampled grid has no free cell across the leaf; 0.1 m always
- * lands a centre inside a 0.147 m strip.
- * @internal Exported for test/bot-grid-cell.test.ts; `gridFor` is the only consumer.
- * @why The 1.0472 m narrowest leaf leaves 0.147 m after the two 0.45 m radii; a
- *      0.25 m cell centre can miss that strip entirely (251 alignment lottery).
+ * The approach grid cell: the door stand/queue and the point walks. 0.1 m lands
+ * a centre in the narrowest 0.147 m door strip.
+ * @internal Exported for test/bot-grid-cell.test.ts.
  */
-export const FOLLOWER_GRID_CELL = 0.1;
+export const APPROACH_GRID_CELL = 0.1;
+/**
+ * The crossing walk-leg grid cell. 0.25 m is enough because an open door's free
+ * strip is carried as a point passage, not as a grid cell.
+ * @internal Exported for test/bot-grid-cell.test.ts.
+ * @why The 251 POC measured p95 74 / max 261 ms at 0.1 on the long walks; 0.25
+ *      measured p50 6 / p95 39 / max 83 ms (256).
+ */
+export const WALK_GRID_CELL = 0.25;
+/** The minimum free door strip a point passage may claim. */
+const PASSAGE_MARGIN = 0.05;
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
 /** 217: team goto-at spread — the assigned vertex angle on this polygon. */
@@ -154,6 +162,8 @@ type Walk = {
   doorId?: string;
   /** 214: a shut door blocks the point route; the walk is to its near side. */
   door?: { id: string; target: { x: number; y: number; z: number } };
+  /** 257: open door strips the follower may cross on this walk's 0.25 m grid. */
+  passages?: Passage[];
 };
 
 type UseState = {
@@ -1625,7 +1635,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
     const points = legs.points.map(triple);
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
+    const passages = route.steps
+      .filter((step) => step.portal.kind === "door" && gate(step.portal) === "open")
+      .map((step) => doorPassage(step.portal, session.world.pawnRadius, PASSAGE_MARGIN))
+      .filter((passage): passage is Passage => passage !== undefined);
+    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, WALK_GRID_CELL), passages };
   };
 
   const walkToPoint = (
@@ -2122,7 +2136,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   return 3;
 
   function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
-    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius });
+    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages });
   }
 }
 
@@ -2357,6 +2371,7 @@ function gridFor(
   omit: ReadonlySet<string>,
   baseY: number,
   trace?: (line: string) => void,
+  cell: number = APPROACH_GRID_CELL,
 ): Grid {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -2383,12 +2398,12 @@ function gridFor(
   const cabs = session.world.cabs?.() ?? [];
   const started = Date.now();
   const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
-    cell: FOLLOWER_GRID_CELL,
+    cell,
     radius: view.pawnRadius,
     height: view.pawnHeight,
     baseY,
   });
-  trace?.(`GRID cell=${FOLLOWER_GRID_CELL} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
+  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
   return grid;
 }
 

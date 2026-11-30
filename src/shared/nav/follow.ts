@@ -13,7 +13,9 @@
 //   until the blocking pawn is behind; a blocked probe does not stop the walk
 //   (when every probe is blocked the wish stays the pure-pursuit straight and
 //   the host's collision resolves the contact), and `stuck` still latches after
-//   `STUCK_TICKS` without progress (133).
+//   `STUCK_TICKS` without progress (133); a sampled point inside an open door's
+//   free strip is not a grid block (the strip is `width − 2·radius` around the
+//   portal's `at` segment; a shut or too-narrow door has no passage).
 import {
   DOOR_GAP_DEPTH_M,
   DOOR_USE_OUTWARD_M,
@@ -21,6 +23,7 @@ import {
   type DoorRuntime,
 } from "../doors.js";
 import { moveIntent } from "../look.js";
+import type { ScenePortal } from "../scene-graph.js";
 import type { Grid } from "./grid.js";
 
 /** Switch to the next waypoint inside this XZ distance. */
@@ -87,7 +90,34 @@ export type FollowStep = {
 export type FollowOptions = {
   /** Own capsule radius. Default is the arena pawn, 0.5 m. */
   radius?: number;
+  /**
+   * 257: open door strips the sampled point may cross even when the raster cell
+   * is blocked. The caller passes only portals whose gate is `open`.
+   */
+  passages?: readonly Passage[];
 };
+
+/**
+ * A door crossing passage: a strip around the portal's `at` segment that the
+ * follower treats as free even when the raster cell is blocked.
+ */
+export type Passage = { a: { x: number; z: number }; b: { x: number; z: number }; halfWidth: number };
+
+/**
+ * The passage of an open door whose free strip is wider than `margin`.
+ * @post Undefined when the portal is not a door or `width − 2·radius <= margin`.
+ * @why A 0.25 m raster cannot hold a 0.147 m strip; the point on the strip can.
+ */
+export function doorPassage(portal: ScenePortal, radius: number, margin: number): Passage | undefined {
+  if (portal.kind !== "door") return undefined;
+  const strip = portal.width - 2 * radius;
+  if (!(strip > margin)) return undefined;
+  return {
+    a: { x: portal.at.a[0], z: portal.at.a[2] },
+    b: { x: portal.at.b[0], z: portal.at.b[2] },
+    halfWidth: strip / 2,
+  };
+}
 
 /**
  * Door Side type.
@@ -141,6 +171,7 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
 } {
   const path = pathIn.map(asPoint);
   const radius = opts.radius !== undefined && opts.radius > 0 ? opts.radius : 0.5;
+  const passages = opts.passages ?? [];
   let index = 0;
   let samples: Sample[] = [];
   let stuck = false;
@@ -293,15 +324,24 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
    *      yaw cuts the inside corner across cells the 0.5 m probe never saw (the
    *      248 repro: 7 of 42 ticks in a blocked cell; the live walk contacts).
    *      A 0.25 m probe grid cannot represent a half-radius doorway gap, so the
-   *      four candidate directions are tried before the straight fallback; a
+   *      four candidate directions are tried before the straight fallback; an
+   *      open door's free strip is tested as a point, not a raster cell; a
    *      zero wish here is the 133 freeze (goap-tasks-28: 61 stuck vs 3).
    * @invariant A wall-parallel walk and the L corner keep every tick's cell free
    *            (test: follower_stays_out_of_blocked_cells).
+   * @invariant A sampled point inside an open door's free strip is not a grid
+   *            block (test: follower_crosses_a_0_25_door_with_a_passage).
    */
   function fitWish(pose: Pose, yaw: number, forward: number, strafe: number, rightBlocked: boolean, probeM: number): FollowInput {
     const command = (f: number, s: number): FollowInput => {
       const wish = moveIntent(yaw, f, s);
       return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
+    };
+    const insidePassage = (x: number, z: number): boolean => {
+      for (const passage of passages) {
+        if (segmentDistance(x, z, passage.a, passage.b) <= passage.halfWidth) return true;
+      }
+      return false;
     };
     const blockedAhead = (candidate: FollowInput): boolean => {
       const mag = Math.hypot(candidate.moveX, candidate.moveZ);
@@ -313,9 +353,14 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
       // case, where 0.5 m is already past the wall corner).
       const far = Math.max(PROBE, probeM);
       for (let dist = PROBE_STEP; dist <= far + 1e-9; dist += PROBE_STEP) {
-        if (cellBlocked(grid, pose.x + dx * dist, pose.z + dz * dist)) return true;
+        const x = pose.x + dx * dist;
+        const z = pose.z + dz * dist;
+        // 257: an open door's strip is a point passage, not a raster cell.
+        if (!insidePassage(x, z) && cellBlocked(grid, x, z)) return true;
       }
-      if (cellBlocked(grid, pose.x + dx * far, pose.z + dz * far)) return true;
+      const fx = pose.x + dx * far;
+      const fz = pose.z + dz * far;
+      if (!insidePassage(fx, fz) && cellBlocked(grid, fx, fz)) return true;
       return false;
     };
     const input = command(forward, strafe);
@@ -376,6 +421,16 @@ function asPoint(point: PathPoint): Point {
 
 function xz(a: { x: number; z: number }, b: { x: number; z: number }): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
+}
+
+/** Distance from a point to a segment, clamped at the endpoints (rounded ends). */
+function segmentDistance(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
+  const abx = b.x - a.x;
+  const abz = b.z - a.z;
+  const len2 = abx * abx + abz * abz;
+  if (!(len2 > 1e-12)) return Math.hypot(x - a.x, z - a.z);
+  const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / len2));
+  return Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t));
 }
 
 function cellBlocked(grid: Grid, x: number, z: number): boolean {
