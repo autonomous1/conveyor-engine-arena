@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { plan } from "../src/shared/bots/goap.ts";
+import { plan, type Action, type Goal, type WorldState } from "../src/shared/bots/goap.ts";
+import type { BotCtx } from "../src/shared/bots/actions.ts";
+import { actionsForGoal, heuristicFor } from "../packages/bot-client/src/brain.ts";
 import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 
 const BRAIN = readFileSync(new URL("../packages/bot-client/src/brain.ts", import.meta.url), "utf8");
+
+const SHARED: Action<BotCtx>[] = [{ id: "goTo:b", pre: {}, eff: { at: "b" }, cost: 1 }];
+const COMBAT: Action<BotCtx>[] = [{ id: "fire", pre: {}, eff: { threatDown: true }, cost: 2 }];
+const CTX = {} as BotCtx;
+const MISSION: Goal = { id: "reach:b", want: { at: "b" }, priority: () => 3 };
+const ASSAULT: Goal = { id: "attack", want: { threatDown: true }, priority: () => 3 };
 
 test("plan_step_map_covers_every_kind", () => {
   const block = /const STEP_BINDERS = new Map<string, StepBinder>\(\[([\s\S]*?)\]\);/.exec(BRAIN);
@@ -43,4 +51,17 @@ test("warm_plan_budget_is_600ms", () => {
   };
   assert.equal(run(250), undefined);
   assert.ok(run(600));
+});
+
+test("mission_goal_uses_the_shared_heuristic", () => {
+  const estimate = () => 7;
+  assert.strictEqual(actionsForGoal(MISSION, SHARED, COMBAT), SHARED);
+  assert.strictEqual(heuristicFor(MISSION, estimate, COMBAT, CTX), estimate);
+});
+
+test("combat_goal_keeps_the_combat_set", () => {
+  const estimate = () => 1;
+  assert.strictEqual(actionsForGoal(ASSAULT, SHARED, COMBAT), COMBAT);
+  const heuristic = heuristicFor(ASSAULT, estimate, COMBAT, CTX);
+  assert.equal(heuristic({} as WorldState), 2);
 });

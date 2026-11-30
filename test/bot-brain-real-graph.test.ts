@@ -651,6 +651,27 @@ test("a path mission routes around a low box instead of the straight line", asyn
 
 type HallDoor = (typeof loaded.view.doors)[number];
 
+/**
+ * 254: the live `BotSession` exposes the claims table (`session.claims` and
+ * `world.claims()`); the fake sessions must carry the same API because the
+ * door step claims its key. The pawns in these fixtures have no id, so the
+ * owner is `undefined` and the leader/owner comparison matches.
+ */
+function fakeClaims(owner: number | undefined) {
+  const table = new Map<string, { owner: number | undefined }>();
+  return {
+    session: {
+      acquire: (key: string) => {
+        if (!table.has(key)) table.set(key, { owner });
+      },
+      release: (key: string) => {
+        table.delete(key);
+      },
+    },
+    world: () => table,
+  };
+}
+
 /** The 134 fixture: the run's end state — base hall, key held, only the `-0` leaf open. */
 function baseHallDoors(): HallDoor[] {
   return loaded.view.doors.map((door) => (door.id === HALL_1_DOOR ? { ...door, open: true, locked: false } : door));
@@ -659,6 +680,7 @@ function baseHallDoors(): HallDoor[] {
 /** A session that never moves: the executor plans, walks in place, and the follower reports stuck. */
 function baseHallSession(doors: readonly HallDoor[]) {
   const bodies = new Map(doors.map((door) => [door.id, door]));
+  const claims = fakeClaims(undefined);
   return {
     spectate: false,
     close() {},
@@ -670,6 +692,7 @@ function baseHallSession(doors: readonly HallDoor[]) {
       resetSeq() {},
       callElevator() {},
     },
+    claims: claims.session,
     world: {
       aabbs: loaded.view.aabbs,
       pawnRadius: loaded.view.pawnRadius,
@@ -678,6 +701,8 @@ function baseHallSession(doors: readonly HallDoor[]) {
       teamOf: () => undefined,
       others: () => [],
       cabs: () => [],
+      claims: claims.world,
+      claimsSupported: () => false,
       door: (id: string) => doors.find((door) => door.id === id),
       doors: () => doors,
       doorBody: (id: string) => bodies.get(id),
@@ -709,6 +734,7 @@ function doorwaySession(stopped?: () => boolean, speed?: number | ((doors: HallD
   // are shared across tests (`loaded.view.doors`).
   const doors = baseHallDoors().map((door) => ({ ...door }));
   const bodies = new Map(doors.map((door) => [door.id, door]));
+  const claims = fakeClaims(undefined);
   const pawn: MovingPawn = { ...HALL_POSE, vx: 0, vz: 0, yaw: 0 };
   const radius = loaded.view.pawnRadius;
   const height = loaded.view.pawnHeight;
@@ -741,7 +767,7 @@ function doorwaySession(stopped?: () => boolean, speed?: number | ((doors: HallD
       resetSeq() {},
       callElevator() {},
     },
-    claims: { acquire() {}, release() {} },
+    claims: claims.session,
     messages: { say: () => true },
     world: {
       aabbs: loaded.view.aabbs,
@@ -751,6 +777,8 @@ function doorwaySession(stopped?: () => boolean, speed?: number | ((doors: HallD
       teamOf: () => undefined,
       others: () => [],
       cabs: () => [],
+      claims: claims.world,
+      claimsSupported: () => false,
       door: (id: string) => doors.find((door) => door.id === id),
       doors: () => doors,
       doorBody: (id: string) => bodies.get(id),

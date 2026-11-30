@@ -15,6 +15,10 @@
 //   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
 //   `threatPlanBudgetMs`; the combat ladder plans through
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
+//   a non-combat mission goal plans with the shared `actions` and
+//   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
+//   action set and `max(estimate, combatHeuristic)`; a goal whose first step
+//   failed twice is demoted for the next plan;
 //   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
 //   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
 //   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
@@ -412,6 +416,47 @@ export function combatHeuristic(
     }
     return Number.isFinite(best) ? best : 0;
   };
+}
+
+/**
+ * The per-goal action set: a `threatDown` goal plans with the combat set alone;
+ * the mission goal uses its own grounding; any other goal uses the ladder union.
+ * @internal Exported for test/bot-plan-seams.test.ts.
+ * @post A combat goal gets `combat`; the mission goal gets `missionActions`; any
+ *       other goal gets `actions` (the defaults keep the pure-test call small).
+ * @why A mission goal must not inherit the ladder union's extra places (the e1
+ *      exit) or leave the shared route through a combat action (254).
+ */
+export function actionsForGoal(
+  goal: Goal,
+  actions: readonly Action<BotCtx>[],
+  combat: readonly Action<BotCtx>[],
+  missionActions: readonly Action<BotCtx>[] = actions,
+  missionId: string = goal.id,
+): readonly Action<BotCtx>[] {
+  if (goal.want.threatDown === true) return combat;
+  return goal.id === missionId ? missionActions : actions;
+}
+
+/**
+ * The per-goal plan heuristic: a `threatDown` goal keeps the combat floor; any
+ * other goal uses the shared estimate alone.
+ * @internal Exported for test/bot-plan-seams.test.ts.
+ * @post A non-combat goal gets `estimate` unchanged; a combat goal gets
+ *       `max(estimate, combatHeuristic(goal, combat, ctx))`.
+ * @why The ladder applied the max and the combined action set to every goal; for
+ *      a mission goal that pair is inadmissible and returned the 6-step e1 route
+ *      instead of the shared 5-step (254).
+ */
+export function heuristicFor(
+  goal: Goal,
+  estimate: (s: WorldState) => number,
+  combat: readonly Action<BotCtx>[],
+  ctx: BotCtx,
+): (s: WorldState) => number {
+  if (goal.want.threatDown !== true) return estimate;
+  const floor = combatHeuristic(goal, combat, ctx);
+  return (s) => Math.max(estimate(s), floor(s));
 }
 
 function playerOnSegment(
@@ -948,6 +993,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   const collected = new Set<string>();
   let sticky: string | undefined;
   let actions: ReturnType<typeof groundActions> = [];
+  /** 254: the mission's own grounding; the union `actions` also carries the ladder's places. */
+  let missionActions: ReturnType<typeof groundActions> = [];
   let ctx: BotCtx | undefined;
   let placements: ReturnType<BotSession["world"]["pickupPlacements"]> = [];
   let grounded = "";
@@ -967,6 +1014,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let stuckSig = "";
   let stuckRetries = 0;
   let failStreak = 0;
+  /** 254: the goal of the last plan; two failed first steps demote it for one plan. */
+  let planGoalId: string | undefined;
+  let failedGoalId: string | undefined;
+  let failedGoalCount = 0;
+  let demotedGoal: string | undefined;
   let lastCmd: FollowInput | undefined;
   let lastReason = "initial";
   /** The caller-owned hp clock for `underFire` (a drop within 1.5 s). */
@@ -1016,6 +1068,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // miss (a health crate is neither a key nor gear).
     const groundStarted = performance.now();
     actions = groundActions(graph, placements, groundGoalsNow(), stand);
+    // The mission's own plan must not inherit the ladder union's extra places
+    // (the e1 exit a combat/ladder goal grounds); it uses the direct shared set
+    // that `chooseGoal` plans in the 253 diagnostic (254).
+    missionActions = groundActions(graph, placements, [goal], stand);
+    const addBoth = (act: Action<BotCtx>): void => {
+      if (!actions.some((row) => row.id === act.id)) actions.push(act);
+      if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
+    };
     // Shared `groundActions` drops keys no locked door names (`pickupsInOrder`
     // keeps only the ranked keys), so the new arena's four routine keys cannot
     // be planned: `retrieve:key-<n>` grounds no `pickup:key-<n>` and starves the
@@ -1028,8 +1088,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const item = placements.find((row) => row.id === id);
         if (item) {
           const place = placeOfPickup(graph, item);
-          if (!actions.some((a) => a.id === `goTo:${place}`)) actions.push(goTo(place));
-          actions.push(pickup(item, place));
+          addBoth(goTo(place));
+          addBoth(pickup(item, place));
         }
       }
     }
@@ -1045,9 +1105,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       .filter((act) => act.id.startsWith("goToDoor:") && !lockedDoors.has(act.id.slice("goToDoor:".length).split(":")[0]!));
     let doorAdded = 0;
     for (const act of doorActions) {
-      if (actions.some((row) => row.id === act.id)) continue;
-      actions.push(act);
-      doorAdded += 1;
+      if (!actions.some((row) => row.id === act.id)) {
+        actions.push(act);
+        doorAdded += 1;
+      }
+      if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
     }
     // A `hasAmmo` order must use the combat `reload:<crate>` (which pays the
     // walk); the shared `pickup:<ammo>` costs a flat ACT_S, ignoring the route,
@@ -2009,19 +2071,22 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const vocab: VocabularyInput = {
         clock: hpClock, now: Date.now(), target: missionTarget(), enemies: opts.enemies, ctx: groundedCtx, policy: opts.policy, onNote: log,
       };
-      const ladder = combatGoalsFor(session, state, goal, vocab);
+      const excludedGoal = demotedGoal;
+      demotedGoal = undefined;
+      const ladder = combatGoalsFor(session, state, goal, vocab).filter((g) => g.id !== excludedGoal);
       const combat = combatActionsFor(session, vocab);
-      const planActions = combat.length > 0 ? [...actions, ...combat] : actions;
       log(`plan ladder target=${missionTarget() ?? "-"} combat=${combat.length} goals=${ladder.map((g) => `${g.id}@${g.priority(state)}`).join(",")}`);
       const planDeadline = Math.min(deadline, Date.now() + budgetMs);
       // One route-bound closure per goal (the 160/185 contract): re-creating
       // `estimateSeconds` inside the heuristic made every state a fresh "start"
       // and paid the classify/route compile per evaluation (merged 188).
+      let attemptedGoal: string | undefined;
       const planOpts = (g: Goal): PlanOptions => {
+        attemptedGoal = g.id;
         const estimate = estimateSeconds(g, groundedCtx, placements, stand);
         return {
           minCost: groundedCtx.minActionS,
-          heuristic: (s) => Math.max(estimate(s), combatHeuristic(g, planActions, groundedCtx)(s)),
+          heuristic: heuristicFor(g, estimate, combat, groundedCtx),
           deadlineMs: planDeadline,
           now: () => Date.now(),
           ...(opts.maxExpand !== undefined ? { maxExpand: opts.maxExpand } : {}),
@@ -2030,16 +2095,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       };
       log("plan start");
       const planStarted = Date.now();
-      plan = chooseCombatGoal(state, ladder, planActions, groundedCtx, planOpts, (g) => (g.want.threatDown === true ? combat : planActions));
+      plan = chooseCombatGoal(state, ladder, actions, groundedCtx, planOpts, (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
       // A periodic replan gets 250 ms; if that is not enough for a state that
       // exists, retry once at the cold budget before declaring `unsatisfiable`
       // (136).
       if (!plan && reason === "safety") {
-        plan = chooseCombatGoal(state, ladder, planActions, groundedCtx, (g) => ({
+        plan = chooseCombatGoal(state, ladder, actions, groundedCtx, (g) => ({
           ...planOpts(g),
           deadlineMs: Math.min(deadline, Date.now() + D.plan.coldPlanBudgetMs),
-        }), (g) => (g.want.threatDown === true ? combat : planActions));
+        }), (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
       }
+      if (plan) planGoalId = attemptedGoal;
       const planMs = Date.now() - planStarted;
       log(`plan done ${planMs}ms steps=${plan?.steps.length ?? 0} expanded=${plan?.expanded ?? 0}`);
       exec = undefined;
@@ -2071,6 +2137,18 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const created = begin(id, pose);
       if (!created) {
         failStreak += 1;
+        if (planGoalId !== undefined && planGoalId === failedGoalId) failedGoalCount += 1;
+        else {
+          failedGoalId = planGoalId;
+          failedGoalCount = 1;
+        }
+        if (planGoalId !== undefined && failedGoalCount >= 2) {
+          demotedGoal = planGoalId;
+          failedGoalId = undefined;
+          failedGoalCount = 0;
+          failStreak = 0;
+          log(`demote goal id=${planGoalId}`);
+        }
         log(`start ${id} t=${secs()}s reason=${lastReason}`);
         log(`finish ${id} t=${secs()}s dt=0.00s failed`);
         if (failStreak >= 2) return 2;
