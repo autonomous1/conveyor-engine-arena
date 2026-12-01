@@ -15,6 +15,19 @@
 //   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
 //   `threatPlanBudgetMs`; the combat ladder plans through
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
+//   a non-combat mission goal plans with the shared `actions` and
+//   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
+//   action set and `max(estimate, combatHeuristic)`; a goal whose first step
+//   failed twice is demoted for the next plan;
+//   a follower defers to the previous rank via the host claim table (12 s
+//   fallback); the step-up walks the door normal to the stand; a failed
+//   signature gives up after two; a finished crossing is not reversed within
+//   10 s; the direct-steering attack paths slide along a wall (cornered →
+//   straight);
+//   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
+//   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
+//   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
+//   0.25 m (the portal crosses the door);
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -24,7 +37,7 @@ import { buildWorldState, STAND, type WorldSnapshot } from "../../../src/shared/
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { EYE_HEIGHT, INPUT_HZ, moveIntent } from "../../../src/shared/look.js";
 import { MOVE_SPEED, type FloorBox } from "../../../src/shared/movements.js";
-import { createFollower, doorStand, wishTo, type FollowInput, type FollowPawn, type Pose } from "../../../src/shared/nav/follow.js";
+import { createFollower, doorPassage, doorStand, wishTo, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../src/shared/nav/follow.js";
 import { buildGrid, findLocalPath, navBoxes, specForPlace, type Grid } from "../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../src/shared/nav/legs.js";
 import { planPath } from "../../../src/shared/nav/path.js";
@@ -59,11 +72,21 @@ const RAISED_EPS = 0.05;
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
 /**
- * 251: the follower's walk-grid cell. The narrowest door strip at r=0.45 is
- * 0.147 m, so a 0.25 m centre-sampled grid has no free cell across the leaf;
- * 0.1 m always lands a centre inside a 0.147 m strip.
+ * The approach grid cell: the door stand/queue and the point walks. 0.1 m lands
+ * a centre in the narrowest 0.147 m door strip.
+ * @internal Exported for test/bot-grid-cell.test.ts.
  */
-const FOLLOWER_GRID_CELL = 0.1;
+export const APPROACH_GRID_CELL = 0.1;
+/**
+ * The crossing walk-leg grid cell. 0.25 m is enough because an open door's free
+ * strip is carried as a point passage, not as a grid cell.
+ * @internal Exported for test/bot-grid-cell.test.ts.
+ * @why The 251 POC measured p95 74 / max 261 ms at 0.1 on the long walks; 0.25
+ *      measured p50 6 / p95 39 / max 83 ms (256).
+ */
+export const WALK_GRID_CELL = 0.25;
+/** The minimum free door strip a point passage may claim. */
+const PASSAGE_MARGIN = 0.05;
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
 /** 217: team goto-at spread — the assigned vertex angle on this polygon. */
@@ -148,6 +171,8 @@ type Walk = {
   doorId?: string;
   /** 214: a shut door blocks the point route; the walk is to its near side. */
   door?: { id: string; target: { x: number; y: number; z: number } };
+  /** 257: open door strips the follower may cross on this walk's 0.25 m grid. */
+  passages?: Passage[];
 };
 
 type UseState = {
@@ -399,12 +424,58 @@ export function combatHeuristic(
 }
 
 /**
- * 247: is a box within `dist` of the short segment ahead? A 2D slab test against
- * the pawn's radius, restricted to boxes that overlap the body's y range. The
- * direct-steering paths (the straight attack fallback, the cover hold) use it to
- * slide along a wall instead of walking perpendicular into it.
+ * The per-goal action set: a `threatDown` goal plans with the combat set alone;
+ * the mission goal uses its own grounding; any other goal uses the ladder union.
+ * @internal Exported for test/bot-plan-seams.test.ts.
+ * @post A combat goal gets `combat`; the mission goal gets `missionActions`; any
+ *       other goal gets `actions` (the defaults keep the pure-test call small).
+ * @why A mission goal must not inherit the ladder union's extra places (the e1
+ *      exit) or leave the shared route through a combat action (254).
  */
-function wallAhead(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): boolean {
+export function actionsForGoal(
+  goal: Goal,
+  actions: readonly Action<BotCtx>[],
+  combat: readonly Action<BotCtx>[],
+  missionActions: readonly Action<BotCtx>[] = actions,
+  missionId: string = goal.id,
+): readonly Action<BotCtx>[] {
+  if (goal.want.threatDown === true) return combat;
+  return goal.id === missionId ? missionActions : actions;
+}
+
+/**
+ * The per-goal plan heuristic: a `threatDown` goal keeps the combat floor; any
+ * other goal uses the shared estimate alone.
+ * @internal Exported for test/bot-plan-seams.test.ts.
+ * @post A non-combat goal gets `estimate` unchanged; a combat goal gets
+ *       `max(estimate, combatHeuristic(goal, combat, ctx))`.
+ * @why The ladder applied the max and the combined action set to every goal; for
+ *      a mission goal that pair is inadmissible and returned the 6-step e1 route
+ *      instead of the shared 5-step (254).
+ */
+export function heuristicFor(
+  goal: Goal,
+  estimate: (s: WorldState) => number,
+  combat: readonly Action<BotCtx>[],
+  ctx: BotCtx,
+): (s: WorldState) => number {
+  if (goal.want.threatDown !== true) return estimate;
+  const floor = combatHeuristic(goal, combat, ctx);
+  return (s) => Math.max(estimate(s), floor(s));
+}
+
+/**
+ * Is a box within `dist` of the short segment ahead? A 2D slab test against the
+ * pawn's radius, restricted to boxes that overlap the body's y range. The
+ * direct-steering attack paths use it to slide along a wall.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post The segment/box overlap is tested in XZ after the radius expansion, and
+ *       boxes outside the body's y range are ignored.
+ * @why 247: the straight fallback and the cover hold walked perpendicular into
+ *      a wall; the walk class fell 6→1 with the slide (a sub-guard, not the
+ *      outside-combat fix).
+ */
+export function wallAhead(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): boolean {
   const dx = Math.sin(yaw) * dist;
   const dz = Math.cos(yaw) * dist;
   const r = session.world.pawnRadius;
@@ -443,13 +514,83 @@ function wallAhead(session: BotSession, at: { x: number; y: number; z: number },
   return false;
 }
 
-/** The first yaw offset that is clear ahead, or 0 (cornered). */
-function slideYaw(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): number {
+/**
+ * The first yaw offset that is clear ahead, or 0 (cornered).
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post A clear yaw is returned unchanged; a cornered pawn keeps the input yaw
+ *       (it may still contact).
+ * @why 247: the slide is a sub-guard, not the outside-combat fix; a cornered
+ *      pawn still walks straight and may still contact.
+ * @invariant The slide is a sub-guard: a clear yaw is returned unchanged and a
+ *            cornered pawn still walks straight (test: slideYaw_keeps_a_cornered_yaw).
+ */
+export function slideYaw(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): number {
   if (!wallAhead(session, at, yaw, dist)) return yaw;
   for (const side of [0.6, -0.6, 1.2, -1.2, 1.8, -1.8]) {
     if (!wallAhead(session, at, yaw + side, dist)) return yaw + side;
   }
   return yaw;
+}
+
+/**
+ * The rank gate for the door claim: rank 0 passes; rank r passes once it has
+ * seen rank r−1 own and then release the key, or after a 12 s timeout.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post The two 12 s branches are distinct (`prev-never-claimed` and
+ *       `prev-not-released`); the returned state carries the seen/wait progress.
+ * @why The host claim table is cross-process; a position test misfires when the
+ *      previous rank walks near the door early (245).
+ * @invariant A follower defers to the previous rank via the host claim table
+ *            (test: queueGate_defers_until_the_previous_rank_releases).
+ */
+export function queueGate(
+  rank: number,
+  prevId: number | undefined,
+  owner: number | undefined,
+  prevSeen: boolean,
+  gateWait: number,
+  now: number,
+): { pass: boolean; prevSeen: boolean; gateWait: number; timeout?: "prev-never-claimed" | "prev-not-released" } {
+  if (rank === 0 || prevId === undefined) return { pass: true, prevSeen, gateWait };
+  const seen = prevSeen || owner === prevId;
+  const gone = owner === undefined || owner !== prevId;
+  if (seen && gone) return { pass: true, prevSeen: seen, gateWait };
+  if (!seen && gone && gateWait !== 0 && now - gateWait >= 12_000) {
+    return { pass: true, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
+  }
+  const waited = gateWait === 0 ? now : gateWait;
+  if (now - waited >= 12_000) return { pass: true, prevSeen: seen, gateWait: waited, timeout: "prev-not-released" };
+  return { pass: false, prevSeen: seen, gateWait: waited };
+}
+
+/**
+ * The failed-signature give-up: the same step failing twice at the same place
+ * is a dead end.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post A different signature restarts the count at 1; `giveUp` at 2.
+ * @invariant A failed signature gives up after two
+ *            (test: failedGiveUp_is_true_on_the_second_identical_signature).
+ */
+export function failedGiveUp(signature: string, previous: string, count: number): { count: number; giveUp: boolean } {
+  const next = signature === previous ? count + 1 : 1;
+  return { count: next, giveUp: next >= 2 };
+}
+
+/** The last finished door step, for the crossing guard. */
+export type DoorDone = { id: string; at: number; place: string };
+
+/**
+ * A finished door crossing is not immediately re-planned in reverse: the next
+ * plan's first step is the same door within 10 s.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post Only the first step is considered; false outside the 10 s window.
+ * @invariant A finished crossing is not reversed within 10 s
+ *            (test: crossingGuard_suppresses_the_reverse_step_within_10s).
+ */
+export function crossingGuard(firstStep: string | undefined, lastDoorDone: DoorDone | undefined, now: number): boolean {
+  if (firstStep === undefined || lastDoorDone === undefined) return false;
+  if (now - lastDoorDone.at >= 10_000) return false;
+  return firstStep.startsWith(`goToDoor:${lastDoorDone.id}:`);
 }
 
 function playerOnSegment(
@@ -1009,6 +1150,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   const collected = new Set<string>();
   let sticky: string | undefined;
   let actions: ReturnType<typeof groundActions> = [];
+  /** 254: the mission's own grounding; the union `actions` also carries the ladder's places. */
+  let missionActions: ReturnType<typeof groundActions> = [];
   let ctx: BotCtx | undefined;
   let placements: ReturnType<BotSession["world"]["pickupPlacements"]> = [];
   let grounded = "";
@@ -1028,15 +1171,20 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let stuckSig = "";
   let stuckRetries = 0;
   let failStreak = 0;
-  let lastCmd: FollowInput | undefined;
-  let lastReason = "initial";
+  /** 254: the goal of the last plan; two failed first steps demote it for one plan. */
+  let planGoalId: string | undefined;
+  let failedGoalId: string | undefined;
+  let failedGoalCount = 0;
+  let demotedGoal: string | undefined;
   /** 246 instrumentation: the last place the pawn was seen in. */
   let lastPlace: string | undefined;
   /** 246: consecutive identical `failed` steps at the same place (the re-issue guard). */
   let failedSig = "";
   let failedCount = 0;
   /** 246: the last finished door step, for the crossing guard. */
-  let lastDoorDone: { id: string; at: number; place: string } | undefined;
+  let lastDoorDone: DoorDone | undefined;
+  let lastCmd: FollowInput | undefined;
+  let lastReason = "initial";
   /** The caller-owned hp clock for `underFire` (a drop within 1.5 s). */
   // Start at the live hp, not 100: a run that begins at hp 50 used to stamp a
   // "drop" on its first state build and report underFire for 1.5 s with no
@@ -1084,6 +1232,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // miss (a health crate is neither a key nor gear).
     const groundStarted = performance.now();
     actions = groundActions(graph, placements, groundGoalsNow(), stand);
+    // The mission's own plan must not inherit the ladder union's extra places
+    // (the e1 exit a combat/ladder goal grounds); it uses the direct shared set
+    // that `chooseGoal` plans in the 253 diagnostic (254).
+    missionActions = groundActions(graph, placements, [goal], stand);
+    const addBoth = (act: Action<BotCtx>): void => {
+      if (!actions.some((row) => row.id === act.id)) actions.push(act);
+      if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
+    };
     // Shared `groundActions` drops keys no locked door names (`pickupsInOrder`
     // keeps only the ranked keys), so the new arena's four routine keys cannot
     // be planned: `retrieve:key-<n>` grounds no `pickup:key-<n>` and starves the
@@ -1096,8 +1252,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const item = placements.find((row) => row.id === id);
         if (item) {
           const place = placeOfPickup(graph, item);
-          if (!actions.some((a) => a.id === `goTo:${place}`)) actions.push(goTo(place));
-          actions.push(pickup(item, place));
+          addBoth(goTo(place));
+          addBoth(pickup(item, place));
         }
       }
     }
@@ -1113,9 +1269,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       .filter((act) => act.id.startsWith("goToDoor:") && !lockedDoors.has(act.id.slice("goToDoor:".length).split(":")[0]!));
     let doorAdded = 0;
     for (const act of doorActions) {
-      if (actions.some((row) => row.id === act.id)) continue;
-      actions.push(act);
-      doorAdded += 1;
+      if (!actions.some((row) => row.id === act.id)) {
+        actions.push(act);
+        doorAdded += 1;
+      }
+      if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
     }
     // A `hasAmmo` order must use the combat `reload:<crate>` (which pays the
     // walk); the shared `pickup:<ammo>` costs a flat ACT_S, ignoring the route,
@@ -1496,7 +1654,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const doorId = cut < 0 ? arg : arg.slice(0, cut);
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
     const stand = chooseStand(doorId, named, pose);
-    if (!stand) return undefined; // DOORSTEP no-stand is logged below once rank is known
+    if (!stand) return undefined;
     // 218: the leader takes the near stand; the followers wait 2 m behind it so
     // they cannot crowd the doorway and stall the leader.
     const self0 = session.world.self();
@@ -1547,11 +1705,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let owned = false;
     let ownedLogged = false;
     // 245: rank-chain the claim. A follower only contends for the door once the
-    // previous rank's pawn is past the stand; without this the step that happens
-    // to be created first owns the first-come claim and the queue inverts.
-    let gatePassed = rank === 0;
-    let gateWait = 0;
+    // previous rank's pawn has owned and released it; without this the step that
+    // happens to be created first owns the first-come claim and the queue
+    // inverts. `queueGate` keeps the report's two 12 s timeout branches.
     let prevSeen = false;
+    let gateWait = 0;
     const prevId = rank > 0 ? teamIds[rank - 1] : undefined;
     const releaseClaim = (): void => {
       if (doorClaim !== claimKey) return;
@@ -1592,29 +1750,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const self = session.world.self();
         if (!owned) {
           const row0 = session.world.claims().get(claimKey);
-          if (!gatePassed && prevId !== undefined) {
-            // The previous rank's acquire + release is the pass signal: it lives
-            // in the host claim table, so it works across processes (a position
-            // test misfires when the previous rank walks near the door early).
-            if (row0?.owner === prevId) prevSeen = true;
-            const gone = row0 === undefined || row0.owner !== prevId;
-            if (prevSeen && gone) gatePassed = true;
-            if (!prevSeen && gone && gateWait !== 0 && now - gateWait >= 12_000) {
-              log(`QUEUE rank=${rank} defer-timeout=12.0s reason=prev-never-claimed`);
-              gatePassed = true;
-            }
-            if (!gatePassed) {
-              if (gateWait === 0) gateWait = now;
-              if (now - gateWait >= 12_000) {
-                log(`QUEUE rank=${rank} defer-timeout=12.0s reason=prev-not-released`);
-                gatePassed = true;
-              } else {
-                const stepGate = follow.step(current, otherPawns(session), nowTick);
-                send(stepGate.input);
-                if (stepGate.status === "stuck") return "stuck";
-                return "running";
-              }
-            }
+          const gate = queueGate(rank, prevId, row0?.owner, prevSeen, gateWait, now);
+          prevSeen = gate.prevSeen;
+          gateWait = gate.gateWait;
+          if (gate.timeout !== undefined) log(`QUEUE rank=${rank} defer-timeout=12.0s reason=${gate.timeout}`);
+          if (!gate.pass) {
+            const stepGate = follow.step(current, otherPawns(session), nowTick);
+            send(stepGate.input);
+            if (stepGate.status === "stuck") return "stuck";
+            return "running";
           }
           const row = row0;
           // 227: the leader retries too. The host table is first-come
@@ -1783,7 +1927,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
     const points = legs.points.map(triple);
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
+    const passages = route.steps
+      .filter((step) => step.portal.kind === "door" && gate(step.portal) === "open")
+      .map((step) => doorPassage(step.portal, session.world.pawnRadius, PASSAGE_MARGIN))
+      .filter((passage): passage is Passage => passage !== undefined);
+    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, WALK_GRID_CELL), passages };
   };
 
   const walkToPoint = (
@@ -2158,19 +2306,22 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const vocab: VocabularyInput = {
         clock: hpClock, now: Date.now(), target: missionTarget(), enemies: opts.enemies, ctx: groundedCtx, policy: opts.policy, onNote: log,
       };
-      const ladder = combatGoalsFor(session, state, goal, vocab);
+      const excludedGoal = demotedGoal;
+      demotedGoal = undefined;
+      const ladder = combatGoalsFor(session, state, goal, vocab).filter((g) => g.id !== excludedGoal);
       const combat = combatActionsFor(session, vocab);
-      const planActions = combat.length > 0 ? [...actions, ...combat] : actions;
       log(`plan ladder target=${missionTarget() ?? "-"} combat=${combat.length} goals=${ladder.map((g) => `${g.id}@${g.priority(state)}`).join(",")}`);
       const planDeadline = Math.min(deadline, Date.now() + budgetMs);
       // One route-bound closure per goal (the 160/185 contract): re-creating
       // `estimateSeconds` inside the heuristic made every state a fresh "start"
       // and paid the classify/route compile per evaluation (merged 188).
+      let attemptedGoal: string | undefined;
       const planOpts = (g: Goal): PlanOptions => {
+        attemptedGoal = g.id;
         const estimate = estimateSeconds(g, groundedCtx, placements, stand);
         return {
           minCost: groundedCtx.minActionS,
-          heuristic: (s) => Math.max(estimate(s), combatHeuristic(g, planActions, groundedCtx)(s)),
+          heuristic: heuristicFor(g, estimate, combat, groundedCtx),
           deadlineMs: planDeadline,
           now: () => Date.now(),
           ...(opts.maxExpand !== undefined ? { maxExpand: opts.maxExpand } : {}),
@@ -2179,31 +2330,30 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       };
       log("plan start");
       const planStarted = Date.now();
-      plan = chooseCombatGoal(state, ladder, planActions, groundedCtx, planOpts, (g) => (g.want.threatDown === true ? combat : planActions));
+      plan = chooseCombatGoal(state, ladder, actions, groundedCtx, planOpts, (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
       // A periodic replan gets 250 ms; if that is not enough for a state that
       // exists, retry once at the cold budget before declaring `unsatisfiable`
       // (136).
       if (!plan && reason === "safety") {
-        plan = chooseCombatGoal(state, ladder, planActions, groundedCtx, (g) => ({
+        plan = chooseCombatGoal(state, ladder, actions, groundedCtx, (g) => ({
           ...planOpts(g),
           deadlineMs: Math.min(deadline, Date.now() + D.plan.coldPlanBudgetMs),
-        }), (g) => (g.want.threatDown === true ? combat : planActions));
+        }), (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
       }
       // 246: a crossing is not immediately re-planned in reverse. If the plan's
       // first step is the door we just came through, drop it and re-plan once;
       // if the door is the only route, give up with code 2 instead of flipping.
-      if (plan?.steps[0] && lastDoorDone !== undefined
-        && plan.steps[0].startsWith(`goToDoor:${lastDoorDone.id}:`)
-        && Date.now() - lastDoorDone.at < 10_000) {
-        const first = plan.steps[0];
-        log(`door re-issue suppressed id=${first} since=${((Date.now() - lastDoorDone.at) / 1000).toFixed(1)}s place=${here() ?? "-"}`);
-        const withoutDoor = planActions.filter((act) => act.id !== first);
-        plan = chooseCombatGoal(state, ladder, withoutDoor, groundedCtx, planOpts, (g) => (g.want.threatDown === true ? combat : withoutDoor));
-        if (!plan || (plan.steps[0] ?? "").startsWith(`goToDoor:${lastDoorDone.id}:`)) {
-          log(`door: give up after crossing id=${lastDoorDone.id} at=${lastDoorDone.place}`);
+      if (crossingGuard(plan?.steps[0], lastDoorDone, Date.now())) {
+        const first = plan!.steps[0]!;
+        log(`door re-issue suppressed id=${first} since=${((Date.now() - lastDoorDone!.at) / 1000).toFixed(1)}s place=${here() ?? "-"}`);
+        const withoutDoor = actions.filter((act) => act.id !== first);
+        plan = chooseCombatGoal(state, ladder, withoutDoor, groundedCtx, planOpts, (g) => actionsForGoal(g, withoutDoor, combat, withoutDoor, goal.id));
+        if (!plan || crossingGuard(plan.steps[0], lastDoorDone, Date.now())) {
+          log(`door: give up after crossing id=${lastDoorDone!.id} at=${lastDoorDone!.place}`);
           return 2;
         }
       }
+      if (plan) planGoalId = attemptedGoal;
       const planMs = Date.now() - planStarted;
       log(`plan done ${planMs}ms steps=${plan?.steps.length ?? 0} expanded=${plan?.expanded ?? 0}`);
       exec = undefined;
@@ -2235,6 +2385,18 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const created = begin(id, pose);
       if (!created) {
         failStreak += 1;
+        if (planGoalId !== undefined && planGoalId === failedGoalId) failedGoalCount += 1;
+        else {
+          failedGoalId = planGoalId;
+          failedGoalCount = 1;
+        }
+        if (planGoalId !== undefined && failedGoalCount >= 2) {
+          demotedGoal = planGoalId;
+          failedGoalId = undefined;
+          failedGoalCount = 0;
+          failStreak = 0;
+          log(`demote goal id=${planGoalId}`);
+        }
         log(`start ${id} t=${secs()}s reason=${lastReason}`);
         log(`finish ${id} t=${secs()}s dt=0.00s failed`);
         if (failStreak >= 2) return 2;
@@ -2271,13 +2433,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       // twice at the same place is a dead end: return code 2 to the caller
       // instead of looping the planner over the same goal.
       const sig = `${exec.id}|${here() ?? "-"}`;
-      if (sig === failedSig) failedCount += 1;
-      else {
-        failedSig = sig;
-        failedCount = 1;
-      }
-      if (failedCount >= 2) {
-        log(`failed: give up id=${exec.id} at=${here() ?? "-"} count=${failedCount}`);
+      const failed = failedGiveUp(sig, failedSig, failedCount);
+      failedSig = sig;
+      failedCount = failed.count;
+      if (failed.giveUp) {
+        log(`failed: give up id=${exec.id} at=${here() ?? "-"} count=${failed.count}`);
         return 2;
       }
       pending = `${exec.id} failed`;
@@ -2317,7 +2477,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   return 3;
 
   function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
-    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius });
+    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages });
   }
 }
 
@@ -2552,6 +2712,7 @@ function gridFor(
   omit: ReadonlySet<string>,
   baseY: number,
   trace?: (line: string) => void,
+  cell: number = APPROACH_GRID_CELL,
 ): Grid {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -2578,12 +2739,12 @@ function gridFor(
   const cabs = session.world.cabs?.() ?? [];
   const started = Date.now();
   const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
-    cell: FOLLOWER_GRID_CELL,
+    cell,
     radius: view.pawnRadius,
     height: view.pawnHeight,
     baseY,
   });
-  trace?.(`GRID cell=${FOLLOWER_GRID_CELL} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
+  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
   return grid;
 }
 
