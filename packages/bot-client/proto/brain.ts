@@ -23,7 +23,10 @@
 //   fallback); the step-up walks the door normal to the stand; a failed
 //   signature gives up after two; a finished crossing is not reversed within
 //   10 s; the direct-steering attack paths slide along a wall (cornered →
-//   straight);
+//   straight); the walk leg grid is 0.1 on a door route and 0.25 otherwise;
+//   the crossing guard arms on the far-side place change, not the near-stand
+//   door-step done; a pickup replan is held during a door/outside step; the
+//   queue timeout logs once;
 //   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
 //   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
 //   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
@@ -591,6 +594,48 @@ export function crossingGuard(firstStep: string | undefined, lastDoorDone: DoorD
   if (firstStep === undefined || lastDoorDone === undefined) return false;
   if (now - lastDoorDone.at >= 10_000) return false;
   return firstStep.startsWith(`goToDoor:${lastDoorDone.id}:`);
+}
+
+/**
+ * The walk-leg grid cell for one route: a route with a door portal pays the
+ * 0.1 m approach cell; a doorless long walk keeps 0.25.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post A door on the route → APPROACH_GRID_CELL; otherwise WALK_GRID_CELL.
+ * @why 259: the rank-2 crossing steered into wall-27 at 0.25; the door route
+ *      needs the finer cell, the doorless walk keeps the cheaper one.
+ * @invariant The walk leg grid is 0.1 on a door route and 0.25 otherwise
+ *            (test: walkCell_uses_the_approach_cell_on_a_door_route).
+ */
+export function walkCell(route: { steps: ReadonlyArray<{ portal: { kind: string } }> }): number {
+  return route.steps.some((step) => step.portal.kind === "door") ? APPROACH_GRID_CELL : WALK_GRID_CELL;
+}
+
+/**
+ * Is the active exec a door or outside step that a pickup replan must not
+ * abandon?
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post True for a `goToDoor` or a `goTo` with arg `outside`; false otherwise.
+ * @why 259 run 29: a teammate's pickup change replaced `goTo:outside` mid-crossing.
+ * @invariant A pickup replan is held during a door/outside step
+ *            (test: pickupHeld_holds_a_door_or_outside_step).
+ */
+export function pickupHeld(exec: { kind: string; arg?: string } | undefined): boolean {
+  return exec !== undefined && (exec.kind === "goToDoor" || (exec.kind === "goTo" && exec.arg === "outside"));
+}
+
+/**
+ * The crossing guard's arming input: the pending door once the following `goTo`
+ * has changed the pawn's place (the far side), not on the near-stand done.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post Returns `pendingDoor` only when `here` differs from its place; undefined
+ *       otherwise (the 10 s window lives in `crossingGuard`).
+ * @invariant The crossing guard arms on the far-side place change, not the
+ *            near-stand door-step done
+ *            (test: crossingArm_returns_the_pending_door_only_on_a_place_change).
+ */
+export function crossingArm(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined {
+  if (pendingDoor === undefined) return undefined;
+  return (here ?? "-") !== pendingDoor.place ? pendingDoor : undefined;
 }
 
 function playerOnSegment(
@@ -1940,9 +1985,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       .filter((passage): passage is Passage => passage !== undefined);
     // 259: the cell is per route — a door route pays the 0.1 m approach cell
     // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
-    const doorRoute = route.steps.some((step) => step.portal.kind === "door");
-    const cell = doorRoute ? APPROACH_GRID_CELL : WALK_GRID_CELL;
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, cell), passages };
+    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route)), passages };
   };
 
   const walkToPoint = (
@@ -2282,8 +2325,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     if (reason === "threat" && (exec?.kind === "goToDoor" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
     // 259: a teammate's pickup change must not abandon an active door/outside
     // step (run 29: `replan pickup` replaced `goTo:outside` mid-crossing).
-    if (reason === "pickup" && exec !== undefined && (exec.kind === "goToDoor" || (exec.kind === "goTo" && exec.arg === "outside"))) {
-      log(`PICKUP held id=${exec.id}`);
+    if (reason === "pickup" && pickupHeld(exec)) {
+      log(`PICKUP held id=${exec!.id}`);
       reason = "";
     }
     // The fight owns the loop while `returnFire` runs: only a NEW visible
@@ -2437,11 +2480,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         // 259: the door step ends at the NEAR stand; it is not a crossing.
         pendingDoor = { id: exec.arg.split(":")[0] ?? "", at: Date.now(), place: here() ?? "-" };
         log(`GUARD crossing arm side=near place=${pendingDoor.place}`);
-      } else if (exec.kind === "goTo" && pendingDoor !== undefined && (here() ?? "-") !== pendingDoor.place) {
-        // 259: the crossing is the goTo that changes the place; arm here only.
-        lastDoorDone = { ...pendingDoor, at: Date.now(), place: here() ?? "-" };
-        pendingDoor = undefined;
-        log(`GUARD crossing arm side=far place=${lastDoorDone.place}`);
+      } else if (exec.kind === "goTo") {
+        const arm = crossingArm(pendingDoor, here());
+        if (arm !== undefined) {
+          // 259: the crossing is the goTo that changes the place; arm here only.
+          lastDoorDone = { ...arm, at: Date.now(), place: here() ?? "-" };
+          pendingDoor = undefined;
+          log(`GUARD crossing arm side=far place=${lastDoorDone.place}`);
+        }
       }
       exec.onDone?.();
       finish(exec);
