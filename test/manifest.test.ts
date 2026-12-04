@@ -494,7 +494,9 @@ test("a prop AABB is not inflated, so a spawn 0.6 m from the face is accepted", 
   assert.equal(authored.minX, -0.6);
   assert.ok(game.definition.spawnPoints.some((spawn) => spawn.id === "near" && spawn.x === 1.2));
 
-  scene.scene.spawnPoints = [{ id: "tight", x: 1.0, y: 0, z: 0, yaw: 0 }];
+  // 270/271: the player radius is 0.40 (3e7c2dc); a spawn 0.4 m from the face
+  // is on the capsule boundary (the old 0.45 case), so use 0.35 m to overlap.
+  scene.scene.spawnPoints = [{ id: "tight", x: 0.95, y: 0, z: 0, yaw: 0 }];
   assert.throws(() => compile(scene, read, sources), (err: unknown) => {
     assert.ok(err instanceof GameManifestError);
     assert.match(err.message, /tight/);
