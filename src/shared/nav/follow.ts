@@ -104,18 +104,24 @@ export type FollowOptions = {
 export type Passage = { a: { x: number; z: number }; b: { x: number; z: number }; halfWidth: number };
 
 /**
- * The passage of an open door whose free strip is wider than `margin`.
- * @post Undefined when the portal is not a door or `width − 2·radius <= margin`.
+ * The passage of an open door, using the exact wall gap and a 5 mm inset.
+ * @post Undefined when the portal is not a door, or the half-width
+ *       `(min(gap, width) − 2·radius)/2 − 0.005` is not positive.
  * @why A 0.25 m raster cannot hold a 0.147 m strip; the point on the strip can.
+ *      The 267 matrix used the portal width (1.073) instead of the wall gap
+ *      (1.070) and crossed the 30–45° cells with 1 mm; the 5 mm inset pins the
+ *      physical gap, never wider.
+ * @invariant The passage is never wider than the physical wall gap
+ *            (test: portalGap_returns_the_wall_gap_not_the_width).
  */
-export function doorPassage(portal: ScenePortal, radius: number, margin: number): Passage | undefined {
+export function doorPassage(portal: ScenePortal, radius: number, gap: number = portal.width): Passage | undefined {
   if (portal.kind !== "door") return undefined;
-  const strip = portal.width - 2 * radius;
-  if (!(strip > margin)) return undefined;
+  const half = (Math.min(gap, portal.width) - 2 * radius) / 2 - 0.005;
+  if (!(half > 1e-9)) return undefined;
   return {
     a: { x: portal.at.a[0], z: portal.at.a[2] },
     b: { x: portal.at.b[0], z: portal.at.b[2] },
-    halfWidth: strip / 2,
+    halfWidth: half,
   };
 }
 

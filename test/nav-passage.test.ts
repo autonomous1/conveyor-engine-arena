@@ -10,6 +10,7 @@ import {
   type Pose,
 } from "../dist/shared/nav/follow.js";
 import { capsuleOverlapsAabb } from "../dist/shared/pickups.js";
+import { portalGap } from "../packages/bot-client/src/brain.ts";
 import type { ScenePortal } from "../dist/shared/scene-graph.js";
 
 const RADIUS = 0.45;
@@ -28,7 +29,6 @@ const PORTAL = {
   width: GAP,
   at: { a: [4.3, 0, 2], b: [5.7, 0, 2] },
 } as unknown as ScenePortal;
-const MARGIN = 0.05;
 
 type Box = (typeof FRAMES)[number];
 
@@ -85,7 +85,7 @@ test("follower_crosses_a_0_25_door_with_a_passage", () => {
   const baseline = run(PATH, grid);
   assert.equal(baseline.status, "stuck", `baseline ${baseline.status} at ${baseline.pose.x.toFixed(2)},${baseline.pose.z.toFixed(2)}`);
 
-  const passage = doorPassage(PORTAL, RADIUS, MARGIN);
+  const passage = doorPassage(PORTAL, RADIUS, GAP);
   assert.ok(passage, "the 1.073 m leaf leaves a 0.173 m strip");
   const crossed = run(PATH, grid, [passage]);
   assert.equal(crossed.status, "arrived", `crossed ${crossed.status} at ${crossed.pose.x.toFixed(2)},${crossed.pose.z.toFixed(2)}`);
@@ -93,17 +93,17 @@ test("follower_crosses_a_0_25_door_with_a_passage", () => {
 });
 
 test("passage_does_not_free_the_frame", () => {
-  const passage = doorPassage(PORTAL, RADIUS, MARGIN);
+  const passage = doorPassage(PORTAL, RADIUS, GAP);
   assert.ok(passage);
   // The builder's half-width is exactly the free half-strip (no inset, no bloom).
-  assert.ok(Math.abs(passage.halfWidth - (GAP - 2 * RADIUS) / 2) < 1e-9, `halfWidth ${passage.halfWidth}`);
+  assert.ok(Math.abs(passage.halfWidth - ((GAP - 2 * RADIUS) / 2 - 0.005)) < 1e-9, `halfWidth ${passage.halfWidth}`);
   // A point 0.01 m outside the strip is capsule-overlapping, so the passage must not claim it.
   const outsideZ = 2 + passage.halfWidth + 0.01;
   assert.equal(capsuleOverlapsAabb(4.9, 0, outsideZ, RADIUS, HEIGHT, FRAMES[1]!), true);
   // A strip of 0.05 (or less) is not a passage.
-  assert.equal(doorPassage({ ...PORTAL, width: 0.95 } as ScenePortal, RADIUS, MARGIN), undefined);
-  assert.equal(doorPassage({ ...PORTAL, width: 0.8 } as ScenePortal, RADIUS, MARGIN), undefined);
-  assert.equal(doorPassage({ ...PORTAL, kind: "elevator" } as ScenePortal, RADIUS, MARGIN), undefined);
+  assert.equal(doorPassage({ ...PORTAL, width: 0.90 } as ScenePortal, RADIUS, 0.90), undefined);
+  assert.equal(doorPassage({ ...PORTAL, width: 0.8 } as ScenePortal, RADIUS, 0.8), undefined);
+  assert.equal(doorPassage({ ...PORTAL, kind: "elevator" } as ScenePortal, RADIUS, GAP), undefined);
 });
 
 test("passage_rejects_a_cell_crossing", () => {
@@ -114,7 +114,7 @@ test("passage_rejects_a_cell_crossing", () => {
   const cellI = Math.floor((4.25 - AREA.minX) / grid.cell);
   const cellJ = Math.floor((2 - AREA.minZ) / grid.cell);
   assert.notEqual(grid.blocked[cellJ * grid.w + cellI], 0, "the crossing cell is blocked at 0.25");
-  const passage = doorPassage(PORTAL, RADIUS, MARGIN);
+  const passage = doorPassage(PORTAL, RADIUS, GAP);
   assert.ok(passage);
   const crossed = run(PATH, grid, [passage]);
   assert.equal(crossed.status, "arrived");
@@ -122,4 +122,31 @@ test("passage_rejects_a_cell_crossing", () => {
   const offsetZ = 2 + passage.halfWidth + 0.01;
   const offset = run([[2, 0, offsetZ], [8, 0, offsetZ]], grid, [passage]);
   assert.equal(offset.status, "stuck", `the offset path crossed at ${offset.pose.x.toFixed(2)},${offset.pose.z.toFixed(2)}`);
+});
+
+const FRAMES_1070 = [
+  { ...FRAMES[0]!, maxZ: 2 - 1.070 / 2 },
+  { ...FRAMES[1]!, minZ: 2 + 1.070 / 2 },
+];
+
+test("portalGap_returns_the_wall_gap_not_the_width", () => {
+  assert.ok(Math.abs(portalGap(FRAMES, PORTAL, { x: 4.9, z: 2 }) - 1.073) < 1e-9);
+  assert.ok(Math.abs(portalGap(FRAMES_1070, PORTAL, { x: 4.9, z: 2 }) - 1.070) < 1e-9);
+  const gap = portalGap(FRAMES_1070, PORTAL, { x: 4.9, z: 2 });
+  assert.ok(Math.abs(doorPassage(PORTAL, 0.40, gap)!.halfWidth - 0.130) < 1e-9);
+  assert.ok(Math.abs(doorPassage(PORTAL, 0.45, 1.070)!.halfWidth - 0.080) < 1e-9);
+  assert.equal(doorPassage(PORTAL, 0.45, 0.91), undefined);
+  assert.ok(Math.abs(doorPassage(PORTAL, 0.45, 1.073)!.halfWidth - 0.0815) < 1e-9);
+});
+
+test("doorPassage_at_30deg_is_capsule_clear_at_the_live_half", () => {
+  const angle = Math.PI / 6;
+  const p40 = doorPassage(PORTAL, 0.40, 1.070);
+  assert.ok(p40);
+  const lat40 = { x: 4.9 - Math.sin(angle) * p40.halfWidth, z: 2 + Math.cos(angle) * p40.halfWidth };
+  assert.equal(capsuleOverlapsAabb(lat40.x, 0, lat40.z, 0.40, HEIGHT, FRAMES[1]!), false);
+  const p45 = doorPassage(PORTAL, 0.45, 1.070);
+  assert.ok(p45);
+  const lat45 = { x: 4.9 - Math.sin(angle) * p45.halfWidth, z: 2 + Math.cos(angle) * p45.halfWidth };
+  assert.equal(capsuleOverlapsAabb(lat45.x, 0, lat45.z, 0.45, HEIGHT, FRAMES[1]!), false);
 });

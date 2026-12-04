@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  createDoorThread,
   crossingArm,
   crossingGuard,
+  doorThreadGeometry,
   failedGiveUp,
   pickupHeld,
   queueGate,
@@ -94,4 +96,26 @@ test("crossingArm_returns_the_pending_door_only_on_a_place_change", () => {
   assert.deepEqual(crossingArm(pending, "outside"), pending);
   assert.equal(crossingArm(pending, "hall"), undefined);
   assert.equal(crossingArm(undefined, "outside"), undefined);
+});
+
+test("doorThreadGeometry_enters_and_exits_the_wall_plane", () => {
+  const geom = doorThreadGeometry({
+    doorId: "d",
+    atA: [0, 0, 0],
+    atB: [0, 0, 2],
+    wall: { x: 0, z: 1 },
+    gap: 1.0,
+    radius: 0.4,
+    from: { x: 0, z: -1 },
+  });
+  assert.ok(geom, "no thread geometry for a 1.0 gap");
+  assert.ok(Math.abs(geom.half - 0.095) < 1e-9, `half ${geom.half}`);
+  const thread = createDoorThread(geom);
+  const enter = thread.tick({ x: 0, z: 0.6 });
+  assert.equal(enter.entered, true);
+  assert.equal(enter.done, false);
+  assert.ok(enter.moveZ > 0, `moveZ ${enter.moveZ}`);
+  assert.ok(Math.abs(enter.lat) < 1e-9, `lat ${enter.lat}`);
+  const done = thread.tick({ x: 0, z: 1.3 });
+  assert.equal(done.done, true);
 });
