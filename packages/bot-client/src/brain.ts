@@ -26,7 +26,10 @@
 //   straight); the walk leg grid is 0.1 on a door route and 0.25 otherwise;
 //   the crossing guard arms on the far-side place change, not the near-stand
 //   door-step done; a pickup replan is held during a door/outside step; the
-//   queue timeout logs once;
+//   queue timeout logs once; a door whose stand is past a short landing uses a
+//   capsule-free landing stand; a one-door route within 3 m of the near endpoint
+//   crosses directly to the landing at 0.1; an unreachable queue point falls
+//   back to the stand, then the near stand;
 //   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
 //   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
 //   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
@@ -636,6 +639,57 @@ export function pickupHeld(exec: { kind: string; arg?: string } | undefined): bo
 export function crossingArm(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined {
   if (pendingDoor === undefined) return undefined;
   return (here ?? "-") !== pendingDoor.place ? pendingDoor : undefined;
+}
+
+/**
+ * Is the point capsule-clear of the static scene boxes?
+ * @internal Exported for test/nav-stand.test.ts.
+ * @post True when no AABB overlaps the pawn capsule at (x, z, y); a box's
+ *       missing y bounds use 0/pawnHeight.
+ * @invariant The s1 default stand is on a step
+ *            (test: standFree_rejects_the_s1_step_point).
+ */
+export function standFree(session: BotSession, x: number, z: number, y: number): boolean {
+  return !session.world.aabbs.some((box) =>
+    capsuleOverlapsAabb(x, y, z, session.world.pawnRadius, session.world.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minY: box.minY ?? 0,
+      maxY: box.maxY ?? session.world.pawnHeight,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    }),
+  );
+}
+
+/**
+ * A capsule-free stand on `place`'s landing, stepping 0.2 m from the default
+ * door stand toward the leaf until free.
+ * @internal Exported for test/nav-stand.test.ts.
+ * @post Undefined when the door/scene graph is missing or no side is on the
+ *       place; otherwise a capsule-free point on the requested place.
+ * @why 261: the s1 default inward stand sits on the first step; the landing is
+ *      1.43 m deep and the direct crossing ends on it.
+ * @invariant The s1 landing stand is capsule-free
+ *            (test: landingStand_returns_a_free_s1_landing).
+ */
+export function landingStand(session: BotSession, doorId: string, place: string): { x: number; y: number; z: number } | undefined {
+  const body = session.world.doorBody(doorId);
+  const graph = session.world.sceneGraph();
+  if (!body || !graph) return undefined;
+  for (const side of ["in", "out"] as const) {
+    const stand = doorStand(body, side);
+    if (placeAt(graph, stand.x, stand.y, stand.z).id !== place) continue;
+    const dx = body.position[0] - stand.x;
+    const dz = body.position[2] - stand.z;
+    const len = Math.hypot(dx, dz) || 1;
+    for (let t = 0; t <= len; t += 0.2) {
+      const x = stand.x + (dx / len) * t;
+      const z = stand.z + (dz / len) * t;
+      if (standFree(session, x, z, stand.y)) return { x, y: stand.y, z };
+    }
+  }
+  return undefined;
 }
 
 function playerOnSegment(
@@ -1780,6 +1834,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     queueLine("create");
     let walked = walkToPoint(pose, queue, new Set());
     if (!walked) {
+      // 261: the rank-2/3 queue point can be unreachable (run 29/259: rank 3 in
+      // a building, rank 2 target-blocked); the 264 live proof is stand-first
+      // (the near stand only if the stand itself cannot plan).
+      walked = walkToPoint(pose, stand, new Set()) ?? walkToPoint(pose, nearStand, new Set());
+      if (walked) log(`STAND door=${doorId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} place=${standPlace} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} why=queue-unreachable`);
+    }
+    if (!walked) {
       doorStep("failed", "walk");
       return undefined;
     }
@@ -1975,6 +2036,23 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
       }
       return undefined;
+    }
+    // 261: the s1 stairwell door's default inward stand is on the first step and
+    // the leg path climbs to the portal at.a then back. From the near stand,
+    // cross the leaf directly to a landing stand instead.
+    const only = route.steps.length === 1 ? route.steps[0] : undefined;
+    if (only !== undefined && only.portal.kind === "door" && only.to === place && here() === only.from) {
+      const portal = only.portal;
+      const near = portal.a === here() ? portal.at.a : portal.at.b;
+      const farPlace = portal.a === here() ? portal.b : portal.a;
+      if (farPlace === place && Math.hypot(pose.x - near[0], pose.z - near[2]) <= 3) {
+        const landing = landingStand(session, portal.door ?? portal.id, place);
+        if (landing) {
+          log(`STAND door=${portal.door ?? portal.id} at=${near[0].toFixed(2)},${near[2].toFixed(2)} place=${place} stand=${landing.x.toFixed(2)},${landing.z.toFixed(2)} why=landing`);
+          const direct: Triple[] = [[pose.x, pose.y, pose.z], [near[0], near[1], near[2]], [landing.x, landing.y, landing.z]];
+          return { points: direct, grid: gridFor(session, graph, direct, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL), passages: [] };
+        }
+      }
     }
     const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
