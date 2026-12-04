@@ -168,6 +168,52 @@ type Running = {
 /** One plan-step kind to its binder. `arg` is everything after the first `:`. */
 type StepBinder = (id: string, arg: string, pose: Pose) => Running | undefined;
 
+/**
+ * 267: the clear wall gap at the portal line (the review's 1.070 vs the 1.073
+ * portal width). Projects the wall boxes near the wall plane onto the portal's
+ * lateral axis and takes the nearest pair on either side; min with the width.
+ */
+function portalGap(
+  aabbs: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }>,
+  portal: ScenePortal,
+  wall: { x: number; z: number },
+): number {
+  const ax = portal.at.a[0];
+  const az = portal.at.a[2];
+  const bx = portal.at.b[0];
+  const bz = portal.at.b[2];
+  const len = Math.hypot(bx - ax, bz - az);
+  if (!(len > 1e-6)) return portal.width;
+  const ux = (bx - ax) / len;
+  const uz = (bz - az) / len;
+  const nx = -uz;
+  const nz = ux;
+  let neg = -Infinity;
+  let pos = Infinity;
+  for (const box of aabbs) {
+    if ((box.maxY ?? 0) < 1.0) continue;
+    const dx = Math.max(box.minX - wall.x, 0, wall.x - box.maxX);
+    const dz = Math.max(box.minZ - wall.z, 0, wall.z - box.maxZ);
+    if (Math.hypot(dx, dz) > 2.5) continue;
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const [x, z] of [
+      [box.minX, box.minZ],
+      [box.maxX, box.minZ],
+      [box.minX, box.maxZ],
+      [box.maxX, box.maxZ],
+    ] as const) {
+      const n = (x - wall.x) * nx + (z - wall.z) * nz;
+      mn = Math.min(mn, n);
+      mx = Math.max(mx, n);
+    }
+    if (mx < -0.01) neg = Math.max(neg, mx);
+    else if (mn > 0.01) pos = Math.min(pos, mn);
+  }
+  const gap = pos - neg;
+  return gap > 0.3 && Number.isFinite(gap) ? Math.min(gap, portal.width) : portal.width;
+}
+
 type Walk = {
   points: Triple[];
   grid: Grid;
@@ -176,6 +222,8 @@ type Walk = {
   door?: { id: string; target: { x: number; y: number; z: number } };
   /** 257: open door strips the follower may cross on this walk's 0.25 m grid. */
   passages?: Passage[];
+  /** 267: the open door's threading corridor, if the walk crosses one. */
+  thread?: DoorThreadGeometry;
 };
 
 type UseState = {
@@ -1414,6 +1462,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let phase: "walk" | "use" = "walk";
     let use: UseState | undefined;
     const follow = makeFollow(walked);
+    // 267: the threading corridor for the walk's open door; drives the wish
+    // inside the aperture instead of the follower's 1.2 m pure pursuit.
+    let thread = walked.thread ? createDoorThread(walked.thread) : undefined;
+    let threadEntered = false;
+    let threadTicks = 0;
     const releaseDoor = (): void => {
       if (!doorClaim) return;
       log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released`);
@@ -1438,6 +1491,27 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           this.moving = false;
           if (!use.sent) log(`DOOROPEN id=${walked.doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} reason=claim ms=0`);
           return pressDoor(session, walked.doorId, use, current, now, send, false);
+        }
+        if (thread !== undefined) {
+          const t = thread.tick({ x: current.x, z: current.z });
+          if (t.failed !== undefined) {
+            log(`THREAD fail door=${walked.thread!.doorId} why=${t.failed}`);
+            return "stuck";
+          }
+          if (t.done) {
+            if (threadEntered) log(`THREAD exit door=${walked.thread!.doorId} side=far`);
+            thread = undefined;
+          } else if (t.entered) {
+            if (!threadEntered) {
+              threadEntered = true;
+              log(`THREAD enter door=${walked.thread!.doorId} gap=${walked.thread!.gap.toFixed(3)} half=${walked.thread!.half.toFixed(3)}`);
+            }
+            threadTicks += 1;
+            if (threadTicks % 5 === 1) log(`THREAD tick door=${walked.thread!.doorId} lat=${t.lat.toFixed(3)} strafe=${t.strafe.toFixed(3)} scale=${t.scale.toFixed(2)}`);
+            if (t.rethread !== 0 && threadTicks % 5 === 1) log(`THREAD rethread door=${walked.thread!.doorId} n=${t.rethread}`);
+            send({ moveX: t.moveX, moveZ: t.moveZ, yaw: t.yaw });
+            return "running";
+          }
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
@@ -1780,6 +1854,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     queueLine("create");
     let walked = walkToPoint(pose, queue, new Set());
     if (!walked) {
+      // 261: the rank-2 queue point can be unreachable (run 29/259: rank 3 in a
+      // building, rank 2 target-blocked); fall back to the stand before failing.
+      walked = walkToPoint(pose, stand, new Set()) ?? walkToPoint(pose, nearStand, new Set());
+      if (walked) log(`STAND door=${doorId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} place=${standPlace} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} why=queue-unreachable`);
+    }
+    if (!walked) {
       doorStep("failed", "walk");
       return undefined;
     }
@@ -1976,6 +2056,35 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       }
       return undefined;
     }
+    // 261: the s1 stairwell door's default inward stand is on the first step and
+    // the leg path climbs to the portal at.a then back. From the near stand,
+    // cross the leaf directly to a landing stand instead.
+    const only = route.steps.length === 1 ? route.steps[0] : undefined;
+    if (only !== undefined && only.portal.kind === "door" && only.to === place && here() === only.from) {
+      const portal = only.portal;
+      const near = portal.a === here() ? portal.at.a : portal.at.b;
+      const farPlace = portal.a === here() ? portal.b : portal.a;
+      if (farPlace === place && Math.hypot(pose.x - near[0], pose.z - near[2]) <= 3) {
+        const landing = landingStand(portal.door ?? portal.id, place);
+        if (landing) {
+          log(`STAND door=${portal.door ?? portal.id} at=${near[0].toFixed(2)},${near[2].toFixed(2)} place=${place} stand=${landing.x.toFixed(2)},${landing.z.toFixed(2)} why=landing`);
+          const direct: Triple[] = [[pose.x, pose.y, pose.z], [near[0], near[1], near[2]], [landing.x, landing.y, landing.z]];
+          const body = session.world.doorBody(portal.door ?? portal.id);
+          const thread = body
+            ? doorThreadGeometry({
+                doorId: portal.door ?? portal.id,
+                atA: portal.at.a,
+                atB: portal.at.b,
+                wall: { x: body.position[0], z: body.position[2] },
+                gap: portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }),
+                radius: session.world.pawnRadius,
+                from: { x: pose.x, z: pose.z },
+              })
+            : undefined;
+          return { points: direct, grid: gridFor(session, graph, direct, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL), passages: [], ...(thread ? { thread } : {}) };
+        }
+      }
+    }
     const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
     const points = legs.points.map(triple);
@@ -1985,7 +2094,25 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       .filter((passage): passage is Passage => passage !== undefined);
     // 259: the cell is per route — a door route pays the 0.1 m approach cell
     // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route)), passages };
+    // 267: an open door on the route gets a threading corridor.
+    let thread: DoorThreadGeometry | undefined;
+    const openDoor = route.steps.find((step) => step.portal.kind === "door" && gate(step.portal) === "open");
+    if (openDoor !== undefined) {
+      const body = session.world.doorBody(openDoor.portal.door ?? openDoor.portal.id);
+      if (body) {
+        const gap = portalGap(session.world.aabbs, openDoor.portal, { x: body.position[0], z: body.position[2] });
+        thread = doorThreadGeometry({
+          doorId: openDoor.portal.door ?? openDoor.portal.id,
+          atA: openDoor.portal.at.a,
+          atB: openDoor.portal.at.b,
+          wall: { x: body.position[0], z: body.position[2] },
+          gap,
+          radius: session.world.pawnRadius,
+          from: { x: pose.x, z: pose.z },
+        });
+      }
+    }
+    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route)), passages, ...(thread ? { thread } : {}) };
   };
 
   const walkToPoint = (
@@ -2221,6 +2348,37 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     return STEP_BINDERS.get(kind)?.(id, arg, pose);
   };
 
+  // 261: a door whose default stand is past a short landing (s1) needs a shallow
+  // stand on the landing itself; the default offset sits on the first step.
+  const standFree = (x: number, z: number, y: number): boolean =>
+    !session.world.aabbs.some((box) =>
+      capsuleOverlapsAabb(x, y, z, session.world.pawnRadius, session.world.pawnHeight, {
+        minX: box.minX,
+        maxX: box.maxX,
+        minY: box.minY ?? 0,
+        maxY: box.maxY ?? session.world.pawnHeight,
+        minZ: box.minZ,
+        maxZ: box.maxZ,
+      }),
+    );
+  const landingStand = (doorId: string, place: string): { x: number; y: number; z: number } | undefined => {
+    const body = session.world.doorBody(doorId);
+    const graph = session.world.sceneGraph();
+    if (!body || !graph) return undefined;
+    for (const side of ["in", "out"] as const) {
+      const stand = doorStand(body, side);
+      if (placeAt(graph, stand.x, stand.y, stand.z).id !== place) continue;
+      const dx = body.position[0] - stand.x;
+      const dz = body.position[2] - stand.z;
+      const len = Math.hypot(dx, dz) || 1;
+      for (let t = 0; t <= len; t += 0.2) {
+        const x = stand.x + (dx / len) * t;
+        const z = stand.z + (dz / len) * t;
+        if (standFree(x, z, stand.y)) return { x, y: stand.y, z };
+      }
+    }
+    return undefined;
+  };
   const chooseStand = (
     doorId: string,
     want: string | undefined,
@@ -2907,4 +3065,179 @@ function delay(ms: number): Promise<void> {
 async function sleepRest(started: number): Promise<void> {
   const left = STEP_MS - (Date.now() - started);
   if (left > 0) await delay(left);
+}
+
+/* --- 267: door threading ---------------------------------------------------
+ * A local controller for the 0.17 m aperture: centerline exit with a 0.4 m
+ * lookahead, a 0.27 input scale (1.35 m/s at MOVE_SPEED 5), no side probes /
+ * slide / avoid, and a bounded re-thread. The corridor's half-width comes from
+ * the wall gap at the portal line (min with the portal width), per the 2026-12-04
+ * review. The live walk uses it within 1.5 m of the leaf; the matrix driver
+ * imports these two functions (no re-implementation).
+ */
+
+/** 267: the thread's lookahead to the centerline point (research §6). */
+export const THREAD_LOOKAHEAD = 0.4;
+/** 267: the input scale cap — 0.27 × MOVE_SPEED 5 = 1.35 m/s (review §2.2). */
+export const THREAD_SPEED_SCALE = 0.27;
+/** 267: enter the thread within this distance of the wall plane. */
+export const THREAD_ENTER_M = 1.5;
+/** 267: exit once this far past the wall plane (the leaf). */
+export const THREAD_EXIT_M = 0.25;
+/** 267: re-thread attempts before the thread fails (no point nav). */
+export const THREAD_MAX_RETHREAD = 3;
+/** 267: a corridor narrower than this half-width is not traversable. */
+export const THREAD_MIN_HALF = 0.025;
+
+/** 267: a door-threading corridor derived from the aperture geometry. */
+export type DoorThreadGeometry = {
+  doorId: string;
+  /** The clear wall gap at the portal line (min with the portal width). */
+  gap: number;
+  /** The free half-width `(gap - 2·radius)/2`. */
+  half: number;
+  ax: number;
+  az: number;
+  ux: number;
+  uz: number;
+  nx: number;
+  nz: number;
+  wallX: number;
+  wallZ: number;
+  /** +1 when the crossing runs along +u; -1 along -u. */
+  side: 1 | -1;
+};
+
+/**
+ * 267: build the corridor from the portal `at` line and the wall gap.
+ * @post undefined when the half-width is ≤ THREAD_MIN_HALF (a too-narrow door is
+ *       not traversable; the caller fails the route once, no point nav).
+ */
+export function doorThreadGeometry(args: {
+  doorId: string;
+  atA: readonly [number, number, number];
+  atB: readonly [number, number, number];
+  wall: { x: number; z: number };
+  gap: number;
+  radius: number;
+  from: { x: number; z: number };
+}): DoorThreadGeometry | undefined {
+  const dx = args.atB[0] - args.atA[0];
+  const dz = args.atB[2] - args.atA[2];
+  const len = Math.hypot(dx, dz);
+  if (!(len > 1e-6)) return undefined;
+  const ux = dx / len;
+  const uz = dz / len;
+  const half = (args.gap - 2 * args.radius) / 2;
+  if (!(half > THREAD_MIN_HALF)) return undefined;
+  const side: 1 | -1 = (args.from.x - args.wall.x) * ux + (args.from.z - args.wall.z) * uz <= 0 ? 1 : -1;
+  return {
+    doorId: args.doorId,
+    gap: args.gap,
+    half,
+    ax: args.atA[0],
+    az: args.atA[2],
+    ux,
+    uz,
+    nx: -uz,
+    nz: ux,
+    wallX: args.wall.x,
+    wallZ: args.wall.z,
+    side,
+  };
+}
+
+/** 267: one thread tick. */
+export type DoorThreadStep = {
+  entered: boolean;
+  done: boolean;
+  failed?: string;
+  moveX: number;
+  moveZ: number;
+  yaw: number;
+  lat: number;
+  strafe: number;
+  scale: number;
+  rethread: number;
+};
+
+/**
+ * 267: the thread controller. `tick` is called at the brain's input cadence; it
+ * returns the wish (centerline lookahead + the lateral correction the lookahead
+ * encodes), the lateral error, and the re-thread count.
+ * @post No side probes/slide/avoid: the corridor is the plan. A stall (no
+ *       wall-plane progress for 20 ticks) backs off 0.3 m and re-threads; after
+ *       THREAD_MAX_RETHREAD it fails, never falls back to point nav.
+ */
+export function createDoorThread(g: DoorThreadGeometry): { tick(pose: { x: number; z: number }): DoorThreadStep } {
+  let entered = false;
+  let done = false;
+  let rethreads = 0;
+  let stallTicks = 0;
+  let backoffTicks = 0;
+  let lastSigned = Infinity;
+  const signedOf = (p: { x: number; z: number }): number => ((p.x - g.wallX) * g.ux + (p.z - g.wallZ) * g.uz) * g.side;
+  const idle: DoorThreadStep = { entered: false, done: false, moveX: 0, moveZ: 0, yaw: 0, lat: 0, strafe: 0, scale: THREAD_SPEED_SCALE, rethread: 0 };
+  return {
+    tick(pose) {
+      if (done) return { ...idle, entered: true, done: true, rethread: rethreads };
+      const signed = signedOf(pose);
+      const dx = pose.x - g.ax;
+      const dz = pose.z - g.az;
+      const along = dx * g.ux + dz * g.uz;
+      const lat = dx * g.nx + dz * g.nz;
+      if (!entered) {
+        if (!(signed <= 0 && signed > -THREAD_ENTER_M)) return idle;
+        entered = true;
+        lastSigned = signed;
+      }
+      if (signed > THREAD_EXIT_M) {
+        done = true;
+        return { ...idle, entered: true, done: true, rethread: rethreads };
+      }
+      // Progress toward the wall plane; a stall backs off and re-threads.
+      if (signed < lastSigned - 0.01) {
+        lastSigned = signed;
+        stallTicks = 0;
+      } else if (backoffTicks === 0) {
+        stallTicks += 1;
+        if (stallTicks > 20) {
+          if (rethreads >= THREAD_MAX_RETHREAD) {
+            return { ...idle, entered: true, failed: `stalled at ${signed.toFixed(2)}`, rethread: rethreads };
+          }
+          rethreads += 1;
+          backoffTicks = 10;
+          stallTicks = 0;
+          lastSigned = Infinity;
+        }
+      }
+      let targetAlong: number;
+      if (backoffTicks > 0) {
+        backoffTicks -= 1;
+        targetAlong = along - g.side * 0.5;
+      } else {
+        targetAlong = along + g.side * THREAD_LOOKAHEAD;
+      }
+      const tx = g.ax + g.ux * targetAlong;
+      const tz = g.az + g.uz * targetAlong;
+      const ex = tx - pose.x;
+      const ez = tz - pose.z;
+      const len = Math.hypot(ex, ez);
+      if (!(len > 1e-6)) return { ...idle, entered: true, rethread: rethreads };
+      const scale = THREAD_SPEED_SCALE;
+      const moveX = (ex / len) * scale;
+      const moveZ = (ez / len) * scale;
+      return {
+        entered: true,
+        done: false,
+        moveX,
+        moveZ,
+        yaw: Math.atan2(moveX, moveZ),
+        lat,
+        strafe: moveX * g.nx + moveZ * g.nz,
+        scale,
+        rethread: rethreads,
+      };
+    },
+  };
 }
