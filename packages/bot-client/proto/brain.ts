@@ -26,7 +26,14 @@
 //   straight); the walk leg grid is 0.1 on a door route and 0.25 otherwise;
 //   the crossing guard arms on the far-side place change, not the near-stand
 //   door-step done; a pickup replan is held during a door/outside step; the
-//   queue timeout logs once;
+//   queue timeout logs once; a door whose stand is past a short landing uses a
+//   capsule-free landing stand; a one-door route within 3 m of the near endpoint
+//   crosses directly to the landing at 0.1; an unreachable queue point falls
+//   back to the stand, then the near stand; a door thread enters within 1.5 m
+//   of the wall plane and exits 0.25 m past it with a 0.4 m centerline
+//   lookahead, a 0.27 scale and no side probes/slide/avoid; a 20-tick stall
+//   backs off 0.5 m and re-threads at most 3 times; the passage half-width is
+//   the exact wall gap minus the 5 mm inset;
 //   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
 //   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
 //   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
@@ -89,7 +96,6 @@ export const APPROACH_GRID_CELL = 0.1;
  */
 export const WALK_GRID_CELL = 0.25;
 /** The minimum free door strip a point passage may claim. */
-const PASSAGE_MARGIN = 0.05;
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
 /** 217: team goto-at spread — the assigned vertex angle on this polygon. */
@@ -172,11 +178,21 @@ type StepBinder = (id: string, arg: string, pose: Pose) => Running | undefined;
  * 267: the clear wall gap at the portal line (the review's 1.070 vs the 1.073
  * portal width). Projects the wall boxes near the wall plane onto the portal's
  * lateral axis and takes the nearest pair on either side; min with the width.
+ * @internal Exported for test/nav-passage.test.ts.
+ * @post The exact gap when the two wall boxes give a plausible (> 0.3 m) pair,
+ *       min with the portal width; otherwise the width and a `GAP fallback`
+ *       line when a logger is supplied (a missed gap is a data note, not a
+ *       silent pass).
+ * @why 267's live portalGap returned the portal width; the exact physical gap is
+ *      the input to the 5 mm-inset passage.
+ * @invariant The gap is the wall gap, not the portal width
+ *            (test: portalGap_returns_the_wall_gap_not_the_width).
  */
-function portalGap(
+export function portalGap(
   aabbs: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }>,
   portal: ScenePortal,
   wall: { x: number; z: number },
+  log?: (line: string) => void,
 ): number {
   const ax = portal.at.a[0];
   const az = portal.at.a[2];
@@ -211,7 +227,9 @@ function portalGap(
     else if (mn > 0.01) pos = Math.min(pos, mn);
   }
   const gap = pos - neg;
-  return gap > 0.3 && Number.isFinite(gap) ? Math.min(gap, portal.width) : portal.width;
+  if (gap > 0.3 && Number.isFinite(gap)) return Math.min(gap, portal.width);
+  log?.(`GAP fallback portal=${portal.door ?? portal.id} width=${portal.width.toFixed(3)}`);
+  return portal.width;
 }
 
 type Walk = {
@@ -684,6 +702,57 @@ export function pickupHeld(exec: { kind: string; arg?: string } | undefined): bo
 export function crossingArm(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined {
   if (pendingDoor === undefined) return undefined;
   return (here ?? "-") !== pendingDoor.place ? pendingDoor : undefined;
+}
+
+/**
+ * Is the point capsule-clear of the static scene boxes?
+ * @internal Exported for test/nav-stand.test.ts.
+ * @post True when no AABB overlaps the pawn capsule at (x, z, y); a box's
+ *       missing y bounds use 0/pawnHeight.
+ * @invariant The s1 default stand is on a step
+ *            (test: standFree_rejects_the_s1_step_point).
+ */
+export function standFree(session: BotSession, x: number, z: number, y: number): boolean {
+  return !session.world.aabbs.some((box) =>
+    capsuleOverlapsAabb(x, y, z, session.world.pawnRadius, session.world.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minY: box.minY ?? 0,
+      maxY: box.maxY ?? session.world.pawnHeight,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    }),
+  );
+}
+
+/**
+ * A capsule-free stand on `place`'s landing, stepping 0.2 m from the default
+ * door stand toward the leaf until free.
+ * @internal Exported for test/nav-stand.test.ts.
+ * @post Undefined when the door/scene graph is missing or no side is on the
+ *       place; otherwise a capsule-free point on the requested place.
+ * @why 261: the s1 default inward stand sits on the first step; the landing is
+ *      1.43 m deep and the direct crossing ends on it.
+ * @invariant The s1 landing stand is capsule-free
+ *            (test: landingStand_returns_a_free_s1_landing).
+ */
+export function landingStand(session: BotSession, doorId: string, place: string): { x: number; y: number; z: number } | undefined {
+  const body = session.world.doorBody(doorId);
+  const graph = session.world.sceneGraph();
+  if (!body || !graph) return undefined;
+  for (const side of ["in", "out"] as const) {
+    const stand = doorStand(body, side);
+    if (placeAt(graph, stand.x, stand.y, stand.z).id !== place) continue;
+    const dx = body.position[0] - stand.x;
+    const dz = body.position[2] - stand.z;
+    const len = Math.hypot(dx, dz) || 1;
+    for (let t = 0; t <= len; t += 0.2) {
+      const x = stand.x + (dx / len) * t;
+      const z = stand.z + (dz / len) * t;
+      if (standFree(session, x, z, stand.y)) return { x, y: stand.y, z };
+    }
+  }
+  return undefined;
 }
 
 function playerOnSegment(
@@ -1854,8 +1923,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     queueLine("create");
     let walked = walkToPoint(pose, queue, new Set());
     if (!walked) {
-      // 261: the rank-2 queue point can be unreachable (run 29/259: rank 3 in a
-      // building, rank 2 target-blocked); fall back to the stand before failing.
+      // 261: the rank-2/3 queue point can be unreachable (run 29/259: rank 3 in
+      // a building, rank 2 target-blocked); the 264 live proof is stand-first
+      // (the near stand only if the stand itself cannot plan).
       walked = walkToPoint(pose, stand, new Set()) ?? walkToPoint(pose, nearStand, new Set());
       if (walked) log(`STAND door=${doorId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} place=${standPlace} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} why=queue-unreachable`);
     }
@@ -2065,7 +2135,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const near = portal.a === here() ? portal.at.a : portal.at.b;
       const farPlace = portal.a === here() ? portal.b : portal.a;
       if (farPlace === place && Math.hypot(pose.x - near[0], pose.z - near[2]) <= 3) {
-        const landing = landingStand(portal.door ?? portal.id, place);
+        const landing = landingStand(session, portal.door ?? portal.id, place);
         if (landing) {
           log(`STAND door=${portal.door ?? portal.id} at=${near[0].toFixed(2)},${near[2].toFixed(2)} place=${place} stand=${landing.x.toFixed(2)},${landing.z.toFixed(2)} why=landing`);
           const direct: Triple[] = [[pose.x, pose.y, pose.z], [near[0], near[1], near[2]], [landing.x, landing.y, landing.z]];
@@ -2076,7 +2146,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
                 atA: portal.at.a,
                 atB: portal.at.b,
                 wall: { x: body.position[0], z: body.position[2] },
-                gap: portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }),
+                gap: portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }, log),
                 radius: session.world.pawnRadius,
                 from: { x: pose.x, z: pose.z },
               })
@@ -2090,17 +2160,19 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const points = legs.points.map(triple);
     const passages = route.steps
       .filter((step) => step.portal.kind === "door" && gate(step.portal) === "open")
-      .map((step) => doorPassage(step.portal, session.world.pawnRadius, PASSAGE_MARGIN))
+      .map((step) => {
+        const body = session.world.doorBody(step.portal.door ?? step.portal.id);
+        const gap = body ? portalGap(session.world.aabbs, step.portal, { x: body.position[0], z: body.position[2] }, log) : step.portal.width;
+        return doorPassage(step.portal, session.world.pawnRadius, gap);
+      })
       .filter((passage): passage is Passage => passage !== undefined);
-    // 259: the cell is per route — a door route pays the 0.1 m approach cell
-    // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
     // 267: an open door on the route gets a threading corridor.
     let thread: DoorThreadGeometry | undefined;
     const openDoor = route.steps.find((step) => step.portal.kind === "door" && gate(step.portal) === "open");
     if (openDoor !== undefined) {
       const body = session.world.doorBody(openDoor.portal.door ?? openDoor.portal.id);
       if (body) {
-        const gap = portalGap(session.world.aabbs, openDoor.portal, { x: body.position[0], z: body.position[2] });
+        const gap = portalGap(session.world.aabbs, openDoor.portal, { x: body.position[0], z: body.position[2] }, log);
         thread = doorThreadGeometry({
           doorId: openDoor.portal.door ?? openDoor.portal.id,
           atA: openDoor.portal.at.a,
@@ -2112,6 +2184,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         });
       }
     }
+    // 259: the cell is per route — a door route pays the 0.1 m approach cell
+    // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
     return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route)), passages, ...(thread ? { thread } : {}) };
   };
 
@@ -2348,37 +2422,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     return STEP_BINDERS.get(kind)?.(id, arg, pose);
   };
 
-  // 261: a door whose default stand is past a short landing (s1) needs a shallow
-  // stand on the landing itself; the default offset sits on the first step.
-  const standFree = (x: number, z: number, y: number): boolean =>
-    !session.world.aabbs.some((box) =>
-      capsuleOverlapsAabb(x, y, z, session.world.pawnRadius, session.world.pawnHeight, {
-        minX: box.minX,
-        maxX: box.maxX,
-        minY: box.minY ?? 0,
-        maxY: box.maxY ?? session.world.pawnHeight,
-        minZ: box.minZ,
-        maxZ: box.maxZ,
-      }),
-    );
-  const landingStand = (doorId: string, place: string): { x: number; y: number; z: number } | undefined => {
-    const body = session.world.doorBody(doorId);
-    const graph = session.world.sceneGraph();
-    if (!body || !graph) return undefined;
-    for (const side of ["in", "out"] as const) {
-      const stand = doorStand(body, side);
-      if (placeAt(graph, stand.x, stand.y, stand.z).id !== place) continue;
-      const dx = body.position[0] - stand.x;
-      const dz = body.position[2] - stand.z;
-      const len = Math.hypot(dx, dz) || 1;
-      for (let t = 0; t <= len; t += 0.2) {
-        const x = stand.x + (dx / len) * t;
-        const z = stand.z + (dz / len) * t;
-        if (standFree(x, z, stand.y)) return { x, y: stand.y, z };
-      }
-    }
-    return undefined;
-  };
   const chooseStand = (
     doorId: string,
     want: string | undefined,
@@ -3094,7 +3137,7 @@ export type DoorThreadGeometry = {
   doorId: string;
   /** The clear wall gap at the portal line (min with the portal width). */
   gap: number;
-  /** The free half-width `(gap - 2·radius)/2`. */
+  /** The free half-width `(gap - 2·radius)/2 - 0.005` (the 5 mm inset). */
   half: number;
   ax: number;
   az: number;
@@ -3110,8 +3153,14 @@ export type DoorThreadGeometry = {
 
 /**
  * 267: build the corridor from the portal `at` line and the wall gap.
- * @post undefined when the half-width is ≤ THREAD_MIN_HALF (a too-narrow door is
+ * @internal Exported for test/bot-brain-team.test.ts and the matrix probe.
+ * @post The half-width is `(gap - 2·radius)/2 - 0.005`; undefined when it is
+ *       ≤ THREAD_MIN_HALF (a too-narrow door is
  *       not traversable; the caller fails the route once, no point nav).
+ * @why 267's live root cause: the aperture needs a centerline controller, not
+ *      the follower's 1.2 m pure pursuit.
+ * @invariant The thread enters and exits on the wall-plane progress
+ *            (test: doorThreadGeometry_enters_and_exits_the_wall_plane).
  */
 export function doorThreadGeometry(args: {
   doorId: string;
@@ -3128,7 +3177,7 @@ export function doorThreadGeometry(args: {
   if (!(len > 1e-6)) return undefined;
   const ux = dx / len;
   const uz = dz / len;
-  const half = (args.gap - 2 * args.radius) / 2;
+  const half = (args.gap - 2 * args.radius) / 2 - 0.005;
   if (!(half > THREAD_MIN_HALF)) return undefined;
   const side: 1 | -1 = (args.from.x - args.wall.x) * ux + (args.from.z - args.wall.z) * uz <= 0 ? 1 : -1;
   return {
@@ -3165,9 +3214,12 @@ export type DoorThreadStep = {
  * 267: the thread controller. `tick` is called at the brain's input cadence; it
  * returns the wish (centerline lookahead + the lateral correction the lookahead
  * encodes), the lateral error, and the re-thread count.
+ * @internal Exported for test/bot-brain-team.test.ts and the matrix probe.
  * @post No side probes/slide/avoid: the corridor is the plan. A stall (no
- *       wall-plane progress for 20 ticks) backs off 0.3 m and re-threads; after
+ *       wall-plane progress for 20 ticks) backs off 0.5 m and re-threads; after
  *       THREAD_MAX_RETHREAD it fails, never falls back to point nav.
+ * @invariant The thread enters and exits on the wall-plane progress
+ *            (test: doorThreadGeometry_enters_and_exits_the_wall_plane).
  */
 export function createDoorThread(g: DoorThreadGeometry): { tick(pose: { x: number; z: number }): DoorThreadStep } {
   let entered = false;
