@@ -1843,8 +1843,25 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const cut = arg.indexOf(":");
     const doorId = cut < 0 ? arg : arg.slice(0, cut);
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
-    const stand = chooseStand(doorId, named, pose);
+    let stand = chooseStand(doorId, named, pose);
     if (!stand) return undefined;
+    // 269: a shut leaf must be pressed from the pawn's side. The plan can name the
+    // far side (the -0-7 step names the hall while the pawn is outside); the walk
+    // to that stand then has to cross the shut leaf (path=no-portal) and wedges.
+    {
+      const graph0 = session.world.sceneGraph();
+      const row0 = session.world.door(doorId);
+      const self0 = session.world.self();
+      const herePlace = self0 ? session.world.placeOf(self0)?.id : undefined;
+      const standPlace = graph0 ? placeAt(graph0, stand.x, stand.y, stand.z).id : undefined;
+      if (row0 && !row0.open && graph0 && standPlace !== undefined && herePlace !== undefined && standPlace !== herePlace) {
+        const near = chooseStand(doorId, herePlace, pose);
+        if (near && placeAt(graph0, near.x, near.y, near.z).id === herePlace) {
+          log(`STAND door=${doorId} at=${near.x.toFixed(2)},${near.z.toFixed(2)} place=${herePlace} why=shut-near-side`);
+          stand = near;
+        }
+      }
+    }
     // 218: the leader takes the near stand; the followers wait 2 m behind it so
     // they cannot crowd the doorway and stall the leader.
     const self0 = session.world.self();
@@ -1934,6 +1951,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       return undefined;
     }
     doorStep("start", "create", pose);
+    // 269: if the pawn's own cell is blocked, the follower cannot leave it (the
+    // -0-7 stuck pose -22.25,27.28). A short host-resolved de-wedge moves it to
+    // the nearest free cell before the follower resumes.
+    let dewedge: { x: number; z: number } | undefined;
+    {
+      const g = walked.grid;
+      const i = Math.floor((pose.x - g.minX) / g.cell);
+      const j = Math.floor((pose.z - g.minZ) / g.cell);
+      const blocked = i < 0 || j < 0 || i >= g.w || j >= g.h || g.blocked[j * g.w + i] !== 0;
+      if (blocked) {
+        dewedge = nearestFreeCell(g, pose.x, pose.z, 1.5, pose.y);
+        log(`APPROACH door=${doorId} pose=${pose.x.toFixed(2)},${pose.z.toFixed(2)} startBlocked=1 dewedge=${dewedge ? `${dewedge.x.toFixed(2)},${dewedge.z.toFixed(2)}` : "none"}`);
+      }
+    }
+    let dewedgeTicks = dewedge ? 15 : 0;
     let follow = makeFollow(walked);
     let atQueue = rank0 > 0;
     return {
@@ -1946,6 +1978,20 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         sticky = `door:${doorId}`;
       },
       tick(current, nowTick, now) {
+        if (dewedge !== undefined && dewedgeTicks > 0) {
+          const dg = walked.grid;
+          const di = Math.floor((current.x - dg.minX) / dg.cell);
+          const dj = Math.floor((current.z - dg.minZ) / dg.cell);
+          const stillBlocked = di < 0 || dj < 0 || di >= dg.w || dj >= dg.h || dg.blocked[dj * dg.w + di] !== 0;
+          if (!stillBlocked) {
+            dewedgeTicks = 0;
+          } else {
+            dewedgeTicks -= 1;
+            const yaw = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
+            send({ ...moveIntent(yaw, 1, 0), yaw });
+            return "running";
+          }
+        }
         const self = session.world.self();
         if (!owned) {
           const row0 = session.world.claims().get(claimKey);
