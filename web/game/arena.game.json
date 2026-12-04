@@ -1384,7 +1384,7 @@
     }
   ],
   "player": {
-    "radius": 0.45,
+    "radius": 0.4,
     "height": 1.8,
     "clientPlayer": {
       "pickupProps": true,
