@@ -33,7 +33,9 @@
 //   of the wall plane and exits 0.25 m past it with a 0.4 m centerline
 //   lookahead, a 0.27 scale and no side probes/slide/avoid; a 20-tick stall
 //   backs off 0.5 m and re-threads at most 3 times; the passage half-width is
-//   the exact wall gap minus the 5 mm inset;
+//   the exact wall gap minus the 5 mm inset; a shut door's stand is on the
+//   pawn's side; a blocked start cell is de-wedged to the nearest free cell
+//   before the follower resumes;
 //   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
 //   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
 //   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
@@ -753,6 +755,30 @@ export function landingStand(session: BotSession, doorId: string, place: string)
     }
   }
   return undefined;
+}
+
+/**
+ * The 269 shut-leaf stand override: a shut door whose named stand is on the far
+ * side must be approached from the pawn's side.
+ * @internal Exported for test/nav-stand.test.ts.
+ * @post undefined (keep the named stand) unless the door is shut, both places
+ *       are known and differ, and the re-chosen near stand is on the pawn's
+ *       place; otherwise the pawn-side stand.
+ * @why 269: the -0-7 step names the hall side while the pawn is outside; the
+ *      walk to that stand is planLegs `no-portal` and wedges.
+ * @invariant A shut door's stand is on the pawn's side
+ *            (test: shutNearStand_picks_the_pawn_side_on_a_shut_door).
+ */
+export function shutNearStand(
+  shut: boolean,
+  herePlace: string | undefined,
+  standPlace: string | undefined,
+  near: { x: number; y: number; z: number } | undefined,
+  nearPlace: string | undefined,
+): { x: number; y: number; z: number } | undefined {
+  if (!shut || herePlace === undefined || standPlace === undefined || standPlace === herePlace) return undefined;
+  if (near === undefined || nearPlace !== herePlace) return undefined;
+  return near;
 }
 
 function playerOnSegment(
@@ -1843,8 +1869,27 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const cut = arg.indexOf(":");
     const doorId = cut < 0 ? arg : arg.slice(0, cut);
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
-    const stand = chooseStand(doorId, named, pose);
+    let stand = chooseStand(doorId, named, pose);
     if (!stand) return undefined;
+    // 269: a shut leaf must be pressed from the pawn's side. The plan can name the
+    // far side (the -0-7 step names the hall while the pawn is outside); the walk
+    // to that stand then has to cross the shut leaf (path=no-portal) and wedges.
+    {
+      const graph0 = session.world.sceneGraph();
+      const row0 = session.world.door(doorId);
+      const self0 = session.world.self();
+      const herePlace = self0 ? session.world.placeOf(self0)?.id : undefined;
+      const standPlace = graph0 ? placeAt(graph0, stand.x, stand.y, stand.z).id : undefined;
+      if (row0 && !row0.open && graph0 && herePlace !== undefined && standPlace !== undefined && standPlace !== herePlace) {
+        const near = chooseStand(doorId, herePlace, pose);
+        const nearPlace = near ? placeAt(graph0, near.x, near.y, near.z).id : undefined;
+        const nearStand = shutNearStand(!row0.open, herePlace, standPlace, near, nearPlace);
+        if (nearStand) {
+          log(`STAND door=${doorId} at=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} place=${herePlace} why=shut-near-side`);
+          stand = nearStand;
+        }
+      }
+    }
     // 218: the leader takes the near stand; the followers wait 2 m behind it so
     // they cannot crowd the doorway and stall the leader.
     const self0 = session.world.self();
@@ -1934,6 +1979,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       return undefined;
     }
     doorStep("start", "create", pose);
+    // 269: if the pawn's own cell is blocked, the follower cannot leave it (the
+    // -0-7 stuck pose -22.25,27.28). A short host-resolved de-wedge moves it to
+    // the nearest free cell before the follower resumes.
+    let dewedge: { x: number; z: number } | undefined;
+    {
+      const g = walked.grid;
+      const i = Math.floor((pose.x - g.minX) / g.cell);
+      const j = Math.floor((pose.z - g.minZ) / g.cell);
+      const blocked = i < 0 || j < 0 || i >= g.w || j >= g.h || g.blocked[j * g.w + i] !== 0;
+      if (blocked) {
+        dewedge = nearestFreeCell(g, pose.x, pose.z, 1.5, pose.y);
+        log(`APPROACH door=${doorId} pose=${pose.x.toFixed(2)},${pose.z.toFixed(2)} startBlocked=1 dewedge=${dewedge ? `${dewedge.x.toFixed(2)},${dewedge.z.toFixed(2)}` : "none"}`);
+      }
+    }
+    let dewedgeTicks = dewedge ? 15 : 0;
     let follow = makeFollow(walked);
     let atQueue = rank0 > 0;
     return {
@@ -1946,6 +2006,20 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         sticky = `door:${doorId}`;
       },
       tick(current, nowTick, now) {
+        if (dewedge !== undefined && dewedgeTicks > 0) {
+          const dg = walked.grid;
+          const di = Math.floor((current.x - dg.minX) / dg.cell);
+          const dj = Math.floor((current.z - dg.minZ) / dg.cell);
+          const stillBlocked = di < 0 || dj < 0 || di >= dg.w || dj >= dg.h || dg.blocked[dj * dg.w + di] !== 0;
+          if (!stillBlocked) {
+            dewedgeTicks = 0;
+          } else {
+            dewedgeTicks -= 1;
+            const yaw = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
+            send({ ...moveIntent(yaw, 1, 0), yaw });
+            return "running";
+          }
+        }
         const self = session.world.self();
         if (!owned) {
           const row0 = session.world.claims().get(claimKey);
@@ -3034,8 +3108,11 @@ function floorBase(graph: SceneGraph, pose: Pose): number {
  * The nearest free grid cell within `metres` of (x, z), for a feet-floor plan.
  * Cells on the given floor win over nearer cells on a step above/below, so a
  * crate-top pickup does not target the top of a higher step it cannot climb.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @invariant A blocked start cell is de-wedged to the nearest free cell
+ *            (test: nearestFreeCell_leaves_a_blocked_start_cell).
  */
-function nearestFreeCell(grid: Grid, x: number, z: number, metres: number, floorY?: number): { x: number; z: number } | undefined {
+export function nearestFreeCell(grid: Grid, x: number, z: number, metres: number, floorY?: number): { x: number; z: number } | undefined {
   const reach = Math.ceil(metres / grid.cell);
   const ci = Math.floor((x - grid.minX) / grid.cell);
   const cj = Math.floor((z - grid.minZ) / grid.cell);

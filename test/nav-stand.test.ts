@@ -4,7 +4,7 @@ import { loadArena } from "../src/server/world-loader.ts";
 import { doorStand } from "../src/shared/nav/follow.ts";
 import { placeAt } from "../src/shared/scene-graph.ts";
 import { resolveStand, standKey } from "../src/shared/nav/stand.ts";
-import { landingStand, standFree } from "../packages/bot-client/src/brain.ts";
+import { landingStand, shutNearStand, standFree } from "../packages/bot-client/src/brain.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
 
 const loaded = loadArena();
@@ -87,4 +87,15 @@ test("landingStand_leaves_the_hall_stand", () => {
   const landing = landingStand(session(), HALL, "outside");
   assert.ok(landing, "no hall landing stand");
   assert.ok(Math.abs(landing.x - stand.x) < 1e-6 && Math.abs(landing.z - stand.z) < 1e-6, `the hall stand moved to ${landing.x},${landing.z}`);
+});
+
+test("shutNearStand_picks_the_pawn_side_on_a_shut_door", () => {
+  const near = { x: 1, y: 0.1, z: 2 };
+  assert.deepEqual(shutNearStand(true, "outside", "hall", near, "outside"), near);
+  assert.equal(shutNearStand(false, "outside", "hall", near, "outside"), undefined);
+  assert.equal(shutNearStand(true, "outside", "outside", near, "outside"), undefined);
+  assert.equal(shutNearStand(true, undefined, "hall", near, "outside"), undefined);
+  assert.equal(shutNearStand(true, "outside", undefined, near, "outside"), undefined);
+  assert.equal(shutNearStand(true, "outside", "hall", near, "hall"), undefined);
+  assert.equal(shutNearStand(true, "outside", "hall", undefined, "outside"), undefined);
 });
