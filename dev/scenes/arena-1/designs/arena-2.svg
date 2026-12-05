@@ -26,7 +26,7 @@
      inkscape:pageopacity="0.0"
      inkscape:pageshadow="2"
      inkscape:zoom="3.8211517"
-     inkscape:cx="3.2339309"
+     inkscape:cx="3.4956321"
      inkscape:cy="3.3760323"
      inkscape:document-units="mm"
      inkscape:current-layer="layer4"
@@ -724,6 +724,46 @@
          x="5.5617957"
          y="297.50986"
          style="fill:#f23e3e;fill-opacity:1;stroke-width:0.12650871px">x</tspan></text>
+    <rect
+       style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
+       id="cover-crate-2-1-93"
+       width="0.51800001"
+       height="0.48700002"
+       x="-27.401777"
+       y="260.12759"
+       inkscape:label="model:ammo-box" />
+    <rect
+       style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
+       id="cover-crate-2-1-74"
+       width="0.51800001"
+       height="0.48700002"
+       x="-23.939688"
+       y="262.41257"
+       inkscape:label="model:ammo-box" />
+    <rect
+       style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
+       id="cover-crate-2-1-5"
+       width="0.51800001"
+       height="0.48700002"
+       x="-30.379173"
+       y="262.89728"
+       inkscape:label="model:ammo-box" />
+    <rect
+       style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
+       id="cover-crate-2-1-2"
+       width="0.51800001"
+       height="0.48700002"
+       x="47.587067"
+       y="312.05893"
+       inkscape:label="model:ammo-box" />
+    <rect
+       style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
+       id="cover-crate-2-1-54"
+       width="0.51800001"
+       height="0.48700002"
+       x="43.848011"
+       y="319.88324"
+       inkscape:label="model:ammo-box" />
   </g>
   <g
      inkscape:groupmode="layer"
@@ -826,101 +866,105 @@
      style="display:inline">
     <text
        id="player-pad-5-1-9"
-       x="-34.201054"
-       y="267.44604"
+       x="33.279335"
+       y="-267.40439"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
-       team="a">
+       team="a"
+       transform="scale(-1)">
       <tspan
-         x="-34.201054"
-         y="267.44604"
+         x="33.279335"
+         y="-267.40439"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-2"
-       x="-31.48332"
-       y="267.44604"
+       x="30.561604"
+       y="-267.40439"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
-       team="a">
+       team="a"
+       transform="scale(-1)">
       <tspan
-         x="-31.48332"
-         y="267.44604"
+         x="30.561604"
+         y="-267.40439"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-6">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-1"
-       x="-28.765589"
-       y="267.44604"
+       x="27.843872"
+       y="-267.40439"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
-       team="a">
+       team="a"
+       transform="scale(-1)">
       <tspan
-         x="-28.765589"
-         y="267.44604"
+         x="27.843872"
+         y="-267.40439"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-8">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-7"
-       x="-26.047859"
-       y="267.44604"
+       x="25.126143"
+       y="-267.40439"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
-       team="a">
+       team="a"
+       transform="scale(-1)">
       <tspan
-         x="-26.047859"
-         y="267.44604"
+         x="25.126143"
+         y="-267.40439"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-9">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-8"
        x="-325.5538"
-       y="50.022778"
+       y="51.081112"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
        team="b"
        transform="rotate(-90)">
       <tspan
          x="-325.5538"
-         y="50.022778"
+         y="51.081112"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-97">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-2-3"
        x="-322.83606"
-       y="50.022778"
+       y="51.081112"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
        team="b"
        transform="rotate(-90)">
       <tspan
          x="-322.83606"
-         y="50.022778"
+         y="51.081112"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-6-6">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-1-1"
        x="-320.11832"
-       y="50.022778"
+       y="51.081112"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
        team="b"
        transform="rotate(-90)">
       <tspan
          x="-320.11832"
-         y="50.022778"
+         y="51.081112"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-8-2">Y</tspan>
     </text>
     <text
        id="player-pad-5-1-9-7-9"
        x="-317.4006"
-       y="50.022778"
+       y="51.081112"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
        team="b"
        transform="rotate(-90)">
       <tspan
          x="-317.4006"
-         y="50.022778"
+         y="51.081112"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-9-3">Y</tspan>
     </text>
