@@ -6,7 +6,11 @@ state model (§13), the known quirks, and the layer map. The runtime flow
 ones, so a task that names `host-kb` §13 still means this §13.
 `agents/host-kb.md` is the index.
 
+*Last verified: 2026-12-05 @ e6e354f.*
+
 ## 11. Hot-path table
+
+**Owns:** the measured hot-path costs — operation, N, µs/call, share of the 50 ms tick — and the verdict each one earns.
 
 Measured on `984e20a`, Node v24.0.2, single process, median of three runs;
 calibration values in the wave-3 review are ~1.7–3× lower on the author's
@@ -32,6 +36,8 @@ and `audit.frame` arrays, `snapped` array. `riders.includes` is over
 ≤4 ids and is noise.
 
 ## 12. Invariant index
+
+**Owns:** the host-side `@invariant` entries and, for each, the existing test that consumes it.
 
 Existing `@invariant`s that protect this layer (from the codemap):
 
@@ -83,7 +89,7 @@ stay in the sections linked below and in the codemap. `S`/`B`/`X`: see
 |---|---|---|---|---|---|---|
 | X | kernel server | `engine` | `EngineWsServer` | clientId → gateway/replicator/session | kernel + `onHello` | per session |
 | S | door leaves + blockers | `doorHost` | §5, `doors.ts` `state` Map | door id → `DoorRuntime` | `sync`/`press` | boot-only; leaves mutate per press |
-| B | goal claims | `claimHost` | `claims.ts` `table` | goal key → `{owner, expires}` | `onFrame`, `tick` | TTL 5–120 s, default 30 (`claims.ts`) |
+| B | claims (goal and door) | `claimHost` | `claims.ts` `table` | `<goal id>:<self>` or `door:<team>:<door id>` → `{owner, expires}` | `onFrame`, `tick` | TTL 5–120 s, default 30 (`claims.ts`) |
 | B | signal queue | `msgHost` | `messages.ts` `pending` + `seqBySender` | sender pawn → `MsgRow`; per-sender seq | `onFrame`, `tick`, `drop` | drained by `tick` (≤4 rows/s), queue ≤64, dropped on close |
 | S | cabs + riders | `elevatorHost` | §6, `elevators.ts` cabs | cab id → `Cab` (`riders`) | `step` | boot-only; riders per tick |
 | B | fire seq gates | `fire` | `fire.ts` `gates`, `botGates` | clientId / bot id → gate | `onFrame` | per session |
@@ -189,6 +195,8 @@ Checkable from the model; none is in §12 yet. One moves to §12 only when a tes
 
 ## 14. Known quirks / open gaps
 
+**Owns:** the dated quirks and open gaps, their evidence line, and the workaround or fix in force.
+
 Dated 2026-11-19, "as of the current fixes". The live runs rediscovered these the
 hard way; see `plan/dsh-tasks/reports/53-attack-fix-list.md`. A run that hits one
 records it as evidence, not a new discovery.
@@ -240,6 +248,8 @@ discovery.
   for the operator's ready.
 
 ## 15. Layer map and single sources
+
+**Owns:** the pointers to the canonical layer map, single-source table and test pins; it holds no copy.
 
 The group table is `agents/shared-flow.md` §1; the single-source table is §9;
 the test pins are `agents/shared-model.md` §11. Do not replicate either here —

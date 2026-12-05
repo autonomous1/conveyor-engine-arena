@@ -484,3 +484,85 @@ unnoticed; a map of steps can.
 file table, and completion is checked by diffing the two trees after the task — the
 residual must equal the named complement. The operator's re-sync is the destructive
 step, so the residual is read before it, never after.
+
+## D22 — The KB's reference rows live in `packages/modev/data/*.yaml`; the Markdown tables are generated (2026-12-05)
+
+The KB's enumerable reference rows — the state-model rows, the invariant index,
+the test pins, the entity rows — are data in `packages/modev/data/<layer>-model.yaml`
+(the K1 tooling moved there in K1b, D23), validated against
+`packages/modev/schema/schema.json` and rendered into the Markdown tables by
+`packages/modev/generate.mjs`. The prose (why, ordering, the ownership graph, the
+trust boundary) stays in Markdown and is never generated. `agents/sections.json`
+is the section registry: layer → §N → title → file → status (`active`, `retired`,
+`absent`) → budget; section numbers remain the retrieval API.
+
+**Why:** 257 reference rows across eight files lived as hand-written tables, so a
+table and its prose could disagree with nothing to catch it. The bot KB's two
+never-written sections were invisible — an absent section looks like one nobody cited —
+and the client
+file had reached 287 lines — the next split at the 312-line read-window cap. The
+registry makes a gap a declared fact rather than an inference, and generated rows make
+the table/prose drift impossible. The pilot is the shared model because it is the
+cross-layer contract and already table-heavy (68 rows, 41 S/B/X).
+
+**In practice:** edit the YAML, run `npm --prefix packages/modev run generate -- --write`,
+and `npm --prefix packages/modev run validate` gates it (schema, registry vs headings,
+generated match, relation targets, the 312-line budget); the same checks run as
+`kb-schema`/`kb-registry`/`kb-generated` under `modev:check`. The client split follows the
+host/shared precedent: `client-flow` §1–§10, `client-model` §11–§14, an 18-line
+`client-kb.md` index stub with the pre-split numbers. `packages/modev`'s schema lint,
+registry lint and generated-tables check are the agent-alley handoff; `test/kb-symbols`'s
+file list is a coder finding — neither is edited from this lane.
+
+## D23 — The KB tooling lives in `packages/modev`; the pilot data is the package's (2026-12-05)
+
+The K1 tooling — the YAML parser, the generator, the validator and the schema —
+lives in `packages/modev` (`lib/yaml.mjs`, `generate.mjs`, `validate.mjs`,
+`schema/schema.json`), and the pilot data in `packages/modev/data/shared-model.yaml`.
+The three K1 lints (`kb-schema`, `kb-registry`, `kb-generated`) run under
+`modev:check`, so the KB's machine-readable core is gated by the same command as
+the KB's length and section refs. The model developer's write surface is `agents/`
+**and** `packages/modev/`; the arena's `src/`, `test/` and the kernel stay closed.
+
+**Why:** K1 put the tooling under `agents/model/` only because the lane was
+`agents/`-only, which made a second, package-less implementation of what `modev`
+already is (the codemap generator, the lints, the query CLI). The package owns
+`node packages/modev/cli.mjs` and `modev:check`; a schema the check cannot run is
+a document, not a gate. Moving it also lands the K1 handoff (the schema and
+registry lints) without a separate agent-alley session.
+
+**In practice:** edit the YAML, `npm --prefix packages/modev run generate -- --write`,
+and `npm --prefix packages/modev run verify`; `node packages/modev/validate.mjs`
+is the standalone all-in-one for the journal. The parser already resolves the
+client split (`KB_FILE` matches `client-{flow,model}.md`), so `query section
+client 13` and the refs/length lints see the split with no table to maintain.
+`agents/sections.json` stays in `agents/` (repo KB data, read by the lints).
+
+**Open question for K2:** whether each host repo keeps its own
+`agents/model/*.yaml` or the pilot data stays under the package's `data/`. The
+rule until then is one source: the arena's YAML is the package's, not a second
+copy in `agents/`.
+
+## D24 — A KB file carries a last-verified anchor, and a behaviour task names its KB delta (2026-12-05)
+
+Every KB content file (`host-flow`/`host-model`, `shared-flow`/`shared-model`,
+`client-flow`/`client-model`, `bot-kb`) opens with
+`*Last verified: YYYY-MM-DD @ <commit>.*`. The `kb-verified` lint fails when the
+anchor is missing or older than 120 days. Every task template carries a **KB
+delta** slot: the section whose claim the task's behaviour change makes wrong,
+`none` for a pure bookkeeping task. The model developer queues and lands the KB
+edit; the coder writes it in the report, not in `agents/`.
+
+**Why:** the KB was green and stale. `modev drift` and the lints check symbols,
+file paths, size and counts — none reads a claim against the source, and nothing
+recorded when a file was last looked at. The bot KB did not mention the doors that
+dominated 244–272 while every gate passed, and the model-developer handoff ("the
+next time they open a module") was not a trigger. The review of 2026-12-05
+(`reports/review-2026-12-05-kb-staleness.md`) is the finding; this is the process
+part of the fix.
+
+**In practice:** the marker is refreshed only by a model-developer pass that reads
+the file (a lint green is not a verification). The task slot puts the KB in the
+acceptance instead of a "next time"; a `none` on a behaviour change is a review
+finding. The refresh worklist itself is the review's §4 table; the K2 coverage
+lints (symbol/invariant/decision coverage) remain proposals, not gates.

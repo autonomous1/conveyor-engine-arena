@@ -15,6 +15,8 @@ Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 `floorIndexFor` rebuild 0.89 ms, `DoorBlockers.sync` 33 µs, `hasLineOfSight`
 3.8 µs, F1–F10/H1–H11) are cited, not re-derived.
 
+*Last verified: 2026-11-21 @ c2d823c.*
+
 ## 1. Layer map
 
 | Group | Files | Host consumer | Client consumer | Cadence |

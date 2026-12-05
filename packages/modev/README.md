@@ -69,12 +69,34 @@ order.
 | `kb-length` | a KB half is longer than 78% of the read window | `agents/model-developer-role.md` "The 78% rule" |
 | `kb-section-refs` | a `host`/`client`/`shared` § reference names no section in that layer, or two files declare it | the KB files themselves |
 | `kb-count-claims` | a prose "N \`always\` gates" disagrees with `test/scopes.json` | `test/scopes.json` |
+| `kb-schema` | a record in `data/shared-model.yaml` does not match `schema/schema.json` | the schema |
+| `kb-registry` | `agents/sections.json` misses a heading, declares an absent one, or duplicates a number | the registry |
+| `kb-generated` | the generated tables in `agents/shared-model.md` differ from the YAML | the generator |
+| `kb-verified` | a KB content file has no `Last verified` anchor, or it is older than 120 days | the marker line |
 
 `kb-length` reads the window from `READ_WINDOW_LINES` in `lints/kb-length.mjs`
 (currently 400). The 78% rule is the policy; only the window constant moves.
 
 **Advisory only.** A lint reports; it never writes `agents/`. `drift` is the same
 contract: it proposes, the operator applies.
+
+## The model pipeline (K1)
+
+The KB's reference rows are data: `data/shared-model.yaml` holds the state rows,
+invariants, test pins and entity rows for the shared model; `schema/schema.json`
+defines their shape; `generate.mjs` renders the marked `<!-- generated: … -->`
+blocks in `agents/shared-model.md`; `validate.mjs` runs every check at once for
+the model developer's journal.
+
+```sh
+npm --prefix packages/modev run generate            # check: exit 1 when stale
+npm --prefix packages/modev run generate -- --write # rewrite the marked blocks
+npm --prefix packages/modev run validate            # schema + registry + generated + budget
+```
+
+The Markdown prose (why, ordering, the ownership graph) is never generated. The
+data path is the pilot's: K2 decides whether each repo keeps its own
+`agents/model/*.yaml` or the data stays under the package.
 
 ## Tests
 
@@ -84,9 +106,14 @@ numbered subsection stops at the next unnumbered heading; a chapter keeps its
 unnumbered subsections), the entity row, the drift report (one finding per
 defect), and the CLI exit codes.
 
+`test/kb-schema.test.mjs` pins the model contract: the YAML validates, the
+registry covers every heading, the generated tables equal their source, every KB
+file is inside the window, and the client split resolves the pre-split section
+numbers.
+
 `self-check.mjs` proves the lints one failure mode at a time on throwaway
-fixtures. `npm run verify` runs the lints, the self-check and the CLI tests; CI
-runs `npm run modev:check` before `npm test`.
+fixtures (five fixtures, one per lint class). `npm run verify` runs the lints, the self-check and the tests; CI runs
+`npm run modev:check` before `npm test`.
 
 ## Not built
 

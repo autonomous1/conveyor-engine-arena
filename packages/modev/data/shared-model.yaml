@@ -1,0 +1,501 @@
+# K1 pilot: the shared-model reference rows as data.
+# Source of truth for the generated tables in agents/shared-model.md.
+# Edit here, then: node agents/model/generate.mjs --write
+v: 1
+layer: shared
+sections:
+  - n: "11"
+    title: Invariant index
+    kind: invariant
+    rows:
+      - id: KB-shared-11-1
+        symbol: "buildWorldState"
+        statement: "a held key sets both `hasKey` and `holding`; absent facts are omitted."
+        file: "bots/state.ts"
+      - id: KB-shared-11-2
+        symbol: "judge"
+        statement: "Escape latched until outside; Evade latched the same way."
+        file: "bots/arbiter.ts"
+      - id: KB-shared-11-3
+        symbol: "createRoadCache"
+        statement: "one net per gate signature."
+        file: "nav/route.ts"
+      - id: KB-shared-11-4
+        symbol: "PawnHealth"
+        statement: "hp in range; dead pawn unchanged by wound/heal."
+        file: "health.ts"
+      - id: KB-shared-11-5
+        symbol: "pickDoorForUse"
+        statement: "equal distance keeps the smaller id."
+        file: "doors.ts"
+      - id: KB-shared-11-6
+        symbol: "canonicalJson"
+        statement: "keys sorted, arrays kept, undefined omitted."
+        file: "scene-graph.ts"
+      - id: KB-shared-11-7
+        symbol: "DoorBlockers"
+        statement: "one obstacle per door."
+        file: "server/doors.ts"
+      - id: KB-shared-11-8
+        symbol: "SpatialNode"
+        statement: "static-only: a node has no door/pawn kind."
+        file: "spatial-dag.ts"
+      - id: KB-shared-11-9
+        symbol: "unlock"
+        statement: "the key stays held; one key opens every leaf that names it."
+        file: "bots/actions.ts"
+      - id: KB-shared-11-10
+        symbol: "hasLineOfSightDag"
+        statement: "the DAG holds no door or pawn triangles; a shut door must be in `dynamic` to block."
+        file: "hitscan.ts"
+      - id: KB-shared-11-11
+        symbol: "sweepIndexed"
+        statement: "the same closest hit as `sweepSegment`."
+        file: "hitscan.ts"
+  - n: "11.pins"
+    title: Single-source test pins
+    kind: test_pin
+    rows:
+      - id: KB-shared-11-pin-1
+        convention: "Door yaw quarter-turn"
+        pinned: "**No** — `interior-door-use.test.ts` tests only the shared one; the client copy is private"
+      - id: KB-shared-11-pin-2
+        convention: "Door use volume"
+        pinned: "Yes — door tests (`door-block`, `interior-door-use`, `door-lock`, `nav-follow`)"
+      - id: KB-shared-11-pin-3
+        convention: "Capsule overlap"
+        pinned: "Yes — `pickup.test.ts`, `nav-follow.test.ts`"
+      - id: KB-shared-11-pin-4
+        convention: "Movement intent"
+        pinned: "Yes — `look.test.ts`, `gamepad-profile.test.ts`, bot tests"
+      - id: KB-shared-11-pin-5
+        convention: "Eye height"
+        pinned: "Yes — `look.test.ts`, `pawn-feet.test.ts`"
+      - id: KB-shared-11-pin-6
+        convention: "Pickup id encoding"
+        pinned: "**No behavior test** (only the coverage manifest names it)"
+      - id: KB-shared-11-pin-7
+        convention: "Snapshot revival"
+        pinned: "**No** — no `revive` test"
+      - id: KB-shared-11-pin-8
+        convention: "Door leaf box"
+        pinned: "Yes — `door-block.test.ts`"
+  - n: "13.1"
+    title: "Wire and protocol"
+    kind: state
+    rows:
+      - id: KB-shared-13.1-1
+        class: X
+        state: "snapshot envelope"
+        owner: "`revive` (`wire.ts`), `asSnapshot`; kernel `IncomingSnapshot`"
+        element: "revived tree → client snapshot"
+        keyValue: "—"
+        writer: "client `net.ts` per frame → client §13"
+        lifetime: "per snapshot; **trusted but unvalidated**"
+      - id: KB-shared-13.1-2
+        class: X
+        state: "inbound arena frames"
+        owner: "`parseArenaFrame` (`bot-protocol.ts`); `ArenaFrame` union"
+        element: "frames"
+        keyValue: "`t` → frame"
+        writer: "client/host per frame → host §13"
+        lifetime: "**untrusted**; finite checks non-uniform"
+      - id: KB-shared-13.1-3
+        class: X
+        state: "welcome extras"
+        owner: "`parseWelcomeExtras`; `WelcomeExtras`"
+        element: "object"
+        keyValue: "ammo/keys/scope/claims/messages/hp/dead"
+        writer: "host welcome"
+        lifetime: "once per connection; `hp`/`dead` seed the change-driven health frame"
+      - id: KB-shared-13.1-4
+        class: X
+        state: "spawn row"
+        owner: "`spawnFrame` (`spawn-frame.ts`), `parseSpawn`; `SpawnFrame`"
+        element: "row"
+        keyValue: "entity id → pose"
+        writer: "host frame / client parse"
+        lifetime: "per spawn"
+      - id: KB-shared-13.1-5
+        class: X
+        state: "QA result frames"
+        owner: "`parseSnapshotResult` (`bot-protocol.ts`), `parseQaCapture`"
+        element: "frames"
+        keyValue: "request id"
+        writer: "client reply"
+        lifetime: "per request"
+      - id: KB-shared-13.1-6
+        class: X
+        state: "fire / grenade input"
+        owner: "`parseFire` (`hitscan.ts`), `parseGrenade` (`grenade.ts`)"
+        element: "frames"
+        keyValue: "seq → shot"
+        writer: "client input → host §13 gates"
+        lifetime: "per frame, seq-gated"
+      - id: KB-shared-13.1-7
+        class: X
+        state: "bot signals in"
+        owner: "`parseMsg` (`bot-protocol.ts`), `MsgRow`; `ArenaMessages.onFrame` (`server/messages.ts`)"
+        element: "rows"
+        keyValue: "sender pawn → text/to"
+        writer: "client `msg` frame → host §13.2 queue"
+        lifetime: "untrusted; `chat` scope, text 1–256, `from` never read from the client"
+      - id: KB-shared-13.1-8
+        class: X
+        state: "bot signals out"
+        owner: "`MsgFrame` (`bot-protocol.ts`), `MAX_MSG_ROWS` 64; `parseMsg`"
+        element: "rows"
+        keyValue: "one `msg` batch per tick, host-stamped `from`/`seq`/`at`"
+        writer: "host `tick` → `sendAll`"
+        lifetime: "≤4 rows/s, ≤64 rows/frame; 64-row client ring"
+  - n: "13.2"
+    title: "Baked and manifest inputs"
+    kind: state
+    rows:
+      - id: KB-shared-13.2-1
+        class: S
+        state: "manifest view"
+        owner: "`ArenaView` (`arena-view.ts`)"
+        element: "type"
+        keyValue: "placements, bounds, spawn points, doors, aabbs, pickups, elevators, sounds"
+        writer: "`game-manifest.ts`"
+        lifetime: "boot-only"
+      - id: KB-shared-13.2-2
+        class: S
+        state: "scene graph"
+        owner: "`SceneGraph` (`scene-graph.ts`), `parseSceneGraph`"
+        element: "places/portals maps"
+        keyValue: "id → place / portal"
+        writer: "manifest load"
+        lifetime: "boot-only"
+      - id: KB-shared-13.2-3
+        class: B
+        state: "door locks (advisory)"
+        owner: "`locksMatch`, `applyDoorLock`"
+        element: "portal fields"
+        keyValue: "door id → `locked`/`key`"
+        writer: "`parseSceneGraph`, rewritten from the compiled door"
+        lifetime: "boot-only; **the door wins**"
+      - id: KB-shared-13.2-4
+        class: S
+        state: "spatial DAG"
+        owner: "`SpatialDAG` (`spatial-dag.ts`), `loadSpatialDAG`"
+        element: "chunks/nodes"
+        keyValue: "node id → bounds"
+        writer: "manifest load"
+        lifetime: "boot-only"
+      - id: KB-shared-13.2-5
+        class: B
+        state: "canonical hashes"
+        owner: "`canonicalJson` (`scene-graph.ts`), `sha256Hex`"
+        element: "strings"
+        keyValue: "—"
+        writer: "host boot"
+        lifetime: "one-shot"
+      - id: KB-shared-13.2-6
+        class: S
+        state: "place lookups"
+        owner: "`indexGraph`, `stopOf`, `placeAt`, `isElevatorShaft`"
+        element: "maps"
+        keyValue: "id → place; point → place"
+        writer: "boot + per query"
+        lifetime: "boot maps; queries stateless"
+      - id: KB-shared-13.2-7
+        class: S
+        state: "player capsule"
+        owner: "`player.radius`/`player.height` (`web/game/arena.game.json`) → `ArenaView.pawnRadius`/`pawnHeight`"
+        element: "numbers"
+        keyValue: "—"
+        writer: "`compileGame` (`game-manifest.ts`)"
+        lifetime: "boot-only; the 0.40 m radius sets the door strip (270)"
+
+  - n: "13.3"
+    title: "Authority containers (host-owned; shared factories)"
+    kind: state
+    rows:
+      - id: KB-shared-13.3-1
+        class: X
+        state: "health rows"
+        owner: "`PawnHealth` (`health.ts` factory, `PawnHealthState`)"
+        element: "Map"
+        keyValue: "pawn id → hp/dead"
+        writer: "host tick"
+        lifetime: "per session → host §13"
+      - id: KB-shared-13.3-2
+        class: X
+        state: "pickup inventory"
+        owner: "`createPickupHost` (`pickups.ts`)"
+        element: "Set + Map + bags"
+        keyValue: "placement id → placement; pawn → keys"
+        writer: "host tick"
+        lifetime: "per session → host §13"
+      - id: KB-shared-13.3-3
+        class: X
+        state: "loadout"
+        owner: "`createPawnKit`"
+        element: "two Maps"
+        keyValue: "pawn id → ammo/weapon"
+        writer: "host tick"
+        lifetime: "per session → host §13"
+      - id: KB-shared-13.3-4
+        class: X
+        state: "audit counters"
+        owner: "`createAudit` (`audit.ts`), `AuditCounters`"
+        element: "counters"
+        keyValue: "field → count"
+        writer: "host tick"
+        lifetime: "per session, monotonic → host §13"
+      - id: KB-shared-13.3-5
+        class: X
+        state: "door rows"
+        owner: "`DoorRuntime` (`doors.ts`), `pickDoorForUse`"
+        element: "rows"
+        keyValue: "door id → leaf state"
+        writer: "host"
+        lifetime: "per session → host §13"
+      - id: KB-shared-13.3-6
+        class: X
+        state: "elevator rows"
+        owner: "`ElevatorRuntime` (`elevators.ts`), `ElevatorState`"
+        element: "rows"
+        keyValue: "cab id → state"
+        writer: "host"
+        lifetime: "per session → host §13"
+  - n: "13.4"
+    title: "Nav and bot derived"
+    kind: state
+    rows:
+      - id: KB-shared-13.4-1
+        class: S
+        state: "floor index"
+        owner: "`FloorIndex` (`movements.ts`), `floorIndexFor`, `buildFloorIndex`"
+        element: "CSR grid"
+        keyValue: "cell → boxes"
+        writer: "both halves"
+        lifetime: "cached by array identity + length + epoch"
+      - id: KB-shared-13.4-2
+        class: S
+        state: "nav boxes"
+        owner: "`navBoxes` (`nav/grid.ts`)"
+        element: "`FloorBox[]`"
+        keyValue: "—"
+        writer: "`planLegs` (`legs.ts`)"
+        lifetime: "per plan (memo)"
+      - id: KB-shared-13.4-3
+        class: S
+        state: "occupancy grid"
+        owner: "`buildGrid` (`grid.ts`)"
+        element: "cells"
+        keyValue: "cell → blocked/floor"
+        writer: "nav consumer"
+        lifetime: "per plan"
+      - id: KB-shared-13.4-4
+        class: S
+        state: "region graphs"
+        owner: "`parseBakedRegions` (`regions.ts`), `indexRegions`, `overlayShutDoors`"
+        element: "maps"
+        keyValue: "place id → graph"
+        writer: "boot + per plan"
+        lifetime: "boot file; overlay per plan"
+      - id: KB-shared-13.4-5
+        class: S
+        state: "route nets"
+        owner: "`createRoadCache` (`route.ts`)"
+        element: "cache"
+        keyValue: "gate signature → net"
+        writer: "per plan"
+        lifetime: "cached by signature"
+      - id: KB-shared-13.4-6
+        class: S
+        state: "plans"
+        owner: "`planRoute`, `planLegs` (`legs.ts`), `planPath` (`path.ts`)"
+        element: "results"
+        keyValue: "—"
+        writer: "per plan"
+        lifetime: "per plan, stateless"
+      - id: KB-shared-13.4-7
+        class: S
+        state: "bot fact record"
+        owner: "`buildWorldState` (`state.ts`)"
+        element: "flat record"
+        keyValue: "fact key → value"
+        writer: "per sense tick"
+        lifetime: "per tick"
+      - id: KB-shared-13.4-8
+        class: S
+        state: "arbiter latches"
+        owner: "`judge` (`arbiter.ts`)"
+        element: "`Mind`"
+        keyValue: "—"
+        writer: "per bot per tick"
+        lifetime: "per session latch"
+      - id: KB-shared-13.4-9
+        class: S
+        state: "sense rows"
+        owner: "`SENSE_TICK_HZ` (`sense.ts`), `SensePawn`, `BotSense`"
+        element: "rows"
+        keyValue: "bot id → row"
+        writer: "host"
+        lifetime: "per tick → host §13"
+      - id: KB-shared-13.4-10
+        class: S
+        state: "action set and plan"
+        owner: "`createBotContext` (`actions.ts`), `groundActions`, `estimateSeconds`, `chooseGoal` (`goap.ts`)"
+        element: "pure"
+        keyValue: "—"
+        writer: "per plan"
+        lifetime: "per plan, stateless"
+      - id: KB-shared-13.4-11
+        class: S
+        state: "cover / aim solves"
+        owner: "`evaluateCover` (`cover.ts`), `nearestCover`, `sampleAim` (`aim.ts`)"
+        element: "pure"
+        keyValue: "—"
+        writer: "per bot"
+        lifetime: "per plan"
+      - id: KB-shared-13.4-12
+        class: S
+        state: "traces and sweeps"
+        owner: "`traceHitscan` (`hitscan.ts`), `traceIndexed`, `sweepSegment`, `sweepIndexed`, `sweepDag`"
+        element: "pure"
+        keyValue: "—"
+        writer: "both"
+        lifetime: "stateless; `MIN_HIT_DISTANCE` is shooter-only"
+      - id: KB-shared-13.4-13
+        class: B
+        state: "fire / grenade gates"
+        owner: "`FireGate`, `GrenadeGate` (`grenade.ts`), `admitFire`/`admitGrenade`"
+        element: "per client"
+        keyValue: "seq → accepted"
+        writer: "host `onFrame`"
+        lifetime: "per session"
+      - id: KB-shared-13.4-14
+        class: B
+        state: "grenade body"
+        owner: "`GrenadeBody` (`grenade.ts`), `stepGrenade`"
+        element: "per body"
+        keyValue: "id → body"
+        writer: "host tick"
+        lifetime: "≤ `GRENADE_LIFE_S` 4 s"
+      - id: KB-shared-13.4-15
+        class: B
+        state: "LOS gate"
+        owner: "`losGate` (`hitscan.ts`)"
+        element: "closure"
+        keyValue: "—"
+        writer: "per bot"
+        lifetime: "injected clock"
+      - id: KB-shared-13.4-16
+        class: S
+        state: "door passage"
+        owner: "`doorPassage` (`nav/follow.ts`), `Passage`"
+        element: "strip"
+        keyValue: "—"
+        writer: "`brain.ts` `walkToPlace`, per walk"
+        lifetime: "per walk; exact wall gap − 5 mm inset, never wider than the gap"
+
+  - n: "13.5"
+    title: "Single sources"
+    kind: state
+    rows:
+      - id: KB-shared-13.5-1
+        class: S
+        state: "door yaw"
+        owner: "`doorYawRadians` (`doors.ts`) + client copy `yawToRadians` (`client/arena-scene.ts`)"
+        element: "two bodies"
+        keyValue: "—"
+        writer: "—"
+        lifetime: "**no cross test**"
+      - id: KB-shared-13.5-2
+        class: S
+        state: "pickup id encoding"
+        owner: "`pickupBoxSource` (`pickups.ts`)"
+        element: "one encoding"
+        keyValue: "—"
+        writer: "host"
+        lifetime: "**no behavior test**"
+      - id: KB-shared-13.5-3
+        class: S
+        state: "snapshot revival"
+        owner: "`revive` (`wire.ts`)"
+        element: "one body"
+        keyValue: "—"
+        writer: "client"
+        lifetime: "**no `revive` test**"
+      - id: KB-shared-13.5-4
+        class: S
+        state: "door use / leaf"
+        owner: "`doorUseVolume` (`doors.ts`), `doorLeafBox`"
+        element: "two builders"
+        keyValue: "—"
+        writer: "host/client"
+        lifetime: "tested (door suites)"
+      - id: KB-shared-13.5-5
+        class: S
+        state: "capsule overlap"
+        owner: "`capsuleOverlapsAabb` (`pickups.ts`)"
+        element: "one test"
+        keyValue: "—"
+        writer: "host/client"
+        lifetime: "tested (`pickup`, `nav-follow`)"
+      - id: KB-shared-13.5-6
+        class: S
+        state: "eye height"
+        owner: "`EYE_HEIGHT` (`look.ts`)"
+        element: "one constant"
+        keyValue: "—"
+        writer: "all"
+        lifetime: "tested (`look`, `pawn-feet`)"
+  - n: "13.6"
+    title: "Domain entities"
+    kind: entity
+    rows:
+      - id: KB-shared-13.6-1
+        entity: "Pawn"
+        factory: "`createPawnHealth`, `createPawnKit`, `createPickupHost`, `HeldInputs`"
+        hostContainer: "`health.rows` (hp), `kit` (ammo/weapon), `pickupHost` bags (keys), `held` (input) — host §13.4; `claimHost.table` (claim) — host §13.2"
+        clientCopy: "`pawnVital`, the pawn layer, the owned prediction — client §13.2"
+        test: "`health.test.ts`, `pickup.test.ts`, `bot-client.test.ts`"
+        relations:
+          - type: owns
+            target: "host:13"
+          - type: predicts
+            target: "client:13"
+      - id: KB-shared-13.6-2
+        entity: "Door"
+        factory: "`doorLeafBox`, `doorUseVolume` (`doors.ts`)"
+        hostContainer: "`doorHost`'s state Map + the live blockers — host §13.2"
+        clientCopy: "`doorOpen` + the leaf swing — client §13.2"
+        test: "`door-block.test.ts`, `door-lock.test.ts`, `door-swing.test.ts`"
+        relations:
+          - type: owns
+            target: "host:13"
+          - type: predicts
+            target: "client:13"
+      - id: KB-shared-13.6-3
+        entity: "Cab"
+        factory: "`ElevatorRuntime`, `stopForKey` (`elevators.ts`)"
+        hostContainer: "cabs + `riders` — host §13.2"
+        clientCopy: "`cabState`/`cabPick` + the cab render — client §13.2"
+        test: "`bot-elevator.test.ts`, `elevator-exit.test.ts`"
+        relations:
+          - type: owns
+            target: "host:13"
+      - id: KB-shared-13.6-4
+        entity: "Pickup"
+        factory: "`createPickupHost` (`pickups.ts`)"
+        hostContainer: "remaining/byId/bags — host §13.4"
+        clientCopy: "the visual removal on the `pickup` frame — client §13.2"
+        test: "`pickup.test.ts`"
+        relations:
+          - type: owns
+            target: "host:13"
+      - id: KB-shared-13.6-5
+        entity: "Claim"
+        factory: "— (host-only)"
+        hostContainer: "`claimHost.table` — host §13.2"
+        clientCopy: "none (the welcome/`claims` frame only)"
+        test: "`claims.test.ts`"
+        relations:
+          - type: owns
+            target: "host:13"

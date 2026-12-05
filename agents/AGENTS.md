@@ -6,7 +6,7 @@ Browser arena client + authoritative Node host for Conveyor Engine. The host tic
 
 **Node version:** use `~/.nvm/versions/node/v24.0.2/bin/node`. PATH `node` is nvm v4.4.2, which can't run this repo. Start shell commands with `cd ~/dev/conveyor-engine-arena && export PATH=~/.nvm/versions/node/v24.0.2/bin:$PATH &&` so `node`, `npm` and `npx` are Node 24. Don't try other Node versions.
 
-**Roles:** the role briefs are `agents/coder-role.md` (coder method and Pre-Flight/HALT contract), `agents/designer-role.md`, `agents/bot-developer-role.md`, `agents/model-developer-role.md` (the model is a deliverable; a stale model costs a coder session; split a KB before it passes the read window), and `agents/researcher-role.md` (external sources measured against this tree; writes `agents/research/` only); this file is the repo-wide rule set common to them. `src/shared/bots/goap.ts` is frozen unless the task explicitly requires a change.
+**Roles:** the role briefs are `agents/coder-role.md` (coder method and Pre-Flight/HALT contract), `agents/designer-role.md`, `agents/bot-developer-role.md`, `agents/model-developer-role.md` (the model is a deliverable; writes `agents/` and `packages/modev/`; a stale model costs a coder session; split a KB before it passes the read window), and `agents/researcher-role.md` (external sources measured against this tree; writes `agents/research/` only); this file is the repo-wide rule set common to them. `src/shared/bots/goap.ts` is frozen unless the task explicitly requires a change.
 
 **Starting a session.** Initializing a role is its own task: the first turn of a
 session started with a role brief is **one sentence and nothing else**. Name the role
@@ -25,7 +25,7 @@ If the next action belongs to another agent, name it so the operator can route i
 **Read order for every task (hard stop)**
 1. The task file the user named — only once.
 2. This `agents/AGENTS.md` — already injected; do not re-read.
-3. The KB sections named in the task's **Knowledge base** slot (only those sections; the KB is the map, not a field dump). Query them: `node packages/modev/cli.mjs query section <host|shared|client|file> <§N>`. `host-kb.md`/`shared-kb.md` are indexes of their split (not a missing section); `client-kb.md` and `bot-kb.md` are full KBs. If the slot is missing or names no section, stop.
+3. The KB sections named in the task's **Knowledge base** slot (only those sections; the KB is the map, not a field dump). Query them: `node packages/modev/cli.mjs query section <host|shared|client|file> <§N>`. `host-kb.md`/`shared-kb.md`/`client-kb.md` are indexes of their split (not a missing section); `bot-kb.md` is a full KB. If the slot is missing or names no section, stop.
 4. The task’s **Files table** paths (and only the line ranges / symbols it names).
 5. **Symbol lookup:** `node packages/modev/cli.mjs query symbol <exact name>`, then open the source file it names. Never read `agents/codemap.md`.
 
@@ -91,7 +91,7 @@ Comments carry what types cannot: *why*, *when*, and cross-call invariants. They
 
 Do not tag `@param` / `@returns` when the signature already says it. Do not restate the types.
 
-**KB row classifications.** The state-model tables (`host-model`/`client-kb`/`shared-model` §13) tag each row:
+**KB row classifications.** The state-model tables (`host-model`/`client-model`/`shared-model` §13) tag each row:
 - `S` structural — a container or shape checkable from the declaration.
 - `B` behavioral — a lifetime rule: one-shot, per-tick/snapshot/frame clear, monotonic, TTL.
 - `X` cross-boundary — the state or reference crosses the host↔client↔shared boundary; the contract lives in `agents/shared-model.md`.

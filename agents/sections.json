@@ -1,0 +1,375 @@
+{
+  "v": 1,
+  "generated": "hand-written (K1); validated by agents/model/validate.mjs",
+  "budgetLines": 312,
+  "layers": {
+    "host": {
+      "files": {
+        "flow": "agents/host-flow.md",
+        "model": "agents/host-model.md"
+      },
+      "sections": [
+        {
+          "n": "1",
+          "title": "Boot and composition",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "2",
+          "title": "The 20 Hz tick",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "3",
+          "title": "Ownership, input, and seq gates",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "4",
+          "title": "Collision and the floor index",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "5",
+          "title": "Doors",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "6",
+          "title": "Elevators",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "7",
+          "title": "Hitscan and grenades",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "8",
+          "title": "Bots and nav",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "9",
+          "title": "Health, audit, pickups",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "10",
+          "title": "Snapshot path and backpressure",
+          "file": "agents/host-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "11",
+          "title": "Hot-path table",
+          "file": "agents/host-model.md",
+          "status": "active"
+        },
+        {
+          "n": "12",
+          "title": "Invariant index",
+          "file": "agents/host-model.md",
+          "status": "active"
+        },
+        {
+          "n": "13",
+          "title": "Host state model",
+          "file": "agents/host-model.md",
+          "status": "active"
+        },
+        {
+          "n": "14",
+          "title": "Known quirks / open gaps",
+          "file": "agents/host-model.md",
+          "status": "active"
+        },
+        {
+          "n": "15",
+          "title": "Layer map and single sources",
+          "file": "agents/host-model.md",
+          "status": "active"
+        }
+      ]
+    },
+    "shared": {
+      "files": {
+        "flow": "agents/shared-flow.md",
+        "model": "agents/shared-model.md"
+      },
+      "sections": [
+        {
+          "n": "1",
+          "title": "Layer map",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "2",
+          "title": "Wire and protocol",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "3",
+          "title": "Data model",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "4",
+          "title": "Geometry",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "5",
+          "title": "Movement and collision",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "6",
+          "title": "Nav",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "7",
+          "title": "Bots",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "8",
+          "title": "Determinism and injection",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "9",
+          "title": "Single-source table",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "10",
+          "title": "Hot-path table",
+          "file": "agents/shared-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "11",
+          "title": "Invariant index",
+          "file": "agents/shared-model.md",
+          "status": "active"
+        },
+        {
+          "n": "12",
+          "title": "Layer map and single sources",
+          "file": "agents/shared-model.md",
+          "status": "active"
+        },
+        {
+          "n": "13",
+          "title": "Shared state model",
+          "file": "agents/shared-model.md",
+          "status": "active"
+        }
+      ]
+    },
+    "client": {
+      "files": {
+        "flow": "agents/client-flow.md",
+        "model": "agents/client-model.md"
+      },
+      "sections": [
+        {
+          "n": "1",
+          "title": "Boot and composition",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "2",
+          "title": "The frame loop",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "3",
+          "title": "Snapshot intake and resync",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "4",
+          "title": "Interpolation and presentation",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "5",
+          "title": "Scene construction",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "6",
+          "title": "Input",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "7",
+          "title": "HUD, overlay, scene map",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "8",
+          "title": "Audio",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "9",
+          "title": "Effect pools",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "10",
+          "title": "Diagnostics and QA",
+          "file": "agents/client-flow.md",
+          "status": "active"
+        },
+        {
+          "n": "11",
+          "title": "Frame budget table",
+          "file": "agents/client-model.md",
+          "status": "active"
+        },
+        {
+          "n": "12",
+          "title": "Invariant index",
+          "file": "agents/client-model.md",
+          "status": "active"
+        },
+        {
+          "n": "13",
+          "title": "Client state model",
+          "file": "agents/client-model.md",
+          "status": "active"
+        },
+        {
+          "n": "14",
+          "title": "Layer map and single sources",
+          "file": "agents/client-model.md",
+          "status": "active"
+        }
+      ]
+    },
+    "bot": {
+      "files": {
+        "flow": "agents/bot-kb.md",
+        "model": "agents/bot-kb.md"
+      },
+      "sections": [
+        {
+          "n": "1",
+          "title": "Boot and connect",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "2",
+          "title": "The world model",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "3",
+          "title": "The brain",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "4",
+          "title": "Missions",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "5",
+          "title": "Mailbox and the command surface",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "6",
+          "title": "The driver lane",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "7",
+          "title": "Determinism",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "8",
+          "title": "Single sources",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "9",
+          "title": "(absent — never written)",
+          "file": "agents/bot-kb.md",
+          "status": "absent"
+        },
+        {
+          "n": "10",
+          "title": "(absent — never written)",
+          "file": "agents/bot-kb.md",
+          "status": "absent"
+        },
+        {
+          "n": "11",
+          "title": "Invariant index",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "12",
+          "title": "Layer map",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "13",
+          "title": "Bot state model",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        },
+        {
+          "n": "14",
+          "title": "Open gaps",
+          "file": "agents/bot-kb.md",
+          "status": "active"
+        }
+      ]
+    }
+  }
+}

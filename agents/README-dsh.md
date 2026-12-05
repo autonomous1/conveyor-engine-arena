@@ -126,3 +126,28 @@ the **Test scope** names the scoped command and the tests it selects.
 
 The filesystem is the only channel. Reports flow one way (executor → user →
 designer), tasks flow the other (designer → user → executor).
+---
+
+## 2026-12-05 — the model pipeline and the KB anchor (since 244)
+
+- **The KB is data + generated prose.** The shared model's reference rows live in
+  `packages/modev/data/shared-model.yaml`, validated against
+  `packages/modev/schema/schema.json` and rendered into `agents/shared-model.md` by
+  `packages/modev/generate.mjs`. `agents/sections.json` is the section registry
+  (bot's two never-written sections are `absent`). `modev:check` runs seven lints,
+  including `kb-schema`, `kb-registry`, `kb-generated` and `kb-verified`.
+- **Every KB content file carries `*Last verified: date @ commit.*`**; the
+  `kb-verified` lint fails when missing or older than 120 days. The task template
+  has a **KB delta** slot (D24).
+- **The client split** is `client-flow.md` §1–§10, `client-model.md` §11–§14 and an
+  index stub; renumbering never happened — the pre-split numbers still resolve.
+- **The KB drift found on 2026-12-05** (the review's §4 table): the door work of
+  244–272 (queue gate, crossing guard, walk cell, landing stand, thread corridor,
+  shut-near-side stand, de-wedge) is now in `bot-kb` §3/§13/§14; the shared state
+  model carries the door passage and the 0.40 m player capsule; the host carries
+  the goal/door claim keys.
+- **Open loops:** K2 row migration (host/client/bot into the YAML), K3 arc42 views
+  and diagrams, K4 relation graph; `test/kb-symbols` still lists only
+  `client-kb.md` (coder finding); the K2 data-home decision (per-repo
+  `agents/model/` vs the package's `data/`); the coverage/staleness lint proposals
+  are not gates.

@@ -7,6 +7,10 @@
 // heading. Unnumbered headings are boundaries, never sections.
 // Invariants: one section per numbered heading; ids are unique per layer (the
 // lint enforces the same rule); index files (`*-kb.md`) declare no sections.
+// The client split (2026-12-05) is parsed like host/shared: `client-flow.md`
+// declares §1–§10 and `client-model.md` §11–§14, while the `client-kb.md` stub
+// indexes the pre-split numbers and declares none — `findSection` resolves the
+// layer across both halves, so `query section client 13` still means §13.
 import { readdirSync, readFileSync } from "node:fs";
 
 const KB_FILE = /^(host|client|shared|bot)-(?:kb|flow|model)\.md$/;

@@ -21,6 +21,8 @@ Read `agents/AGENTS.md` first. Then this file. Then the KB sections named in **K
 
 **Knowledge base:** <the KB file(s) and section(s) this task touches, with the reason. E.g. `agents/host-model.md` §13 (the host state model) and `agents/host-flow.md` §5 (doors); `agents/client-kb.md` §13 (the client state model); `agents/shared-flow.md` §2–§3 (wire/protocol, data model) and `agents/shared-model.md` §11 (invariants). Name one half, not both: the section decides the file. Query the named section with `node packages/modev/cli.mjs query section <layer> <§N>` before the source; open the file only if the query fails. The KB is the map, not a field dump; a stale claim is a report note, not an edit. If this slot is missing or names no section, stop.>
 
+**KB delta:** <the KB section whose claim this task makes wrong, one per layer the behaviour touches — the model developer queues the edit; the coder does not edit `agents/`. Write `none` for a task that changes only internal bookkeeping. A behaviour change with `none` here is a finding for the reviewer.>
+
 **Files to touch:** <paths with a one-line purpose each. This bounds the executor's codemap scope; nothing outside this list is in scope. A `packages/bot-client/src/**` path is legal only with a **Rapid prototype solution** line and its published diff — bot behaviour is designed in `proto/`, and `src/` there is migration output (D20).>
 
 **Codemap delta:** <entries to add, move, or remove. "Remove" only for symbols that had entries in the prior codemap — verify with `rg` before writing. Line-number shifts are expected when comments are inserted; the rule is "no signature text changes, no reordering, no removed symbols," not "no `:line` changes.">

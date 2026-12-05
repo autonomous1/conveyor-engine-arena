@@ -15,6 +15,8 @@ The arena loader is `src/server/world-loader.ts`; the numbers come from
 `world.listObstacles()`, `view.doors`, `view.elevators`, `view.pickups`, and
 `agents` after `loadArena()`.
 
+*Last verified: 2026-11-27 @ c867dd3.*
+
 ## 1. Boot and composition
 
 **Owns:** assembling one authoritative arena from the manifest and socket

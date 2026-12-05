@@ -11,6 +11,8 @@ tests are `test/bot-*.test.ts`, not the drivers.
 
 The lane's state — containers, keys, lifetimes — is §13.
 
+*Last verified: 2026-12-05 @ e6e354f.*
+
 ## 1. Boot and connect
 
 **Owns:** one bot seat over the host's WebSocket.
@@ -70,6 +72,32 @@ the body turns and settles (`FACE_SETTLE_MS`) before the frame fires, and a
 retreat below `retreatHp` or against `retreatThreats` within `retreatThreatM` (the doctrine's attack tier),
 then cover. `createMotionPredictor` (`predict.ts`) snaps above 1 m of error and
 blends 20% otherwise.
+
+### The door step (244–272)
+
+A `goToDoor:<door>:<place>` step names its stand side (213). The team crossing is
+rank-ordered through the **host claim table**, not by position: `queueGate`
+(`brain.ts`) passes rank 0 at once, a follower once it has seen the previous rank
+own and release the key, and either branch after 12 s (`prev-never-claimed` /
+`prev-not-released`). The follower's queue point is behind the door
+(`teamQueueM × rank`) and its near offset sideways, so it never walks back to the
+leader's stand. `crossingGuard` refuses to re-plan the same door within 10 s of a
+finished crossing; `crossingArm` arms it on the far-side place change, not the
+near-stand door-step done; `pickupHeld` holds a pickup replan during a
+`goToDoor`/`goTo:outside` step. `walkCell` keeps the 0.25 m walk leg on a doorless
+route and 0.1 m on a door route (259).
+
+A short landing uses `landingStand` (261): 0.2 m steps from the default stand
+toward the leaf until capsule-free. A shut door whose named stand is across the
+leaf is approached from the pawn's side (`shutNearStand`, 269; `SHUT-near-side`).
+An open door is crossed by the `doorPassage` point strip (`nav/follow.ts`: the
+exact wall gap minus a 5 mm inset, never wider than the physical gap) and, when
+the walk names one, by a `DoorThreadGeometry` corridor — enter within 1.5 m of the
+wall plane, exit 0.25 m past it, 0.4 m centerline lookahead, 0.27 scale, no side
+probes; a 20-tick stall backs off 0.5 m and re-threads at most 3 times. A blocked
+start cell is de-wedged to `nearestFreeCell` within 1.5 m before the follower
+resumes. Tests: `test/bot-brain-team.test.ts`, `test/nav-stand.test.ts`,
+`test/nav-passage.test.ts`.
 
 Exit codes: 0 met; 2 no plan, refused, lost, `no_ammo`, died, or retreat; 3
 timeout; 4 auth/seat.
@@ -185,6 +213,10 @@ cross-layer contract is `agents/shared-model.md` §13.
 | B | abort | `abortRequested` | boolean | — | abort command | one task |
 | B | last result | `lastResult` | `{id, ok}` | — | dispatch end | replaced per command |
 | B | status | packed body | ≤ `MAX_TEXT` 256 | — | dispatch | per command |
+| B | door claim | `doorClaim` (`brain.ts`) | string | `door:<team>:<doorId>` | `beginDoor` | one door step; released on done |
+| B | rank gate | `prevSeen`, `gateWait` | numbers | — | `queueGate` | per door step; two 12 s timeout branches |
+| B | crossing guard | `lastDoorDone`, `pendingDoor` (`DoorDone`) | `{id, at, place}` | — | door-step done, place change | 10 s window; one shot |
+| B | de-wedge | `dewedge`, `dewedgeTicks` | `{x,z}` + ticks | — | `beginDoor` | ≤15 ticks, within 1.5 m |
 
 ### 13.4 Mailbox
 
@@ -206,3 +238,8 @@ cross-layer contract is `agents/shared-model.md` §13.
  live-session closure.
 - A rejected message is silent to the sender (`stats().dropped` is operator-only);
  a msgReject frame (not yet defined) is the documented follow-up.
+- The door thread's 1.5 / 0.25 / 0.4 / 0.27 numbers come from the 267 matrix and
+ live runs; no offline suite drives the corridor — `bot-brain-team.test.ts` covers
+ the gates, not the thread, so a change to it is verified live.
+- The shut-near-side override (269) has a `nav-stand.test.ts` unit test and one
+ live run; if the near stand is itself blocked, the far-side stand still wedges.

@@ -54,7 +54,8 @@ you a task or says to start.
    maintaining.
 4. `agents/README-dsh.md` — the pipeline state and the open loops.
 5. The KBs (`host-flow.md`, `host-model.md`, `shared-flow.md`, `shared-model.md`,
-   `client-kb.md`, `bot-kb.md`; the `*-kb.md` files are indexes) — query the
+   `client-flow.md`, `client-model.md`, `bot-kb.md`; the `*-kb.md` files are
+   indexes) — query the
    section for a reader (`modev query section`); read the file in full before
    editing it; the model is cross-file.
 6. The POC ledger (`packages/bot-client/tests/POCS.md`) and the reports a task or
@@ -81,7 +82,9 @@ section past the read window does not exist for the agent reading it. That means
 - **Split** is the fix, not "read more." `*-flow.md` (§1–§10) and `*-model.md`
   (§11–§15) each fit, and the model's read-order line becomes "the KB section named
   in the task's Knowledge base slot" — which now resolves to a small file. Host and
-  shared are split; client is still one file (285 lines, the next candidate).
+  shared and client are split; the bot KB is one 208-line file. The client split
+  (2026-12-05) is `client-flow.md` §1–§10, `client-model.md` §11–§14 and an 18-line
+  `client-kb.md` index stub whose pre-split numbers still resolve.
 - A task's **Knowledge base** slot names one section per layer, not the whole KB.
 
 For a reader, `node packages/modev/cli.mjs query section <layer> <§N>` returns the
@@ -90,20 +93,45 @@ whole-file read to reach the tail.
 
 ---
 
-## Current state (verified 2026-11-22)
+## Current state (verified 2026-12-05)
 
 *Verified* means the claim was checked against the tree; re-verify before working.
 
-**The arena model.** The KB split is done: `host-flow`/`host-model`,
-`shared-flow`/`shared-model`, `client-kb` (285 lines after the §14 collapse) and
-`bot-kb` (202, added 2026-11-22); every file is under the 312-line cap. `modev` is
-the read interface — `query symbol|file|section|entity`, `find`, `drift`,
-`stats`; session-tagged log; per-result stale warning; the `bot` layer is known to
-the parser and the section-ref scanner. `npm run modev:check` = lints +
-self-check + 11 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
-covers the eight KB files (no-line + identifier existence, 16 tests). The reports
-are the handoff: the POC ledger (18 rows, 7 landed), `live-*.md`,
-`agents/research/`, `agents/model-reviews/`. The full suite is ~757 tests.
+**The arena model.** Every layer is split under the 312-line cap: `host-flow`/
+`host-model`, `shared-flow`/`shared-model`, `client-flow` (144)/`client-model`
+(156) with an 18-line `client-kb.md` stub, and the one-file `bot-kb.md` (208).
+The KB reference rows are data now: `packages/modev/data/shared-model.yaml` is
+the pilot source, `schema/schema.json` its shape, and `generate.mjs` renders the
+marked tables in `agents/shared-model.md`. `agents/sections.json` is the section
+registry (layer → §N → file → `active|retired|absent`); the bot KB's two
+never-written sections are declared `absent`. `npm run modev:check` = **six
+lints** (length, section refs, count claims, schema, registry, generated) +
+self-check + 16 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
+still lists the pre-split `client-kb.md` only (see the K1b journal). The reports
+are the handoff: the POC ledger, `live-*.md`, `agents/research/`,
+`agents/model-reviews/`.
+
+**The model gate.** `npm --prefix packages/modev run validate` runs the schema,
+registry, generated-table and budget checks in one pass; run it and
+`npm run modev:check` before the journal. The K2/K3/K4 work (host/client/bot row
+migration, arc42 views and diagrams, the relation graph) is not started.
+
+**The extraction (2026-11-22).** `agents/` + `packages/modev` are being extracted
+into a standalone package at `~/dev/agent-alley` (npm `agent-alley`) — a dev
+dependency for `conveyor-engine-arena`, `blueprint-scene` and
+`conveyor-engine-packages`.
+
+- Moved and adapted: `src/{cli,check,self-check}.mjs`, `src/lib/*`,
+  `src/lints/*`, the codemap generator (`src/codemap.ts`), `test/cli.test.mjs` +
+  fixtures; `bin modev`; root from `cwd`; cache `<root>/.modev`; optional
+  `test/scopes.json`. 31 tests, `modev check` green.
+- Not moved: the KBs, decisions, journals and research (repo content, not
+  package); the role briefs/templates wait for the profile pass; the config file,
+  `init` and `kb scaffold` do not exist yet.
+- Adoption order: blueprint-scene (30 src files) → conveyor-engine-packages
+  (8 roots) → the arena drops `packages/modev`.
+- The next session starts in `agent-alley`; its handoff is
+  `~/dev/agent-alley/HANDOFF.md`.
 
 **The extraction (2026-11-22).** `agents/` + `packages/modev` are being extracted
 into a standalone package at `~/dev/agent-alley` (npm `agent-alley`) — a dev
@@ -127,12 +155,12 @@ dependency for `conveyor-engine-arena`, `blueprint-scene` and
 ## What you do not do
 
 - You do not draft task files in `plan/dsh-tasks/proposed/` — that is the designer.
-- You do not execute tasks in `src/` or `test/` — that is the coder.
 - You do not run live prototypes or connect to the host — that is the bot-developer.
-- You do not change the kernel (`conveyor-engine-*`) — if a kernel change seems
-  needed, stop and describe it in a finding.
-- You do not edit a host repo's `src/` or `test/` from `agent-alley`; in
-  `agent-alley` you own the package, in a host repo you own `agents/` only.
+- You do not edit `src/`, the arena's `test/`, or the kernel (`conveyor-engine-*`)
+  — a kernel change stops the task and becomes a finding. Your write surface is
+  `agents/` **and** `packages/modev/` (the model tool's own package, authorized
+  2026-12-05; K1b); in a host repo you own `agents/` only until that repo grants
+  the package.
 - You do not hand-edit `agents/codemap.md` — regenerate with `npm run codemap`.
 - You do not close a finding by "noting it" — every finding ends in a concrete action
   (a KB edit, a decision entry, a task proposal).
@@ -161,7 +189,9 @@ deliverable, not the chat.
    result.
 
 Run the package's own gate at the end and paste the result: in the arena
-`npm --prefix packages/modev run verify`; in `agent-alley` `npm run verify`. A red
+`npm --prefix packages/modev run verify` plus `node packages/modev/validate.mjs`
+(or `npm --prefix packages/modev run validate`) when the KB model changed; in
+`agent-alley` `npm run verify`. A red
 check is a finding for the next session; do not silence it.
 
 ---
