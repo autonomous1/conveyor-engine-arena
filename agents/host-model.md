@@ -6,7 +6,7 @@ state model (§13), the known quirks, and the layer map. The runtime flow
 ones, so a task that names `host-kb` §13 still means this §13.
 `agents/host-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ e6e354f.*
+*Last verified: 2026-12-05 @ ef07fea.*
 
 ## 11. Hot-path table
 
@@ -41,23 +41,19 @@ and `audit.frame` arrays, `snapped` array. `riders.includes` is over
 
 Existing `@invariant`s that protect this layer (from the codemap):
 
-- `DoorBlockers` — one live obstacle per door; opening parks it
- (`src/server/doors.ts`).
-- `SnapshotStore` — `byRequester` and `byId` hold the same jobs
- (`src/server/snapshot-store.ts`).
-- `RateLimitedLog` — one log per client per window (`src/server/rate-limited-log.ts`).
-- `sceneGraphHash` — set once in `sceneGraphReady`, stable afterwards
- (`src/server/arena-host.ts`, still a deferral).
-- `judge` — Escape latched until outside
- (`src/shared/bots/arbiter.ts`).
-- `buildWorldState` — a held key sets both `hasKey` and `holding`; absent facts
- are omitted (`src/shared/bots/state.ts`).
-- `createRoadCache` — one net per gate signature
- (`src/shared/nav/route.ts`).
-- `resolvedScopes` — extras never remove a default scope
- (`src/server/auth/tokens.ts`).
-- `createArenaMessages` — one `seq` per sender, monotonic; a row leaves the
- queue only by `tick` or `drop` (`src/server/messages.ts`).
+<!-- generated: host.12 -->
+| ID | symbol | statement | test | tag | D# | verified |
+|---|---|---|---|---|---|---|
+| KB-host-12-1 | `DoorBlockers` | one live obstacle per door; opening parks it | test/server-invariants.test.ts::door_blockers_one_obstacle_per_door | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-host-12-2 | `SnapshotStore` | `byRequester` and `byId` hold the same jobs | test/snapshot-store.test.ts::snapshot_store_mutual_membership | @invariant | D3 | 2026-12-05 @ ef07fea |
+| KB-host-12-3 | `RateLimitedLog` | one log per client per window | test/rate-limited-log.test.ts::rate_limited_log_throttle | @invariant | D9 | 2026-12-05 @ ef07fea |
+| KB-host-12-4 | `sceneGraphHash` | set once in `sceneGraphReady`, stable afterwards | lands when-arena-host-gains-a-test-harness | — | — | 2026-12-05 @ ef07fea |
+| KB-host-12-5 | `judge` | Escape latched until outside | test/bots-nav-invariants.test.ts::escape_stays_latched_until_outside | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-host-12-6 | `buildWorldState` | a held key sets both `hasKey` and `holding`; absent facts are omitted | test/bots-nav-invariants.test.ts::world_state_key_sets_both_facts | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-host-12-7 | `createRoadCache` | one net per gate signature | test/bots-nav-invariants.test.ts::road_cache_one_net_per_signature | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-host-12-8 | `resolvedScopes` | extras never remove a default scope | test/server-invariants.test.ts::resolved_scopes_keep_defaults | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-host-12-9 | `createArenaMessages` | one `seq` per sender, monotonic; a row leaves the queue only by `tick` or `drop` | test/messages.test.ts::msg_batches_and_stamps_the_sender | @invariant | D12 | 2026-12-05 @ ef07fea |
+<!-- /generated -->
 
 Missing, found by this review (report findings, not tags): the grenade body
 count has no invariant/limit; `releasePickupObstacle` relies on the length
@@ -74,62 +70,70 @@ stay in the sections linked below and in the codemap. `S`/`B`/`X`: see
 
 ### 13.1 Read-only inputs (boot-only)
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| S | arena data | `loaded` | `LoadedArena` (`world-loader.ts`) | world, agents, view, playerSpawns, sceneGraph?, regions?, spatialDag? | `loadArena()` before the host | boot-only |
-| S | canonical privileged JSON | `sceneGraphJson`, `regionsJson` (`arena-host.ts`) | strings | — | host construction | boot-only |
-| S | page view | `arenaJson`, `propClips` (`arena-host.ts`) | strings | — | `startPropAnimation` | boot-only |
-| B | content hashes | `sceneGraphHash`, `regionsHash` (`arena-host.ts`) | `let` string | — | `sha256Hex` in `sceneGraphReady` | one-shot; stable after |
-| B | privileged arrivals before the hash | `privilegedWaiters` | `HostConn[]` | — | `pushPrivileged` | until `sceneGraphReady` splices |
-| S | nav view handed to the loop and brain | `wanderNav` | object | sceneGraph, regions, aabbs, doors, pawnRadius, pawnHeight, liveDoors | host construction | boot-only |
+<!-- generated: host.13.1 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-host-13.1-1 | S | arena data | `loaded` | `LoadedArena` (`world-loader.ts`) | world, agents, view, playerSpawns, sceneGraph?, regions?, spatialDag? | `loadArena()` before the host | boot-only |
+| KB-host-13.1-2 | S | canonical privileged JSON | `sceneGraphJson`, `regionsJson` (`arena-host.ts`) | strings | — | host construction | boot-only |
+| KB-host-13.1-3 | S | page view | `arenaJson`, `propClips` (`arena-host.ts`) | strings | — | `startPropAnimation` | boot-only |
+| KB-host-13.1-4 | B | content hashes | `sceneGraphHash`, `regionsHash` (`arena-host.ts`) | `let` string | — | `sha256Hex` in `sceneGraphReady` | one-shot; stable after |
+| KB-host-13.1-5 | B | privileged arrivals before the hash | `privilegedWaiters` | `HostConn[]` | — | `pushPrivileged` | until `sceneGraphReady` splices |
+| KB-host-13.1-6 | S | nav view handed to the loop and brain | `wanderNav` | object | sceneGraph, regions, aabbs, doors, pawnRadius, pawnHeight, liveDoors | host construction | boot-only |
+<!-- /generated -->
 
 ### 13.2 Sub-hosts (constructed here, internals linked)
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| X | kernel server | `engine` | `EngineWsServer` | clientId → gateway/replicator/session | kernel + `onHello` | per session |
-| S | door leaves + blockers | `doorHost` | §5, `doors.ts` `state` Map | door id → `DoorRuntime` | `sync`/`press` | boot-only; leaves mutate per press |
-| B | claims (goal and door) | `claimHost` | `claims.ts` `table` | `<goal id>:<self>` or `door:<team>:<door id>` → `{owner, expires}` | `onFrame`, `tick` | TTL 5–120 s, default 30 (`claims.ts`) |
-| B | signal queue | `msgHost` | `messages.ts` `pending` + `seqBySender` | sender pawn → `MsgRow`; per-sender seq | `onFrame`, `tick`, `drop` | drained by `tick` (≤4 rows/s), queue ≤64, dropped on close |
-| S | cabs + riders | `elevatorHost` | §6, `elevators.ts` cabs | cab id → `Cab` (`riders`) | `step` | boot-only; riders per tick |
-| B | fire seq gates | `fire` | `fire.ts` `gates`, `botGates` | clientId / bot id → gate | `onFrame` | per session |
-| B | grenade bodies + gates | `grenades` | `grenade.ts` | gates per client; `bodies` array | `throwAs`, `tick` | body ≤ `GRENADE_LIFE_S` 4 s (`grenade.ts`); gates per session |
-| S | bot sense/decisions/labels | `botSense`, `botBrain`, `botLabels` | §8, `bot-sense.ts`, `bot-brain.ts`, `bot-label.ts` | bot id → row / `Slot` / label | `update` | per tick |
-| S | hp, loadout, inventory, audit | `health`, `kit`, `pickupHost`, `audit` | §9, `health.ts`, `pickups.ts`, `audit.ts` | pawn id → vital / ammo+weapon / keys | tick + frames | per session |
-| S | snapshot jobs | `snapStore` | §10, `snapshot-store.ts` | requesterId/id → `SnapJob` | `begin`/`take` | TTL 3 s (`arena-host.ts`) or `take` |
-| B | tick metrics | `metrics` (`game.ts`) | `TickMetrics` (`tick-metrics.ts`) | phase → ms samples (window 200); totals, lag, last report | `beginTick`/`endPhase`/`endTick` | rolling window; reset by `beginTick` |
-| B | token revocation | `createRevocationList` (`auth/tokens.ts`) | `Set<string>` + mtime | jti → revoked | `has` → `reload` | 5 s mtime throttle (`REVOCATION_RELOAD_MS`); missing file = empty |
+<!-- generated: host.13.2 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-host-13.2-1 | X | kernel server | `engine` | `EngineWsServer` | clientId → gateway/replicator/session | kernel + `onHello` | per session |
+| KB-host-13.2-2 | S | door leaves + blockers | `doorHost` | §5, `doors.ts` `state` Map | door id → `DoorRuntime` | `sync`/`press` | boot-only; leaves mutate per press |
+| KB-host-13.2-3 | B | claims (goal and door) | `claimHost` | `claims.ts` `table` | `<goal id>:<self>` or `door:<team>:<door id>` → `{owner, expires}` | `onFrame`, `tick` | TTL 5–120 s, default 30 (`claims.ts`) |
+| KB-host-13.2-4 | B | signal queue | `msgHost` | `messages.ts` `pending` + `seqBySender` | sender pawn → `MsgRow`; per-sender seq | `onFrame`, `tick`, `drop` | drained by `tick` (≤4 rows/s), queue ≤64, dropped on close |
+| KB-host-13.2-5 | S | cabs + riders | `elevatorHost` | §6, `elevators.ts` cabs | cab id → `Cab` (`riders`) | `step` | boot-only; riders per tick |
+| KB-host-13.2-6 | B | fire seq gates | `fire` | `fire.ts` `gates`, `botGates` | clientId / bot id → gate | `onFrame` | per session |
+| KB-host-13.2-7 | B | grenade bodies + gates | `grenades` | `grenade.ts` | gates per client; `bodies` array | `throwAs`, `tick` | body ≤ `GRENADE_LIFE_S` 4 s (`grenade.ts`); gates per session |
+| KB-host-13.2-8 | S | bot sense/decisions/labels | `botSense`, `botBrain`, `botLabels` | §8, `bot-sense.ts`, `bot-brain.ts`, `bot-label.ts` | bot id → row / `Slot` / label | `update` | per tick |
+| KB-host-13.2-9 | S | hp, loadout, inventory, audit | `health`, `kit`, `pickupHost`, `audit` | §9, `health.ts`, `pickups.ts`, `audit.ts` | pawn id → vital / ammo+weapon / keys | tick + frames | per session |
+| KB-host-13.2-10 | S | snapshot jobs | `snapStore` | §10, `snapshot-store.ts` | requesterId/id → `SnapJob` | `begin`/`take` | TTL 3 s (`arena-host.ts`) or `take` |
+| KB-host-13.2-11 | B | tick metrics | `metrics` (`game.ts`) | `TickMetrics` (`tick-metrics.ts`) | phase → ms samples (window 200); totals, lag, last report | `beginTick`/`endPhase`/`endTick` | rolling window; reset by `beginTick` |
+| KB-host-13.2-12 | B | token revocation | `createRevocationList` (`auth/tokens.ts`) | `Set<string>` + mtime | jti → revoked | `has` → `reload` | 5 s mtime throttle (`REVOCATION_RELOAD_MS`); missing file = empty |
+<!-- /generated -->
 
 ### 13.3 Per-client
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| X | connected clients | `engine.connected` | Set | — | kernel | per session |
-| X | seat record | `engine.gateway`/`replicator` | kernel record | clientId → `connected`, `ownedEntity`, `sessionId`, `interestRadius` | kernel + `onHello` | per session |
-| B | refused hellos | `refused` | Set<number> | clientId | `onHello` | until the welcome passes |
-| B | snapshot id counter | `snapSeq` | `let` number | — | `nextSnapId` | monotonic |
-| B | roster signature | `lastRoster` | `let` string | — | tick callback | replaced on change |
-| B | deny throttles | `teleportDenyLog`, `qaSnapshotDenyLog` | `RateLimitedLog` (`rate-limited-log.ts`) | clientId → last ms | `shouldLog` | 60 s window; cleared on stop |
-| B | per-connection handlers | `socketFromConn` | arrays + `self` | — | `attach` | per connection |
+<!-- generated: host.13.3 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-host-13.3-1 | X | connected clients | `engine.connected` | Set | — | kernel | per session |
+| KB-host-13.3-2 | X | seat record | `engine.gateway`/`replicator` | kernel record | clientId → `connected`, `ownedEntity`, `sessionId`, `interestRadius` | kernel + `onHello` | per session |
+| KB-host-13.3-3 | B | refused hellos | `refused` | Set<number> | clientId | `onHello` | until the welcome passes |
+| KB-host-13.3-4 | B | snapshot id counter | `snapSeq` | `let` number | — | `nextSnapId` | monotonic |
+| KB-host-13.3-5 | B | roster signature | `lastRoster` | `let` string | — | tick callback | replaced on change |
+| KB-host-13.3-6 | B | deny throttles | `teleportDenyLog`, `qaSnapshotDenyLog` | `RateLimitedLog` (`rate-limited-log.ts`) | clientId → last ms | `shouldLog` | 60 s window; cleared on stop |
+| KB-host-13.3-7 | B | per-connection handlers | `socketFromConn` | arrays + `self` | — | `attach` | per connection |
+<!-- /generated -->
 
 The roster frame is `playerRoster` (`players.ts`), a pure function over
 `engine.connected` and the owned pawn; `lastRoster` holds its signature.
 
 ### 13.4 Per-pawn/entity
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| X | kernel entities | `loaded.world` store | kernel | entity id → pose/radius/scale/render | `placePawn`, frame commit | until restart |
-| B | health rows | `health.rows` (`health.ts`) | Map | pawn id → `Vital` | `take`, respawn, `note` | per session; `forget` on close |
-| B | loadout | `kit` (`pickups.ts`) | two Maps | pawn id → ammo, weapon | `take` | per session; `forget` on reuse and close |
-| B | inventory | `pickupHost` (`pickups.ts`) | Set + Map + bags | placement id → placement; pawn → key set | `take`, `consumeKey` | until taken; `forget` on reuse |
-| B | latest input | `held` | Map (`game.ts`) | pawn id → `HeldInput` | `admit` | per tick; dropped on death/teleport/reuse/close |
-| S | agent records | `agents` (`world-loader.ts`) | `WanderAgent[]` | id → role, team, gait, goal, path, override, heading, nextTurn | loop + brain | boot-created; fields per tick |
-| B | wander walks | `wanderWalks` (`game.ts`) | WeakMap | agent → walk | `steerUnownedWander` | per walk; `clearWalk` |
-| S | player/NPC groups | `npcIds`, `padIds` | Sets | — | host construction | boot-only |
-| B | bot-debug ids | `botIds` | array | — | boot when `botDebug` | boot-only |
-| B | pads reserved since the last commit | `reservedPads` | Map | pawn id → `SpawnPick` | hello | cleared every tick |
-| S | seat render handles | `seatRender` | Map | player pad id → kernel render | host construction | boot-only; `role === "player"` only |
+<!-- generated: host.13.4 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-host-13.4-1 | X | kernel entities | `loaded.world` store | kernel | entity id → pose/radius/scale/render | `placePawn`, frame commit | until restart |
+| KB-host-13.4-2 | B | health rows | `health.rows` (`health.ts`) | Map | pawn id → `Vital` | `take`, respawn, `note` | per session; `forget` on close |
+| KB-host-13.4-3 | B | loadout | `kit` (`pickups.ts`) | two Maps | pawn id → ammo, weapon | `take` | per session; `forget` on reuse and close |
+| KB-host-13.4-4 | B | inventory | `pickupHost` (`pickups.ts`) | Set + Map + bags | placement id → placement; pawn → key set | `take`, `consumeKey` | until taken; `forget` on reuse |
+| KB-host-13.4-5 | B | latest input | `held` | Map (`game.ts`) | pawn id → `HeldInput` | `admit` | per tick; dropped on death/teleport/reuse/close |
+| KB-host-13.4-6 | S | agent records | `agents` (`world-loader.ts`) | `WanderAgent[]` | id → role, team, gait, goal, path, override, heading, nextTurn | loop + brain | boot-created; fields per tick |
+| KB-host-13.4-7 | B | wander walks | `wanderWalks` (`game.ts`) | WeakMap | agent → walk | `steerUnownedWander` | per walk; `clearWalk` |
+| KB-host-13.4-8 | S | player/NPC groups | `npcIds`, `padIds` | Sets | — | host construction | boot-only |
+| KB-host-13.4-9 | B | bot-debug ids | `botIds` | array | — | boot when `botDebug` | boot-only |
+| KB-host-13.4-10 | B | pads reserved since the last commit | `reservedPads` | Map | pawn id → `SpawnPick` | hello | cleared every tick |
+| KB-host-13.4-11 | S | seat render handles | `seatRender` | Map | player pad id → kernel render | host construction | boot-only; `role === "player"` only |
+<!-- /generated -->
 
 ### 13.5 Tick-owned and lifetime rules
 

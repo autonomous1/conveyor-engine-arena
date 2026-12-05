@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { drift, findFiles, findSymbols, findText, loadIndex, queryEntity, querySection } from "./lib/index.mjs";
+import { loadModels } from "./lib/model-checks.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The query log is a cache, not content: a temp dir in tests, the package's
@@ -24,6 +25,7 @@ const USAGE = `modev — query the codemap and the KBs without reading them
   node packages/modev/cli.mjs query file <path>
   node packages/modev/cli.mjs query section <host|shared|client> <§N>
   node packages/modev/cli.mjs query entity <Pawn|Door|Cab|Pickup|Claim>
+  node packages/modev/cli.mjs trace <KB-ID>
   node packages/modev/cli.mjs find <text> [--limit <n>]
   node packages/modev/cli.mjs drift
   node packages/modev/cli.mjs stats
@@ -215,6 +217,41 @@ export function main(argv) {
     if (hits.length === 0) { console.error(`modev: no entity ${name}`); return 1; }
     if (opts.json) console.log(JSON.stringify(hits, null, 2));
     else hits.forEach(printEntity);
+    return 0;
+  }
+
+  if (command === "trace") {
+    const id = sub;
+    if (!id) { console.error("modev: trace <KB-ID>"); return 2; }
+    const models = loadModels(opts.root);
+    if (!models) { console.error("modev: no packages/modev/data/*-model.yaml"); return 2; }
+    let found;
+    for (const doc of models.docs) {
+      for (const section of doc.doc.sections) {
+        for (const row of section.rows) {
+          if (row.id === id) found = { doc, section, row };
+        }
+      }
+    }
+    log(opts, "trace", id, found ? 1 : 0);
+    if (!found) { console.error(`modev: no row ${id}`); return 1; }
+    const { doc, section, row } = found;
+    const hit = row.symbol ? findSymbols(index, row.symbol)[0] : undefined;
+    if (opts.json) {
+      console.log(JSON.stringify({ layer: doc.layer, section: section.n, kind: section.kind, ...row, code: hit ?? null }, null, 2));
+      return 0;
+    }
+    console.log(`${row.id}  ${doc.layer} §${section.n}  ${section.kind}`);
+    for (const [key, value] of Object.entries(row)) {
+      if (key === "id" || key === "relations") continue;
+      console.log(`  ${key}: ${value}`);
+    }
+    if (hit) {
+      console.log(`  code: ${hit.file}:${hit.line}  ${hit.signature ?? ""}`.trimEnd());
+      for (const tag of hit.tags) console.log(`  code tag: ${tag.tag} ${tag.text}`.trimEnd());
+    } else if (row.symbol) {
+      console.log(`  code: ${row.symbol} is not in the codemap`);
+    }
     return 0;
   }
 

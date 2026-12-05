@@ -6,7 +6,7 @@ The frame budget table (§11), the invariant index (§12), the client state mode
 ones, so a task that names `client-kb` §13 still means this §13.
 `agents/client-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ e6e354f.*
+*Last verified: 2026-12-05 @ ef07fea.*
 
 ## 11. Frame budget table
 
@@ -34,12 +34,13 @@ ones, so a task that names `client-kb` §13 still means this §13.
 
 Existing `@invariant`s touching this layer:
 
-- `EchoDedupe` — one waiting local play covers exactly one echo inside the
- window (`src/client/audio.ts`).
-- `RateWindow` — no snapshot in a window leaves `tickPerSec` unset
- (`src/client/rates.ts`).
-- `floorLabel` — floor 1 is the lowest stop; away from a lift it falls back to
- `y <m>m` (`src/client/map-marker.ts`).
+<!-- generated: client.12 -->
+| ID | symbol | statement | test | tag | D# | verified |
+|---|---|---|---|---|---|---|
+| KB-client-12-1 | `EchoDedupe` | one waiting local play covers exactly one echo inside the window | test/client-invariants.test.ts::echo_dedupe_consumes_once | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-client-12-2 | `RateWindow` | no snapshot in a window leaves `tickPerSec` unset | test/client-invariants.test.ts::rate_window_tick_unset_without_snapshot | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-client-12-3 | `floorLabel` | floor 1 is the lowest stop; away from a lift it falls back to `y <m>m` | test/client-invariants.test.ts::floor_label_uses_lowest_stop | @invariant | — | 2026-12-05 @ ef07fea |
+<!-- /generated -->
 
 Missing, found by this review (report findings, not tags): the door rig has no
 hinge cache; the info probe paints even when nothing is shown; HUD writes are
@@ -55,58 +56,64 @@ internals are the linked sections and the codemap. `S`/`B`/`X`: see
 
 ### 13.1 Boot-time and read-only
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| S | page inputs | `view`, `opts` (`boot.ts`) | `ArenaView`, opts | — | main/solo | boot-only |
-| S | DOM layers and overlays | `hud`, `hitMarker`, `sceneMap`, `options` | §7 factories | — | boot | page-lifetime |
-| S | renderer, scene, debug overlays | `arena`, `collisionDebug`, `cabDebug` | three scene + aabb/cab groups | cab id → debug mesh | boot, `options` | page-lifetime |
-| S | loaded visuals | `visuals` | placements/doors/templates/mixers | placement id → model, door id → rig | boot | boot-only; visibility mutates |
-| S | page subsystems | `viewmodel`, `pawns`, `input`, `probe` | §5–§7 | — | boot | page-lifetime |
-| S | effect pools | `lasers`, `grenades`, `explosions`, `laserImpacts`, `surfaceExplosions`, `beamSheets`, `characterFx` | §9 pools, bounded | slot/pose → active effect | `drawFrame` plays | bounded; cleared on fault |
-| S | sound system | `sfx`, `pickupSounds`, `doorSounds`, `elevatorSounds` | §8 | effect name → voices | boot, host frames | page-lifetime; unlock listeners removed |
-| S | elevator rooms | `elevatorRooms` | `createElevatorRooms` | cab id → room | `applyCab` | page-lifetime |
-| X | kernel client | `client` | `EngineClient` | entity id → interpolated pose; owned id | `link` | per session, kernel-owned (§3–§4) |
-| S | diagnostics and debug hooks | `diag`, `fireDebug`, `botLabels`, `pushModel` | §10 | — | boot | page-lifetime |
-| S | QA surface | `installQaApi` | `QaApi` | — | boot when `qa` | only with `qa` |
+<!-- generated: client.13.1 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-client-13.1-1 | S | page inputs | `view`, `opts` (`boot.ts`) | `ArenaView`, opts | — | main/solo | boot-only |
+| KB-client-13.1-2 | S | DOM layers and overlays | `hud`, `hitMarker`, `sceneMap`, `options` | §7 factories | — | boot | page-lifetime |
+| KB-client-13.1-3 | S | renderer, scene, debug overlays | `arena`, `collisionDebug`, `cabDebug` | three scene + aabb/cab groups | cab id → debug mesh | boot, `options` | page-lifetime |
+| KB-client-13.1-4 | S | loaded visuals | `visuals` | placements/doors/templates/mixers | placement id → model, door id → rig | boot | boot-only; visibility mutates |
+| KB-client-13.1-5 | S | page subsystems | `viewmodel`, `pawns`, `input`, `probe` | §5–§7 | — | boot | page-lifetime |
+| KB-client-13.1-6 | S | effect pools | `lasers`, `grenades`, `explosions`, `laserImpacts`, `surfaceExplosions`, `beamSheets`, `characterFx` | §9 pools, bounded | slot/pose → active effect | `drawFrame` plays | bounded; cleared on fault |
+| KB-client-13.1-7 | S | sound system | `sfx`, `pickupSounds`, `doorSounds`, `elevatorSounds` | §8 | effect name → voices | boot, host frames | page-lifetime; unlock listeners removed |
+| KB-client-13.1-8 | S | elevator rooms | `elevatorRooms` | `createElevatorRooms` | cab id → room | `applyCab` | page-lifetime |
+| KB-client-13.1-9 | X | kernel client | `client` | `EngineClient` | entity id → interpolated pose; owned id | `link` | per session, kernel-owned (§3–§4) |
+| KB-client-13.1-10 | S | diagnostics and debug hooks | `diag`, `fireDebug`, `botLabels`, `pushModel` | §10 | — | boot | page-lifetime |
+| KB-client-13.1-11 | S | QA surface | `installQaApi` | `QaApi` | — | boot when `qa` | only with `qa` |
+<!-- /generated -->
 
 ### 13.2 Per-entity containers
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| S | players seen | `playerIds` | Set<number> | entity id | `onPlayers` | replaced per `players` frame |
-| S | player teams | `playerTeams` | Map | entity id → team | `onPlayers` | replaced per `players` frame |
-| S | door open state | `doorOpen` | Map | door id → open | welcome, `swingDoor` | per session; last host frame wins |
-| B | cab state and local pick | `cabState`, `cabPick` | Maps | cab id → `ElevatorState` / stop | `applyCab`, ship input, open/closed | per session |
-| B | pickups remaining | `pickupIds` + `visuals.placements` | Set + placement visibility | placement id | `onPickupSet`/`onPickup` | until taken |
-| B | predicted-shot boxes | `shotBoxes` | ray list (`createRayBoxList`) | — | rebuilt per shot | per shot |
-| X | pawn vitals | `pawnVital` | Map | entity id → `{hp, dead}` | health frames | per session |
-| S | pawn renders | `pawns` | `PawnLayer` map (`presentation.ts`) | entity id → clone | `apply` | per entity lifetime |
-| B | scene-map markers | `sceneMap` (`scene-map.ts`) | layer → samples map, `selfLabel`, `dirty` | layer → samples | `setSelf`/`setPlayers` | repaint when dirty |
-| B | echo dedupes | `ownLaserEcho`, `ownGrenadeEcho` | `EchoDedupe` (`audio.ts`) | one waiting local play | `noteLocal`/`echo` | window; cleared on fault |
+<!-- generated: client.13.2 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-client-13.2-1 | S | players seen | `playerIds` | Set<number> | entity id | `onPlayers` | replaced per `players` frame |
+| KB-client-13.2-2 | S | player teams | `playerTeams` | Map | entity id → team | `onPlayers` | replaced per `players` frame |
+| KB-client-13.2-3 | S | door open state | `doorOpen` | Map | door id → open | welcome, `swingDoor` | per session; last host frame wins |
+| KB-client-13.2-4 | B | cab state and local pick | `cabState`, `cabPick` | Maps | cab id → `ElevatorState` / stop | `applyCab`, ship input, open/closed | per session |
+| KB-client-13.2-5 | B | pickups remaining | `pickupIds` + `visuals.placements` | Set + placement visibility | placement id | `onPickupSet`/`onPickup` | until taken |
+| KB-client-13.2-6 | B | predicted-shot boxes | `shotBoxes` | ray list (`createRayBoxList`) | — | rebuilt per shot | per shot |
+| KB-client-13.2-7 | X | pawn vitals | `pawnVital` | Map | entity id → `{hp, dead}` | health frames | per session |
+| KB-client-13.2-8 | S | pawn renders | `pawns` | `PawnLayer` map (`presentation.ts`) | entity id → clone | `apply` | per entity lifetime |
+| KB-client-13.2-9 | B | scene-map markers | `sceneMap` (`scene-map.ts`) | layer → samples map, `selfLabel`, `dirty` | layer → samples | `setSelf`/`setPlayers` | repaint when dirty |
+| KB-client-13.2-10 | B | echo dedupes | `ownLaserEcho`, `ownGrenadeEcho` | `EchoDedupe` (`audio.ts`) | one waiting local play | `noteLocal`/`echo` | window; cleared on fault |
+<!-- /generated -->
 
 ### 13.3 Per-frame and per-input
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| B | aimed owned id | `aimedPawn` | `let` number | — | `drawFrame` | replaced when the owned id changes |
-| B | send sequences | `fireSeq`, `grenadeSeq`, `useSeq` | `let` number | — | sends | monotonic per page |
-| B | send clocks | `nextFireAt`, `nextGrenadeAt` | `let` ms | — | `advance*Clock` | per fire/grenade |
-| B | fire-debug trace | `pendingFireLog`, `awaitFireReply`, `loggedFireSnap` | `let`s | — | send/reply | per shot; cleared in `frame` |
-| B | inbound queues | `laserQueue`, `grenadeQueue` | arrays | push per frame | `onLaser`/`onGrenade` | drains per frame; cleared on fault |
-| B | QA capture reply | `snapshotSend` | `{ current }` | — | `link` wiring | per page; used by `answerQaCapture` |
-| B | first snapshot | `sawSnap`, `resolveSnap`, `firstSnapshot` | `let` + Promise | — | `onApplied` | one-shot |
-| B | QA freeze/follow | `frozen`, `followId`, `followBack`, `followUp` | `let`s | — | QA API | until cleared |
-| B | frame clock and input accumulator | `last`, `sendAcc`, `sendDt` | `let` / const | — | `drawFrame` | per frame |
-| B | counters and rate window | `seenSnaps`, `resyncs`, `rates` | numbers + `RateWindow` (`rates.ts`) | — | frame + `onStatus` | per session / rolling window |
-| B | door-swing clock | `lastDoorTick` | `let` ms | — | `frame` | per frame |
-| B | info-probe inputs | `wantInfo`, `probeOwn`, `probeOwnedId`, `probePawns` | `let`s | — | `drawFrame`, reset | per frame |
-| B | status and hint | `statusText`, `consoleHint` | `let`s | — | `onStatus`/faults | replaced; hint latches |
-| B | fire-debug watch | `debugPawn`, `debugPawnWatch`, `sawFiniteCamera` | `let`s | — | sends, frame | per shot / per frame |
-| B | effect clock | `fxNow` | `let` ms | — | `drawFrame` | per frame |
-| S | input state | `input` (`input.ts`) | `keys` Set + yaw/pitch/locked/fire | key → down | listeners, `update` (§6) | per page |
-| S | HUD state | `hud` (`hud.ts`) | strings + flags | — | `setStatus`/`setStats` (§7) | page-lifetime |
-| S | net intake state | `net.ts` | `lastSeq`, `lastSnapAt`, `recovering`, `inputSeq`, `resyncs`, `closed` | — | frames (§3) | per session |
-| S | subsystem containers | `diag.seen` (`diag.ts`), `characterFx.states` (`character-fx.ts`), `grenades.props` (`grenade.ts`), `viewmodel.ticket` (`viewmodel.ts`) | maps / counters | id → row/prop | per effect (§9–§10) | per session |
+<!-- generated: client.13.3 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-client-13.3-1 | B | aimed owned id | `aimedPawn` | `let` number | — | `drawFrame` | replaced when the owned id changes |
+| KB-client-13.3-2 | B | send sequences | `fireSeq`, `grenadeSeq`, `useSeq` | `let` number | — | sends | monotonic per page |
+| KB-client-13.3-3 | B | send clocks | `nextFireAt`, `nextGrenadeAt` | `let` ms | — | `advance*Clock` | per fire/grenade |
+| KB-client-13.3-4 | B | fire-debug trace | `pendingFireLog`, `awaitFireReply`, `loggedFireSnap` | `let`s | — | send/reply | per shot; cleared in `frame` |
+| KB-client-13.3-5 | B | inbound queues | `laserQueue`, `grenadeQueue` | arrays | push per frame | `onLaser`/`onGrenade` | drains per frame; cleared on fault |
+| KB-client-13.3-6 | B | QA capture reply | `snapshotSend` | `{ current }` | — | `link` wiring | per page; used by `answerQaCapture` |
+| KB-client-13.3-7 | B | first snapshot | `sawSnap`, `resolveSnap`, `firstSnapshot` | `let` + Promise | — | `onApplied` | one-shot |
+| KB-client-13.3-8 | B | QA freeze/follow | `frozen`, `followId`, `followBack`, `followUp` | `let`s | — | QA API | until cleared |
+| KB-client-13.3-9 | B | frame clock and input accumulator | `last`, `sendAcc`, `sendDt` | `let` / const | — | `drawFrame` | per frame |
+| KB-client-13.3-10 | B | counters and rate window | `seenSnaps`, `resyncs`, `rates` | numbers + `RateWindow` (`rates.ts`) | — | frame + `onStatus` | per session / rolling window |
+| KB-client-13.3-11 | B | door-swing clock | `lastDoorTick` | `let` ms | — | `frame` | per frame |
+| KB-client-13.3-12 | B | info-probe inputs | `wantInfo`, `probeOwn`, `probeOwnedId`, `probePawns` | `let`s | — | `drawFrame`, reset | per frame |
+| KB-client-13.3-13 | B | status and hint | `statusText`, `consoleHint` | `let`s | — | `onStatus`/faults | replaced; hint latches |
+| KB-client-13.3-14 | B | fire-debug watch | `debugPawn`, `debugPawnWatch`, `sawFiniteCamera` | `let`s | — | sends, frame | per shot / per frame |
+| KB-client-13.3-15 | B | effect clock | `fxNow` | `let` ms | — | `drawFrame` | per frame |
+| KB-client-13.3-16 | S | input state | `input` (`input.ts`) | `keys` Set + yaw/pitch/locked/fire | key → down | listeners, `update` (§6) | per page |
+| KB-client-13.3-17 | S | HUD state | `hud` (`hud.ts`) | strings + flags | — | `setStatus`/`setStats` (§7) | page-lifetime |
+| KB-client-13.3-18 | S | net intake state | `net.ts` | `lastSeq`, `lastSnapAt`, `recovering`, `inputSeq`, `resyncs`, `closed` | — | frames (§3) | per session |
+| KB-client-13.3-19 | S | subsystem containers | `diag.seen` (`diag.ts`), `characterFx.states` (`character-fx.ts`), `grenades.props` (`grenade.ts`), `viewmodel.ticket` (`viewmodel.ts`) | maps / counters | id → row/prop | per effect (§9–§10) | per session |
+<!-- /generated -->
 
 ### Ownership graph
 

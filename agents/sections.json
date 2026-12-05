@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "generated": "hand-written (K1); validated by agents/model/validate.mjs",
+  "generated": "tables from packages/modev/data/*-model.yaml; validated by packages/modev/validate.mjs",
   "budgetLines": 312,
   "layers": {
     "host": {

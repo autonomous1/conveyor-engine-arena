@@ -590,3 +590,29 @@ is `DEFAULT_BRAIN_PATH`, the coder's tests read it, and `npm run build` ships it
 connecting; one value per trial; no new keys; `brains/README.md` read-only;
 `dist/web/brains/` never; the operator commits. The brief's three statements (lane
 table, "The brains", "Permissions and boundaries") carry the same surface.
+
+## D26 — The KB rows carry stable IDs and a trace link; the matrix is generated (2026-12-05)
+
+Every reference row in the four model YAMLs carries a permanent
+`KB-<layer>-<§>-<n>` ID and four links: `test` (the `@invariant` pin's test
+file/name, a `lands <task>` deferral, or `—`), `tag` (`@invariant` when the code
+symbol carries it, else `—`), `decision` (the governing `D#`, or `—`) and
+`verified` (`YYYY-MM-DD @ <sha>`, the D24 form). `agents/KB-TRACE.md` is generated
+from the four YAMLs plus the codemap: the invariant rows, a summary and the
+code-tag gaps. `kb-trace` fails a broken link; `kb-matrix` fails a stale matrix;
+`modev trace <ID>` prints the row and its code join. A removed row's ID is retired,
+never reused or renumbered; a new row appends the next number in its section.
+
+**Why:** the rows were the model, but the IDs existed only in the shared pilot's
+YAML and the Markdown rendered none; host/client/bot had no machine-readable rows
+at all. The links were thin — one `D#` in the whole KB, a partial `test` field, no
+join to the code's `@invariant` tags, no per-row verification — so a stale pin or a
+wrong decision was invisible (the K2 half of the 2026-12-05 representation review).
+The matrix makes the coverage measurable without making it a gate yet: the gaps
+table reports every tagged symbol without a KB row (research item 8 is the later
+gate).
+
+**In practice:** edit the YAML, `generate -- --write`, `verify`; `—` is the
+explicit none, never a blank; do not invent a `D#` or a test; the matrix is a
+report, not a KB section (no § number, not in the registry); `test/kb-symbols.test.ts`
+is the coder's.

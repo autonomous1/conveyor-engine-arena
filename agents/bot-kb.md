@@ -11,7 +11,7 @@ tests are `test/bot-*.test.ts`, not the drivers.
 
 The lane's state — containers, keys, lifetimes — is §13.
 
-*Last verified: 2026-12-05 @ e6e354f.*
+*Last verified: 2026-12-05 @ ef07fea.*
 
 ## 1. Boot and connect
 
@@ -159,12 +159,12 @@ browser.
 
 ## 11. Invariant index
 
-- `createCommandHost` — one dispatch at a time; a second dispatch while busy
- rejects with `code:1,why:"busy"` (`commands.ts`, test:
- dispatch_rejects_while_busy).
-- `openMailbox.poll` — a row at most once until the inbox is truncated; a
- truncated inbox restarts at zero (`mailbox.ts`, test:
- mailbox_polls_only_new_rows_and_restarts_after_truncation).
+<!-- generated: bot.11 -->
+| ID | symbol | statement | test | tag | D# | verified |
+|---|---|---|---|---|---|---|
+| KB-bot-11-1 | `createCommandHost` | one dispatch at a time; a second dispatch while busy rejects with `code:1,why:"busy"` | test/bot-commands.test.ts::dispatch_rejects_while_busy | — | — | 2026-12-05 @ ef07fea |
+| KB-bot-11-2 | `openMailbox.poll` | a row at most once until the inbox is truncated; a truncated inbox restarts at zero | test/bot-mailbox.test.ts::mailbox_polls_only_new_rows_and_restarts_after_truncation | — | — | 2026-12-05 @ ef07fea |
+<!-- /generated -->
 
 ## 12. Layer map
 
@@ -183,47 +183,55 @@ cross-layer contract is `agents/shared-model.md` §13.
 
 ### 13.1 Session
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| B | owned pawn | `ownedId` (`connection.ts`) | number | — | welcome | per session |
-| B | input sequence | `inputSeq` (`input.ts`) | number | — | `sendInput` | monotonic; reset by `resetSeq` |
-| B | reconnect policy | `reconnect` | `"auto" \| "abort"` | — | `connectBot` | per session |
-| X | socket | `SocketLike` (`socket.ts`) | `ws` / browser socket | — | `connectBot` | per session |
+<!-- generated: bot.13.1 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-bot-13.1-1 | B | owned pawn | `ownedId` (`connection.ts`) | number | — | welcome | per session |
+| KB-bot-13.1-2 | B | input sequence | `inputSeq` (`input.ts`) | number | — | `sendInput` | monotonic; reset by `resetSeq` |
+| KB-bot-13.1-3 | B | reconnect policy | `reconnect` | `"auto" \| "abort"` | — | `connectBot` | per session |
+| KB-bot-13.1-4 | X | socket | `SocketLike` (`socket.ts`) | `ws` / browser socket | — | `connectBot` | per session |
+<!-- /generated -->
 
 ### 13.2 World
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| S | pawn rows | `BotWorld` pawn map | `PawnPose` | entity id → pose | snapshot rows | per session |
-| B | health rows | `health` map | `{hp,dead}` | entity → vital | health frames, welcome | per session |
-| B | doors | `doors` map | `DoorState` | door id → open/locked | welcome, door frames | per session |
-| B | pickups | `pickups` set | placement id | — | welcome, pickup frames | until taken |
-| B | keys | `keys` set | key id | — | welcome, key frames | per session |
-| B | claims | `claims` map | `ClaimRow` | goal key → owner/expires | `claims` frames | until released or expired |
-| B | signals | `messages` ring | `MsgRow[64]` | — | `msg` frames | ring; oldest dropped |
-| B | landed | `landed` ring | `GrenadePose[16]` | — | stop poses | ring; oldest dropped |
-| S | player ids | `playerIds` set | entity id | — | `players` frames | per session |
-| S | scene graph/regions | `graph`, `regions` | parsed | — | welcome or preload | boot-only |
+<!-- generated: bot.13.2 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-bot-13.2-1 | S | pawn rows | `BotWorld` pawn map | `PawnPose` | entity id → pose | snapshot rows | per session |
+| KB-bot-13.2-2 | B | health rows | `health` map | `{hp,dead}` | entity → vital | health frames, welcome | per session |
+| KB-bot-13.2-3 | B | doors | `doors` map | `DoorState` | door id → open/locked | welcome, door frames | per session |
+| KB-bot-13.2-4 | B | pickups | `pickups` set | placement id | — | welcome, pickup frames | until taken |
+| KB-bot-13.2-5 | B | keys | `keys` set | key id | — | welcome, key frames | per session |
+| KB-bot-13.2-6 | B | claims | `claims` map | `ClaimRow` | goal key → owner/expires | `claims` frames | until released or expired |
+| KB-bot-13.2-7 | B | signals | `messages` ring | `MsgRow[64]` | — | `msg` frames | ring; oldest dropped |
+| KB-bot-13.2-8 | B | landed | `landed` ring | `GrenadePose[16]` | — | stop poses | ring; oldest dropped |
+| KB-bot-13.2-9 | S | player ids | `playerIds` set | entity id | — | `players` frames | per session |
+| KB-bot-13.2-10 | S | scene graph/regions | `graph`, `regions` | parsed | — | welcome or preload | boot-only |
+<!-- /generated -->
 
 ### 13.3 Command host
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| B | busy task | `busy` (`commands.ts`) | `{id,name}` | — | `dispatch` | one at a time; `TASK_TIMEOUT_MS` 180 s |
-| B | abort | `abortRequested` | boolean | — | abort command | one task |
-| B | last result | `lastResult` | `{id, ok}` | — | dispatch end | replaced per command |
-| B | status | packed body | ≤ `MAX_TEXT` 256 | — | dispatch | per command |
-| B | door claim | `doorClaim` (`brain.ts`) | string | `door:<team>:<doorId>` | `beginDoor` | one door step; released on done |
-| B | rank gate | `prevSeen`, `gateWait` | numbers | — | `queueGate` | per door step; two 12 s timeout branches |
-| B | crossing guard | `lastDoorDone`, `pendingDoor` (`DoorDone`) | `{id, at, place}` | — | door-step done, place change | 10 s window; one shot |
-| B | de-wedge | `dewedge`, `dewedgeTicks` | `{x,z}` + ticks | — | `beginDoor` | ≤15 ticks, within 1.5 m |
+<!-- generated: bot.13.3 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-bot-13.3-1 | B | busy task | `busy` (`commands.ts`) | `{id,name}` | — | `dispatch` | one at a time; `TASK_TIMEOUT_MS` 180 s |
+| KB-bot-13.3-2 | B | abort | `abortRequested` | boolean | — | abort command | one task |
+| KB-bot-13.3-3 | B | last result | `lastResult` | `{id, ok}` | — | dispatch end | replaced per command |
+| KB-bot-13.3-4 | B | status | packed body | ≤ `MAX_TEXT` 256 | — | dispatch | per command |
+| KB-bot-13.3-5 | B | door claim | `doorClaim` (`brain.ts`) | string | `door:<team>:<doorId>` | `beginDoor` | one door step; released on done |
+| KB-bot-13.3-6 | B | rank gate | `prevSeen`, `gateWait` | numbers | — | `queueGate` | per door step; two 12 s timeout branches |
+| KB-bot-13.3-7 | B | crossing guard | `lastDoorDone`, `pendingDoor` (`DoorDone`) | `{id, at, place}` | — | door-step done, place change | 10 s window; one shot |
+| KB-bot-13.3-8 | B | de-wedge | `dewedge`, `dewedgeTicks` | `{x,z}` + ticks | — | `beginDoor` | ≤15 ticks, within 1.5 m |
+<!-- /generated -->
 
 ### 13.4 Mailbox
 
-| tag | state | container | element type | key → value | written by | lifetime |
-|---|---|---|---|---|---|---|
-| B | inbox offset | `offset` (`mailbox.ts`) | bytes | — | `poll` | per process; truncation resets |
-| S | recorder files | inbox/outbox/status/transcript/notes | lines | — | `openMailbox` | directory lifetime |
+<!-- generated: bot.13.4 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-bot-13.4-1 | B | inbox offset | `offset` (`mailbox.ts`) | bytes | — | `poll` | per process; truncation resets |
+| KB-bot-13.4-2 | S | recorder files | inbox/outbox/status/transcript/notes | lines | — | `openMailbox` | directory lifetime |
+<!-- /generated -->
 
 ### 13.5 Lifetime rules
 

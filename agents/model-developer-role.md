@@ -97,24 +97,26 @@ whole-file read to reach the tail.
 
 *Verified* means the claim was checked against the tree; re-verify before working.
 
-**The arena model.** Every layer is split under the 312-line cap: `host-flow`/
-`host-model`, `shared-flow`/`shared-model`, `client-flow` (144)/`client-model`
-(156) with an 18-line `client-kb.md` stub, and the one-file `bot-kb.md` (208).
-The KB reference rows are data now: `packages/modev/data/shared-model.yaml` is
-the pilot source, `schema/schema.json` its shape, and `generate.mjs` renders the
-marked tables in `agents/shared-model.md`. `agents/sections.json` is the section
-registry (layer → §N → file → `active|retired|absent`); the bot KB's two
-never-written sections are declared `absent`. `npm run modev:check` = **six
-lints** (length, section refs, count claims, schema, registry, generated) +
-self-check + 16 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
+**The arena model.** Every layer is split under the 312-line cap. The four model
+halves are data-driven: `packages/modev/data/{host,shared,client,bot}-model.yaml`
+are the sources, `schema/schema.json` their shape, and `generate.mjs` renders the
+marked tables in `agents/host-model.md`, `shared-model.md`, `client-model.md` and
+`bot-kb.md`, plus `agents/KB-TRACE.md` (the matrix). Every reference row carries a
+`KB-…` ID and the four trace links — test, tag, decision, verified (D26).
+`agents/sections.json` is the section registry (layer → §N → file →
+`active|retired|absent`); the bot KB's two never-written sections are declared
+`absent`. `npm run modev:check` = **nine lints** (length, section refs, count
+claims, schema, trace, registry, generated, matrix, verified) + self-check
+(8 fixtures) + 27 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
 still lists the pre-split `client-kb.md` only (see the K1b journal). The reports
 are the handoff: the POC ledger, `live-*.md`, `agents/research/`,
 `agents/model-reviews/`.
 
 **The model gate.** `npm --prefix packages/modev run validate` runs the schema,
-registry, generated-table and budget checks in one pass; run it and
-`npm run modev:check` before the journal. The K2/K3/K4 work (host/client/bot row
-migration, arc42 views and diagrams, the relation graph) is not started.
+trace, registry, generated-table, matrix and budget checks in one pass; run it and
+`npm run modev:check` before the journal. K2 landed (the four model YAMLs, the
+matrix, `modev trace`); K3 (arc42 views and diagrams) and K4 (the relation graph)
+are not started.
 
 **The extraction (2026-11-22).** `agents/` + `packages/modev` are being extracted
 into a standalone package at `~/dev/agent-alley` (npm `agent-alley`) — a dev

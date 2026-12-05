@@ -14,6 +14,10 @@ const lints = {};
 for (const file of ["kb-length", "kb-section-refs", "kb-count-claims", "kb-verified"]) {
   lints[file] = await import(path.join(here, "lints", `${file}.mjs`));
 }
+const { loadModels } = await import(path.join(here, "lib/model-checks.mjs"));
+const { renderMatrix } = await import(path.join(here, "generate.mjs"));
+const k2trace = await import(path.join(here, "lints", "kb-trace.mjs"));
+const k2matrix = await import(path.join(here, "lints", "kb-matrix.mjs"));
 
 const KBS = {
   "host-kb.md": "# Host knowledge base — index\n\nSee `agents/host-flow.md` §1 and `agents/host-model.md` §13.\n",
@@ -56,4 +60,41 @@ const unverified = fixture({ "host-flow.md": "# Host flow\n\n## 1. Boot\n\nx\n" 
 assert.deepEqual(counts(unverified), { "kb-length": 0, "kb-section-refs": 0, "kb-count-claims": 0, "kb-verified": 1 }, "verified fixture");
 
 for (const root of [clean, long, dangling, claim, unverified]) rmSync(root, { recursive: true, force: true });
-console.log("modev: self-check passed — 5 fixtures, one finding per failure mode");
+
+// The K2 lints need the four YAMLs, a decisions file, a codemap and the matrix.
+function k2Fixture(testRef = "test/x.test.ts::x") {
+  const root = mkdtempSync(path.join(os.tmpdir(), "modev-k2-"));
+  mkdirSync(path.join(root, "packages/modev/data"), { recursive: true });
+  mkdirSync(path.join(root, "agents"));
+  mkdirSync(path.join(root, "test"));
+  writeFileSync(path.join(root, "agents/decisions.md"), "# Decisions\n\n## D1 — fixture\n");
+  writeFileSync(path.join(root, "agents/codemap.md"), "# Codemap\n\n## Modules\n");
+  writeFileSync(path.join(root, "test/x.test.ts"), 'import test from "node:test";\ntest("x", () => {});\n');
+  for (const [layer, n] of [["host", "12"], ["shared", "11"], ["client", "12"], ["bot", "11"]]) {
+    const rowTest = layer === "host" ? testRef : "test/x.test.ts::x";
+    writeFileSync(
+      path.join(root, `packages/modev/data/${layer}-model.yaml`),
+      `v: 1\nlayer: "${layer}"\nsections:\n  - n: "${n}"\n    title: "Invariant index"\n    kind: "invariant"\n    rows:\n      - id: "KB-${layer}-${n}-1"\n        symbol: "S"\n        statement: "s"\n        file: "f.ts"\n        test: "${rowTest}"\n        tag: "—"\n        decision: "D1"\n        verified: "2026-12-05 @ ef07fea"\n`,
+    );
+  }
+  const models = loadModels(root);
+  writeFileSync(path.join(root, "agents/KB-TRACE.md"), renderMatrix(models.docs, { symbols: [], files: new Map() }));
+  return root;
+}
+
+function k2counts(root) {
+  return { "kb-trace": k2trace.run(root).length, "kb-matrix": k2matrix.run(root).length };
+}
+
+const k2 = k2Fixture();
+assert.deepEqual(k2counts(k2), { "kb-trace": 0, "kb-matrix": 0 }, "k2 clean fixture");
+const k2bad = k2Fixture("test/nope.test.ts");
+const k2badModels = loadModels(k2bad);
+writeFileSync(path.join(k2bad, "agents/KB-TRACE.md"), renderMatrix(k2badModels.docs, { symbols: [], files: new Map() }));
+assert.deepEqual(k2counts(k2bad), { "kb-trace": 1, "kb-matrix": 0 }, "k2 trace fixture");
+const k2stale = k2Fixture();
+writeFileSync(path.join(k2stale, "agents/KB-TRACE.md"), "not the matrix\n");
+assert.deepEqual(k2counts(k2stale), { "kb-trace": 0, "kb-matrix": 1 }, "k2 matrix fixture");
+for (const root of [k2, k2bad, k2stale]) rmSync(root, { recursive: true, force: true });
+
+console.log("modev: self-check passed — 8 fixtures, one finding per failure mode");

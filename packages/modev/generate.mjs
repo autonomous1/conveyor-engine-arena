@@ -1,56 +1,77 @@
-// ARCHITECTURE: the K1 model generator — renders the YAML reference records into
-// the marked table blocks of `agents/shared-model.md`, so the rows have one
-// source and the table cannot drift from it.
-// Wiring: `check.mjs`'s kb-generated lint and `validate.mjs` import it; the
-// `generate` script runs it (check mode by default, `--write` rewrites).
-// Order: parse the YAML, then replace each `<!-- generated: layer.N -->` block;
-// a missing marker is an error, not a silent skip.
-// Invariants: a block is a pure function of the YAML — same rows, same order,
-// same text; the prose between blocks is never touched.
-import { readFileSync, writeFileSync } from "node:fs";
+// ARCHITECTURE: the K2 model generator — renders the four YAML sources into the
+// marked blocks of `agents/host-model.md`, `shared-model.md`, `client-model.md`
+// and `bot-kb.md`, and generates `agents/KB-TRACE.md` from the same rows plus the
+// codemap, so the tables and the matrix cannot drift from the data.
+// Wiring: `check.mjs`'s kb-generated/kb-matrix lints, `validate.mjs` and the
+// `generate` script import it; `--write` rewrites, the default checks.
+// Order: parse the YAML, replace each marker block, then render the matrix; a
+// missing marker or file is an error, not a silent skip.
+// Invariants: a block is a pure function of its YAML — same rows, same order, same
+// text; the prose between blocks is never touched; a table cell escapes `|`.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "./lib/yaml.mjs";
+import { readCodemap } from "./lib/parse-codemap.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
-const MARKDOWN = path.join(ROOT, "agents/shared-model.md");
-const YAML = path.join(HERE, "data/shared-model.yaml");
-const MARKDOWN_REL = "agents/shared-model.md";
-const YAML_REL = "packages/modev/data/shared-model.yaml";
+
+export const LAYERS = [
+  { layer: "host", yaml: "packages/modev/data/host-model.yaml", markdown: "agents/host-model.md" },
+  { layer: "shared", yaml: "packages/modev/data/shared-model.yaml", markdown: "agents/shared-model.md" },
+  { layer: "client", yaml: "packages/modev/data/client-model.yaml", markdown: "agents/client-model.md" },
+  { layer: "bot", yaml: "packages/modev/data/bot-model.yaml", markdown: "agents/bot-kb.md" },
+];
+
+export const MATRIX_REL = "agents/KB-TRACE.md";
 
 const STATE_COLUMNS = ["tag", "state", "container / owner", "element type", "key → value", "written by", "lifetime"];
 const ENTITY_COLUMNS = ["entity", "shared factory / type", "host container", "client copy", "test"];
+
+function cell(value) {
+  return String(value ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
 
 /** Render one row set to its Markdown block (no markers). */
 export function renderBlock(section) {
   const lines = [];
   if (section.kind === "invariant") {
+    lines.push("| ID | symbol | statement | test | tag | D# | verified |");
+    lines.push("|---|---|---|---|---|---|---|");
     for (const row of section.rows) {
       const statement = String(row.statement).replace(/\.$/, "");
-      lines.push(`- \`${row.symbol}\` — ${statement} (\`${row.file}\`).`);
+      lines.push(
+        `| ${cell(row.id)} | \`${row.symbol}\` | ${cell(statement)} | ${cell(row.test)} | ${cell(row.tag)} | ${cell(row.decision)} | ${cell(row.verified)} |`,
+      );
     }
     return lines.join("\n");
   }
   if (section.kind === "test_pin") {
-    lines.push("| Convention | Test pins the pair |");
-    lines.push("|---|---|");
-    for (const row of section.rows) lines.push(`| ${row.convention} | ${row.pinned} |`);
+    lines.push("| ID | Convention | Test pins the pair | verified |");
+    lines.push("|---|---|---|---|");
+    for (const row of section.rows) {
+      lines.push(`| ${cell(row.id)} | ${cell(row.convention)} | ${cell(row.pinned)} | ${cell(row.verified)} |`);
+    }
     return lines.join("\n");
   }
   if (section.kind === "state") {
-    lines.push(`| ${STATE_COLUMNS.join(" | ")} |`);
-    lines.push("|---|---|---|---|---|---|---|");
+    lines.push(`| ID | ${STATE_COLUMNS.join(" | ")} |`);
+    lines.push("|---|---|---|---|---|---|---|---|");
     for (const row of section.rows) {
-      lines.push(`| ${row.class} | ${row.state} | ${row.owner} | ${row.element} | ${row.keyValue} | ${row.writer} | ${row.lifetime} |`);
+      lines.push(
+        `| ${cell(row.id)} | ${cell(row.class)} | ${cell(row.state)} | ${cell(row.owner)} | ${cell(row.element)} | ${cell(row.keyValue)} | ${cell(row.writer)} | ${cell(row.lifetime)} |`,
+      );
     }
     return lines.join("\n");
   }
   if (section.kind === "entity") {
-    lines.push(`| ${ENTITY_COLUMNS.join(" | ")} |`);
-    lines.push("|---|---|---|---|---|");
+    lines.push(`| ID | ${ENTITY_COLUMNS.join(" | ")} |`);
+    lines.push("|---|---|---|---|---|---|");
     for (const row of section.rows) {
-      lines.push(`| ${row.entity} | ${row.factory} | ${row.hostContainer} | ${row.clientCopy} | ${row.test} |`);
+      lines.push(
+        `| ${cell(row.id)} | ${cell(row.entity)} | ${cell(row.factory)} | ${cell(row.hostContainer)} | ${cell(row.clientCopy)} | ${cell(row.test)} |`,
+      );
     }
     return lines.join("\n");
   }
@@ -81,27 +102,149 @@ export function regenerate(markdown, doc) {
   return out;
 }
 
-/** Read the pilot document. */
-export function loadModel() {
-  const doc = parseYaml(readFileSync(YAML, "utf8"));
-  if (doc.v !== 1) throw new Error(`generate: unsupported v ${doc.v}`);
-  return doc;
+/** Load all four YAML documents and their Markdown companions. */
+export function loadDocs(root = ROOT) {
+  return LAYERS.map((entry) => {
+    const yamlPath = path.join(root, entry.yaml);
+    if (!existsSync(yamlPath)) throw new Error(`generate: missing ${entry.yaml}`);
+    const text = readFileSync(yamlPath, "utf8");
+    const doc = parseYaml(text);
+    if (doc.v !== 1) throw new Error(`generate: ${entry.yaml}: unsupported v ${doc.v}`);
+    if (doc.layer !== entry.layer) throw new Error(`generate: ${entry.yaml}: layer ${JSON.stringify(doc.layer)} != ${entry.layer}`);
+    const markdownPath = path.join(root, entry.markdown);
+    return {
+      ...entry,
+      doc,
+      text,
+      markdownRel: entry.markdown,
+      markdownPath,
+      markdown: existsSync(markdownPath) ? readFileSync(markdownPath, "utf8") : undefined,
+    };
+  });
+}
+
+/** The codemap is optional in a fixture; an absent map means no gap rows. */
+function loadCodemap(root) {
+  try {
+    return readCodemap(root);
+  } catch {
+    return { files: new Map(), symbols: [] };
+  }
+}
+
+function pinOf(symbol) {
+  const tag = symbol.tags.find((item) => item.tag === "@invariant");
+  if (!tag) return "—";
+  const test = /\(test:\s*([A-Za-z0-9_]+)\)/.exec(tag.text)?.[1];
+  if (test) return test;
+  const lands = /\(test lands ([^)]+)\)/.exec(tag.text)?.[1];
+  return lands ? `lands ${lands}` : "—";
+}
+
+/**
+ * Render the traceability matrix.
+ * @post One generated file: the summary, the invariant rows and the code-tag gaps.
+ */
+export function renderMatrix(docs, codemap = { files: new Map(), symbols: [] }) {
+  const rows = docs.flatMap((entry) =>
+    entry.doc.sections.flatMap((section) =>
+      section.rows.map((row) => ({ ...row, layer: entry.layer, section: section.n, kind: section.kind })),
+    ),
+  );
+  const invariants = rows.filter((row) => row.kind === "invariant");
+  const tagged = rows.filter((row) => row.tag === "@invariant");
+  const tested = rows.filter((row) => row.test && row.test !== "—" && !/^land/.test(row.test));
+  const deferred = rows.filter((row) => /^land/.test(row.test ?? ""));
+  const decided = rows.filter((row) => row.decision !== "—");
+  const verified = rows.filter((row) => row.verified !== "—");
+  // A tagged symbol is covered when any row names it (not only an invariant row:
+  // a §13 container row that names the symbol is the KB row the gap refers to).
+  const rowText = rows.map((row) => JSON.stringify(row)).join("\n");
+  const covered = (name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(rowText);
+  const gaps = (codemap.symbols ?? []).filter(
+    (symbol) => symbol.tags.some((tag) => tag.tag === "@invariant") && !covered(symbol.name),
+  );
+
+  const lines = [
+    "# KB traceability matrix",
+    "",
+    "Generated by `npm --prefix packages/modev run generate -- --write` from",
+    "`packages/modev/data/*.yaml` plus `agents/codemap.md`. Do not edit by hand:",
+    "`kb-matrix` fails when this file is stale. A tagged symbol is covered when any",
+    "KB row names it.",
+    "",
+    `**Summary:** ${rows.length} rows (${invariants.length} invariants); ${tagged.length} tagged; ${tested.length} tested; ${deferred.length} deferred; ${decided.length} decided; ${verified.length} verified; ${gaps.length} code \`@invariant\` tags without a KB row.`,
+    "",
+    "## Invariant rows",
+    "",
+    "| ID | layer § | symbol | file | @invariant | test | D# | verified |",
+    "|---|---|---|---|---|---|---|---|",
+    ...invariants.map(
+      (row) =>
+        `| ${cell(row.id)} | ${cell(`${row.layer} §${row.section}`)} | \`${row.symbol}\` | ${cell(row.file)} | ${cell(row.tag)} | ${cell(row.test)} | ${cell(row.decision)} | ${cell(row.verified)} |`,
+    ),
+    "",
+    "## Gaps — code `@invariant` tags with no KB row",
+    "",
+  ];
+  if (gaps.length === 0) {
+    lines.push("Every code `@invariant` tag has a KB row.");
+  } else {
+    lines.push("| symbol | file | test pin |");
+    lines.push("|---|---|---|");
+    for (const symbol of gaps) {
+      lines.push(`| \`${symbol.name}\` | ${cell(symbol.file)} | ${cell(pinOf(symbol))} |`);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+/** Check or write every generated file. */
+export function runGenerator({ root = ROOT, write = false, log = console.log } = {}) {
+  const docs = loadDocs(root);
+  const stale = [];
+  for (const entry of docs) {
+    if (entry.markdown === undefined) {
+      stale.push(entry.markdownPath);
+      continue;
+    }
+    const after = regenerate(entry.markdown, entry.doc);
+    if (write) {
+      if (after !== entry.markdown) writeFileSync(entry.markdownPath, after);
+      log(`generate: wrote ${sectionKeys(entry.doc).length} blocks to ${entry.markdownRel}`);
+    } else if (after !== entry.markdown) {
+      stale.push(entry.markdownPath);
+    }
+  }
+  const matrix = renderMatrix(docs, loadCodemap(root));
+  const matrixPath = path.join(root, MATRIX_REL);
+  const current = existsSync(matrixPath) ? readFileSync(matrixPath, "utf8") : undefined;
+  if (write) {
+    if (current !== matrix) writeFileSync(matrixPath, matrix);
+    log(`generate: wrote ${MATRIX_REL}`);
+  } else if (current !== matrix) {
+    stale.push(MATRIX_REL);
+  }
+  return stale;
 }
 
 function main() {
-  const doc = loadModel();
-  const before = readFileSync(MARKDOWN, "utf8");
-  const after = regenerate(before, doc);
-  if (process.argv.includes("--write")) {
-    if (after !== before) writeFileSync(MARKDOWN, after);
-    console.log(`generate: wrote ${sectionKeys(doc).length} blocks to ${MARKDOWN_REL}`);
-    return;
-  }
-  if (after !== before) {
-    console.error(`generate: ${MARKDOWN_REL} is stale (run: npm --prefix packages/modev run generate -- --write)`);
+  const write = process.argv.includes("--write");
+  let stale;
+  try {
+    stale = runGenerator({ write });
+  } catch (error) {
+    console.error(error.message);
     process.exit(1);
   }
-  console.log(`generate: ${MARKDOWN_REL} is current`);
+  if (write) return;
+  if (stale.length > 0) {
+    for (const file of stale) console.error(`generate: ${file} is stale`);
+    console.error("generate: run: npm --prefix packages/modev run generate -- --write");
+    process.exit(1);
+  }
+  console.log("generate: all generated files are current");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

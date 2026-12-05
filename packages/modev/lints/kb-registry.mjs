@@ -3,13 +3,13 @@
 // Wiring: check.mjs; lib/model-checks.mjs (registryFindings); the registry data.
 // Invariants: one finding per unregistered/absent/duplicate section; a repo
 // without the registry skips.
-import { loadModel, registryFindings } from "../lib/model-checks.mjs";
+import { loadModels, registryFindings } from "../lib/model-checks.mjs";
 
 export const id = "kb-registry";
 export const description = "sections.json matches the headings in every KB file";
 
 export function run(root) {
-  const model = loadModel(root);
+  const model = loadModels(root);
   if (!model) return [];
   return registryFindings(model);
 }

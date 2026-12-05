@@ -11,6 +11,7 @@ node packages/modev/cli.mjs query symbol chooseGoal
 node packages/modev/cli.mjs query file src/server/arena-host.ts
 node packages/modev/cli.mjs query section shared-model 13.6
 node packages/modev/cli.mjs query entity Pawn
+node packages/modev/cli.mjs trace KB-host-12-1
 node packages/modev/cli.mjs drift
 ```
 
@@ -24,6 +25,7 @@ No dependencies, no build step, no daemon, no network. Node 24.
 | `query file <path>` | the module: line count, doc, imports, packages, used-by, and every symbol | 0, 1 |
 | `query section <layer\|file> <§N>` | that section's text, bounded; `shared` or `shared-model` both work | 0, 1 |
 | `query entity <name>` | the `shared-model` §13.6 row: shared factory, host container, client copy, tests | 0, 1 |
+| `trace <KB-ID>` | the row (layer, §, kind, symbol, file, test, tag, D#, verified) and its codemap join | 0 hit, 1 miss |
 | `find <text> [--limit <n>]` | substring hits in symbol names and section titles (discovery) | 0, 1 |
 | `drift` | advisory findings: a `§` ref that does not resolve, a KB `src/…` path that is gone or absent from the codemap, a §13.6 test pin with no test file | 0 clean, 1 findings |
 | `stats` | what has been queried (from `.cache/queries.jsonl`) | 0 |
@@ -69,9 +71,11 @@ order.
 | `kb-length` | a KB half is longer than 78% of the read window | `agents/model-developer-role.md` "The 78% rule" |
 | `kb-section-refs` | a `host`/`client`/`shared` § reference names no section in that layer, or two files declare it | the KB files themselves |
 | `kb-count-claims` | a prose "N \`always\` gates" disagrees with `test/scopes.json` | `test/scopes.json` |
-| `kb-schema` | a record in `data/shared-model.yaml` does not match `schema/schema.json` | the schema |
+| `kb-schema` | a record in the four `data/*-model.yaml` files does not match `schema/schema.json`, or its ID names the wrong section | the schema |
+| `kb-trace` | a row's test file/name, `D#`, `@invariant` tag or deferral does not resolve | the code, `test/`, `decisions.md` |
 | `kb-registry` | `agents/sections.json` misses a heading, declares an absent one, or duplicates a number | the registry |
-| `kb-generated` | the generated tables in `agents/shared-model.md` differ from the YAML | the generator |
+| `kb-generated` | the generated tables in the four model files differ from their YAML | the generator |
+| `kb-matrix` | `agents/KB-TRACE.md` differs from the regenerated matrix | the generator |
 | `kb-verified` | a KB content file has no `Last verified` anchor, or it is older than 120 days | the marker line |
 
 `kb-length` reads the window from `READ_WINDOW_LINES` in `lints/kb-length.mjs`
@@ -80,23 +84,26 @@ order.
 **Advisory only.** A lint reports; it never writes `agents/`. `drift` is the same
 contract: it proposes, the operator applies.
 
-## The model pipeline (K1)
+## The model pipeline (K2)
 
-The KB's reference rows are data: `data/shared-model.yaml` holds the state rows,
-invariants, test pins and entity rows for the shared model; `schema/schema.json`
-defines their shape; `generate.mjs` renders the marked `<!-- generated: … -->`
-blocks in `agents/shared-model.md`; `validate.mjs` runs every check at once for
-the model developer's journal.
+The KB's reference rows are data: `data/{host,shared,client,bot}-model.yaml` hold
+the state rows, invariants, test pins and entity rows; `schema/schema.json`
+defines their shape; every row carries a stable ID and the four trace links
+(test, tag, decision, verified). `generate.mjs` renders the marked
+`<!-- generated: … -->` blocks in the four model files and writes the
+`agents/KB-TRACE.md` matrix; `validate.mjs` runs every check at once for the model
+developer's journal.
 
 ```sh
 npm --prefix packages/modev run generate            # check: exit 1 when stale
-npm --prefix packages/modev run generate -- --write # rewrite the marked blocks
-npm --prefix packages/modev run validate            # schema + registry + generated + budget
+npm --prefix packages/modev run generate -- --write # rewrite the blocks + matrix
+npm --prefix packages/modev run validate            # schema + trace + registry + generated + matrix + budget
 ```
 
 The Markdown prose (why, ordering, the ownership graph) is never generated. The
-data path is the pilot's: K2 decides whether each repo keeps its own
-`agents/model/*.yaml` or the data stays under the package.
+data path is the package's for the arena: the four YAMLs are `data/`, and whether
+each host repo keeps its own `agents/model/*.yaml` remains the K2 data-home
+question.
 
 ## Tests
 
@@ -106,14 +113,19 @@ numbered subsection stops at the next unnumbered heading; a chapter keeps its
 unnumbered subsections), the entity row, the drift report (one finding per
 defect), and the CLI exit codes.
 
-`test/kb-schema.test.mjs` pins the model contract: the YAML validates, the
-registry covers every heading, the generated tables equal their source, every KB
-file is inside the window, and the client split resolves the pre-split section
-numbers.
+`test/kb-schema.test.mjs` pins the model contract: the four YAMLs validate, every
+row has a unique ID and the four trace fields, the trace links resolve, the
+registry covers every heading, the generated tables and the matrix equal their
+source, every KB file is inside the window, and the client split resolves the
+pre-split section numbers.
+
+`test/trace.test.mjs` pins the trace contract: a bad ID, a missing test, a bad
+`D#`, a tag mismatch and a stale matrix are each one finding; `trace <ID>` exits 1
+on a miss and prints the row on a hit.
 
 `self-check.mjs` proves the lints one failure mode at a time on throwaway
-fixtures (five fixtures, one per lint class). `npm run verify` runs the lints, the self-check and the tests; CI runs
-`npm run modev:check` before `npm test`.
+fixtures (eight fixtures). `npm run verify` runs the lints, the self-check and the
+tests; CI runs `npm run modev:check` before `npm test`.
 
 ## Not built
 
