@@ -19,6 +19,9 @@ const { renderMatrix } = await import(path.join(here, "generate.mjs"));
 const k2trace = await import(path.join(here, "lints", "kb-trace.mjs"));
 const k2matrix = await import(path.join(here, "lints", "kb-matrix.mjs"));
 const kbIndex = await import(path.join(here, "lints", "kb-index.mjs"));
+const kbGraph = await import(path.join(here, "lints", "kb-graph.mjs"));
+const kbCross = await import(path.join(here, "lints", "kb-cross-layer.mjs"));
+const { renderGraph } = await import(path.join(here, "generate.mjs"));
 
 const KBS = {
   "host-kb.md": "# Host knowledge base — index\n\nSee `agents/host-flow.md` §1 and `agents/host-model.md` §13.\n",
@@ -151,4 +154,29 @@ const k3missing = k3Fixture({ includeView: false });
 assert.deepEqual({ "kb-index": kbIndex.run(k3missing).length }, { "kb-index": 1 }, "k3 missing view fixture");
 for (const root of [k3, k3budget, k3desc, k3missing]) rmSync(root, { recursive: true, force: true });
 
-console.log("modev: self-check passed — 12 fixtures, one finding per failure mode");
+// The graph lints need the four models and a generated graph.
+function k4Fixture({ relation = true } = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "modev-k4-"));
+  mkdirSync(path.join(root, "packages/modev/data"), { recursive: true });
+  mkdirSync(path.join(root, "agents"));
+  const state = (layer, id, cls, rel = "") => `v: 1\nlayer: "${layer}"\nsections:\n  - n: "13.1"\n    title: "State"\n    kind: "state"\n    rows:\n      - id: "${id}"\n        class: "${cls}"\n        state: "s"\n        owner: "o"\n        element: "e"\n        keyValue: "—"\n        writer: "w"\n        lifetime: "l"\n        test: "—"\n        tag: "—"\n        decision: "—"\n        verified: "2026-12-05 @ a5d6c6b"\n${rel}`;
+  const rel = relation ? '        relations:\n          - type: "produces"\n            target: "shared:13.1"\n            note: "crosses"\n' : "";
+  writeFileSync(path.join(root, "packages/modev/data/host-model.yaml"), state("host", "KB-host-13.1-1", "X", rel));
+  writeFileSync(path.join(root, "packages/modev/data/shared-model.yaml"), state("shared", "KB-shared-13.1-1", "S"));
+  writeFileSync(path.join(root, "packages/modev/data/client-model.yaml"), state("client", "KB-client-13.1-1", "S"));
+  writeFileSync(path.join(root, "packages/modev/data/bot-model.yaml"), state("bot", "KB-bot-13.1-1", "S"));
+  const models = loadModels(root);
+  writeFileSync(path.join(root, "agents/KB-GRAPH.json"), `${JSON.stringify(renderGraph(models.docs), null, 2)}\n`);
+  return root;
+}
+
+const k4 = k4Fixture();
+assert.deepEqual({ graph: kbGraph.run(k4).length, cross: kbCross.run(k4).length }, { graph: 0, cross: 0 }, "k4 clean fixture");
+const k4stale = k4Fixture();
+writeFileSync(path.join(k4stale, "agents/KB-GRAPH.json"), "not the graph\n");
+assert.deepEqual({ graph: kbGraph.run(k4stale).length, cross: kbCross.run(k4stale).length }, { graph: 1, cross: 0 }, "k4 graph fixture");
+const k4uncovered = k4Fixture({ relation: false });
+assert.deepEqual({ graph: kbGraph.run(k4uncovered).length, cross: kbCross.run(k4uncovered).length }, { graph: 0, cross: 1 }, "k4 cross fixture");
+for (const root of [k4, k4stale, k4uncovered]) rmSync(root, { recursive: true, force: true });
+
+console.log("modev: self-check passed — 15 fixtures, one finding per failure mode");

@@ -25,6 +25,7 @@ export const LAYERS = [
 ];
 
 export const MATRIX_REL = "agents/KB-TRACE.md";
+export const GRAPH_REL = "agents/KB-GRAPH.json";
 
 const STATE_COLUMNS = ["tag", "state", "container / owner", "element type", "key → value", "written by", "lifetime"];
 const ENTITY_COLUMNS = ["entity", "shared factory / type", "host container", "client copy", "test"];
@@ -200,6 +201,82 @@ export function renderMatrix(docs, codemap = { files: new Map(), symbols: [] }) 
   return lines.join("\n");
 }
 
+/** The section's `**Owns:**` line, or "" when the Markdown is absent. */
+function ownsFor(markdown, n) {
+  if (!markdown) return "";
+  const lines = markdown.split("\n");
+  const heading = new RegExp(`^#{2,3} ${n.replace(/\./g, "\\.")}(?:\\.|\\s)`);
+  const start = lines.findIndex((line) => heading.test(line));
+  if (start < 0) return "";
+  for (let i = start + 1; i < lines.length && !/^#{2,3} /.test(lines[i]); i++) {
+    const match = /^\*\*Owns:\*\*\s*(.*)$/.exec(lines[i]);
+    if (match) return match[1].trim();
+  }
+  return "";
+}
+
+/** A subsection inherits the chapter's `**Owns:**` when it has none of its own. */
+function ownsOf(markdown, n) {
+  const direct = ownsFor(markdown, n);
+  if (direct) return direct;
+  const parent = n.split(".")[0];
+  return parent === n ? "" : ownsFor(markdown, parent);
+}
+
+/**
+ * Render the typed KB graph: every row is a node, every relation an edge, every
+ * section a summary (owns + S/B/X counts + invariant IDs + outgoing edges).
+ * @post Deterministic JSON: same YAML, same graph.
+ */
+export function renderGraph(docs) {
+  const nodes = [];
+  const sections = [];
+  const edges = [];
+  for (const entry of docs) {
+    for (const section of entry.doc.sections) {
+      const counts = { S: 0, B: 0, X: 0 };
+      const invariants = [];
+      let edgeCount = 0;
+      for (const row of section.rows) {
+        if (row.class) counts[row.class] += 1;
+        if (section.kind === "invariant") invariants.push(row.id);
+        nodes.push({
+          id: row.id,
+          layer: entry.layer,
+          section: section.n,
+          kind: section.kind,
+          symbol: row.symbol ?? row.entity ?? row.state ?? row.convention ?? null,
+          class: row.class ?? null,
+          file: row.file ?? null,
+        });
+        for (const relation of row.relations ?? []) {
+          const targetLayer = relation.target.startsWith("KB-")
+            ? relation.target.split("-")[1]
+            : relation.target.split(":")[0];
+          edges.push({
+            from: row.id,
+            to: relation.target,
+            type: relation.type,
+            note: relation.note ?? "",
+            crossLayer: targetLayer !== entry.layer,
+          });
+          edgeCount += 1;
+        }
+      }
+      sections.push({
+        layer: entry.layer,
+        n: section.n,
+        title: section.title,
+        owns: ownsOf(entry.markdown, section.n),
+        counts,
+        invariants,
+        edges: edgeCount,
+      });
+    }
+  }
+  return { v: 1, nodes, sections, edges };
+}
+
 /** Check or write every generated file. */
 export function runGenerator({ root = ROOT, write = false, log = console.log } = {}) {
   const docs = loadDocs(root);
@@ -225,6 +302,15 @@ export function runGenerator({ root = ROOT, write = false, log = console.log } =
     log(`generate: wrote ${MATRIX_REL}`);
   } else if (current !== matrix) {
     stale.push(MATRIX_REL);
+  }
+  const graph = `${JSON.stringify(renderGraph(docs), null, 2)}\n`;
+  const graphPath = path.join(root, GRAPH_REL);
+  const currentGraph = existsSync(graphPath) ? readFileSync(graphPath, "utf8") : undefined;
+  if (write) {
+    if (currentGraph !== graph) writeFileSync(graphPath, graph);
+    log(`generate: wrote ${GRAPH_REL}`);
+  } else if (currentGraph !== graph) {
+    stale.push(GRAPH_REL);
   }
   return stale;
 }

@@ -9,7 +9,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { drift, findFiles, findSymbols, findText, loadIndex, queryEntity, querySection } from "./lib/index.mjs";
+import { drift, findFiles, findSymbols, findText, loadIndex, queryEntity, queryRelation, querySection, querySummary } from "./lib/index.mjs";
 import { loadModels } from "./lib/model-checks.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +25,8 @@ const USAGE = `modev — query the codemap and the KBs without reading them
   node packages/modev/cli.mjs query file <path>
   node packages/modev/cli.mjs query section <host|shared|client> <§N>
   node packages/modev/cli.mjs query entity <Pawn|Door|Cab|Pickup|Claim>
+  node packages/modev/cli.mjs query relation <ID|layer:§> [--type <t>] [--depth <n>]
+  node packages/modev/cli.mjs query summary <layer> <§N>
   node packages/modev/cli.mjs trace <KB-ID>
   node packages/modev/cli.mjs find <text> [--limit <n>]
   node packages/modev/cli.mjs drift
@@ -41,6 +43,8 @@ function parseArgs(argv) {
     file: undefined,
     kind: undefined,
     limit: 10,
+    type: undefined,
+    depth: 1,
     // Attribution without friction: the harness sets DSH_SESSION_ID per session.
     session: process.env.MODEV_SESSION ?? process.env.DSH_SESSION_ID ?? "unknown",
   };
@@ -53,6 +57,8 @@ function parseArgs(argv) {
       case "--file": opts.file = argv[++i]; break;
       case "--kind": opts.kind = argv[++i]; break;
       case "--limit": opts.limit = Number(argv[++i] ?? 10); break;
+      case "--type": opts.type = argv[++i]; break;
+      case "--depth": opts.depth = Number(argv[++i] ?? 1); break;
       case "--session": opts.session = argv[++i] ?? "unknown"; break;
       case "--help": case "-h": opts.help = true; break;
       default: positional.push(arg);
@@ -217,6 +223,49 @@ export function main(argv) {
     if (hits.length === 0) { console.error(`modev: no entity ${name}`); return 1; }
     if (opts.json) console.log(JSON.stringify(hits, null, 2));
     else hits.forEach(printEntity);
+    return 0;
+  }
+
+  if (command === "query" && sub === "relation") {
+    const target = rest[0];
+    if (!target) { console.error("modev: query relation <ID|layer:§>"); return 2; }
+    const result = queryRelation(index, target, { type: opts.type, depth: opts.depth });
+    log(opts, "relation", target, result ? result.outgoing.length + result.incoming.length : 0);
+    if (!result) { console.error(`modev: no row or section ${target}`); return 1; }
+    if (opts.json) { console.log(JSON.stringify(result, null, 2)); return 0; }
+    if (result.node) console.log(`${result.node.id}  ${result.node.layer} §${result.node.section}  ${result.node.kind}  ${result.node.symbol ?? ""}`.trimEnd());
+    else console.log(`${result.section}  (${result.nodes.length} rows)`);
+    const layerOf = (id) => (id.startsWith("KB-") ? id.split("-")[1] : id.split(":")[0]);
+    const show = (edge, dir) => {
+      const other = dir === "→" ? edge.to : edge.from;
+      console.log(`  ${edge.type} ${dir} ${other} [${layerOf(other)}]${edge.crossLayer ? " cross" : ""} — ${edge.note || "—"}`);
+    };
+    console.log("outgoing:");
+    if (result.outgoing.length === 0) console.log("  —");
+    for (const edge of result.outgoing) show(edge, "→");
+    console.log("incoming:");
+    if (result.incoming.length === 0) console.log("  —");
+    for (const edge of result.incoming) show(edge, "←");
+    if (result.extra.length > 0) {
+      console.log(`further (depth ${opts.depth}):`);
+      for (const edge of result.extra) console.log(`  ${edge.type} ${edge.from} → ${edge.to}${edge.crossLayer ? " cross" : ""} — ${edge.note || "—"}`);
+    }
+    return 0;
+  }
+
+  if (command === "query" && sub === "summary") {
+    const layer = rest[0];
+    const n = rest[1];
+    if (!layer || !n) { console.error("modev: query summary <layer> <§N>"); return 2; }
+    const summary = querySummary(index, layer, n);
+    log(opts, "summary", `${layer} ${n}`, summary ? 1 : 0);
+    if (!summary) { console.error(`modev: no ${layer} §${n}`); return 1; }
+    if (opts.json) { console.log(JSON.stringify(summary, null, 2)); return 0; }
+    console.log(`${summary.layer} §${summary.n} — ${summary.title}`);
+    console.log(`  owns: ${summary.owns || "—"}`);
+    console.log(`  rows: S ${summary.counts.S}  B ${summary.counts.B}  X ${summary.counts.X}`);
+    console.log(`  invariants: ${summary.invariants.length ? summary.invariants.join(", ") : "—"}`);
+    console.log(`  edges: ${summary.edges}`);
     return 0;
   }
 

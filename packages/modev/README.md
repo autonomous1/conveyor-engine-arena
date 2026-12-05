@@ -25,6 +25,8 @@ No dependencies, no build step, no daemon, no network. Node 24.
 | `query file <path>` | the module: line count, doc, imports, packages, used-by, and every symbol | 0, 1 |
 | `query section <layer\|file> <§N>` | that section's text, bounded; `shared` or `shared-model` both work | 0, 1 |
 | `query entity <name>` | the `shared-model` §13.6 row: shared factory, host container, client copy, tests | 0, 1 |
+| `query relation <ID\|layer:§> [--type <t>] [--depth <n>]` | the node/section, then its outgoing and incoming typed edges (`type`, target, layer, cross flag, note) | 0 hit, 1 miss |
+| `query summary <layer> <§N>` | the generated summary: `Owns:`, S/B/X counts, invariant IDs, edge count (a chapter aggregates its subsections) | 0, 1 |
 | `trace <KB-ID>` | the row (layer, §, kind, symbol, file, test, tag, D#, verified) and its codemap join | 0 hit, 1 miss |
 | `find <text> [--limit <n>]` | substring hits in symbol names and section titles (discovery) | 0, 1 |
 | `drift` | advisory findings: a `§` ref that does not resolve, a KB `src/…` path that is gone or absent from the codemap, a §13.6 test pin with no test file | 0 clean, 1 findings |
@@ -77,6 +79,8 @@ order.
 | `kb-generated` | the generated tables in the four model files differ from their YAML | the generator |
 | `kb-matrix` | `agents/KB-TRACE.md` differs from the regenerated matrix | the generator |
 | `kb-index` | the entry map misses a layer file or view, a budget differs from the file's line count, a description is empty, or a recipe names no section | `agents/sections.json`, the KB files |
+| `kb-graph` | `agents/KB-GRAPH.json` differs from the regenerated graph | the generator |
+| `kb-cross-layer` | an X row has no relation whose target is in another layer | the AGENTS.md cross-layer rule |
 | `kb-verified` | a KB content file has no `Last verified` anchor, or it is older than 120 days | the marker line |
 
 `kb-length` reads the window from `READ_WINDOW_LINES` in `lints/kb-length.mjs`
@@ -121,6 +125,16 @@ sequences — live in the owning sections as text; nothing renders them here.
 line count, or a task recipe names no section. `kb-length` and `kb-verified`
 cover `KB-*.md`; the generated `KB-TRACE.md` is length-checked, not anchored.
 
+## The graph and the relation queries (K4)
+
+`agents/KB-GRAPH.json` is generated from the four models: `nodes` (one per row),
+`sections` (the `Owns:` line, the S/B/X counts, the invariant IDs and the outgoing
+edge count) and `edges` (`from`, `to`, `type`, `note`, `crossLayer`). Every X row
+names at least one cross-layer edge; the shared §13.6 entities' ownership edges
+are the sample. `query relation` reads the graph by row ID or `layer:§`;
+`query summary` prints a section summary (a chapter aggregates its subsections).
+The graph is JSON, not a renderer — the queries are the surface.
+
 ## Tests
 
 `test/cli.test.mjs` runs against `test/fixtures/` — a miniature codemap and KB
@@ -143,9 +157,13 @@ on a miss and prints the row on a hit.
 missing view link and a recipe without a section are each one finding; the
 views/index are covered by the length and anchor lints.
 
+`test/graph.test.mjs` pins the graph: the repo is current and every X row is
+cross-linked; a stale graph and an uncovered X row are each one finding; the
+`relation`/`summary` queries print and the unknown target exits 1.
+
 `self-check.mjs` proves the lints one failure mode at a time on throwaway
-fixtures (twelve fixtures). `npm run verify` runs the lints, the self-check and the
-tests; CI runs `npm run modev:check` before `npm test`.
+fixtures (fifteen fixtures). `npm run verify` runs the lints, the self-check and
+the 39 tests; CI runs `npm run modev:check` before `npm test`.
 
 ## Not built
 

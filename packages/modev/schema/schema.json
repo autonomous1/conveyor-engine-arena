@@ -48,8 +48,13 @@
         "type": { "enum": ["owns", "produces", "consumes", "predicts", "guards"] },
         "target": {
           "type": "string",
-          "pattern": "^(host|shared|client|bot):[0-9]+(\\.[0-9]+)?$",
-          "description": "A section pointer, layer:§."
+          "pattern": "^(?:(?:host|shared|client|bot):[0-9]+(\\.[0-9]+)?|KB-(?:host|shared|client|bot)-[0-9]+(\\.[0-9]+)?(?:-[a-z]+)?-[0-9]+)$",
+          "description": "A section pointer (layer:§) or a row ID (KB-…)."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One clause: why the edge exists (the counterpart's role)."
         }
       }
     },

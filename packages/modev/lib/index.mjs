@@ -10,8 +10,84 @@ import { readCodemap } from "./parse-codemap.mjs";
 import { readKb, findSection, entitiesOf, kbFiles } from "./parse-kb.mjs";
 import { sectionRefFindings } from "./refs.mjs";
 
+function readGraph(root) {
+  const file = path.join(root, "agents/KB-GRAPH.json");
+  if (!existsSync(file)) return undefined;
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
 export function loadIndex(root) {
-  return { root, codemap: readCodemap(root), kb: readKb(root) };
+  return { root, codemap: readCodemap(root), kb: readKb(root), graph: readGraph(root) };
+}
+
+/** The graph node for a row ID, or all nodes in a `layer:§` section. */
+function targetNodes(graph, target) {
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  if (target.startsWith("KB-")) {
+    const node = byId.get(target);
+    return node ? { ids: new Set([target]), node, section: undefined } : undefined;
+  }
+  const match = /^(host|shared|client|bot):([0-9]+(?:\.[0-9]+)?)$/.exec(target);
+  if (!match) return undefined;
+  const nodes = graph.nodes.filter((node) => node.layer === match[1] && node.section === match[2]);
+  if (nodes.length === 0) return undefined;
+  return { ids: new Set(nodes.map((node) => node.id)), node: undefined, section: target };
+}
+
+/**
+ * Outgoing then incoming edges for a row ID or a `layer:§` section, optionally
+ * over a BFS depth. The graph is a pure read; the CLI renders it.
+ */
+export function queryRelation(index, target, { type, depth = 1 } = {}) {
+  const graph = index.graph;
+  if (!graph) return undefined;
+  const resolved = targetNodes(graph, target);
+  if (!resolved) return undefined;
+  const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  const keep = (edge) => !type || edge.type === type;
+  const outgoing = graph.edges.filter((edge) => resolved.ids.has(edge.from) && keep(edge));
+  const incoming = graph.edges.filter(
+    (edge) => (resolved.ids.has(edge.to) || edge.to === resolved.section) && keep(edge),
+  );
+  const direct = new Set([...outgoing, ...incoming]);
+  const extra = [];
+  if (depth > 1) {
+    const seen = new Set(resolved.ids);
+    let frontier = new Set(resolved.ids);
+    for (let level = 1; level < depth && frontier.size > 0; level++) {
+      const next = new Set();
+      for (const edge of graph.edges) {
+        if (!keep(edge)) continue;
+        if (!frontier.has(edge.from) && !frontier.has(edge.to)) continue;
+        if (!direct.has(edge)) extra.push(edge);
+        if (byId.has(edge.from)) next.add(edge.from);
+        if (byId.has(edge.to)) next.add(edge.to);
+      }
+      frontier = new Set([...next].filter((id) => !seen.has(id)));
+      for (const id of frontier) seen.add(id);
+    }
+  }
+  return { target, node: resolved.node, section: resolved.section, nodes: [...resolved.ids], outgoing, incoming, extra };
+}
+
+/** The generated summary for a section, or the aggregate of a chapter's subsections. */
+export function querySummary(index, layer, n) {
+  if (!index.graph) return undefined;
+  const id = String(n);
+  const exact = index.graph.sections.find((section) => section.layer === layer && section.n === id);
+  if (exact) return { ...exact, parts: [exact] };
+  const parts = index.graph.sections.filter((section) => section.layer === layer && section.n.startsWith(`${id}.`));
+  if (parts.length === 0) return undefined;
+  const counts = { S: 0, B: 0, X: 0 };
+  const invariants = [];
+  let edges = 0;
+  for (const part of parts) {
+    for (const key of ["S", "B", "X"]) counts[key] += part.counts[key] ?? 0;
+    invariants.push(...part.invariants);
+    edges += part.edges;
+  }
+  const chapter = findSection(index.kb, layer, id)[0];
+  return { layer, n: id, title: chapter?.title ?? `${parts.length} subsections`, owns: parts[0]?.owns ?? "", counts, invariants, edges, parts };
 }
 
 export function findSymbols(index, name, { file, kind } = {}) {

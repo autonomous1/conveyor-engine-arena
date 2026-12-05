@@ -57,8 +57,9 @@ you a task or says to start.
    `client-flow.md`, `client-model.md`, `bot-kb.md`; the `*-kb.md` files are
    indexes) — start at `agents/KB-INDEX.md` when the task names no section; the
    five `KB-*.md` views are the cross-layer entry points. Query the section for a
-   reader (`modev query section`); read the file in full before editing it; the
-   model is cross-file.
+   reader (`modev query section`); for a row or section's edges use
+   `query relation` / `query summary`; read the file in full before editing it;
+   the model is cross-file.
 6. The POC ledger (`packages/bot-client/tests/POCS.md`) and the reports a task or
    run cites — the graph's edges, and the evidence a finding rests on.
 7. The task templates and the role briefs — read the template before editing it, the
@@ -109,10 +110,11 @@ marked tables in `agents/host-model.md`, `shared-model.md`, `client-model.md` an
 `absent`. `agents/KB-INDEX.md` is the entry map (every layer half and view with
 its current line budget); the five hand-written views are `KB-CONTEXT`,
 `KB-DEPLOYMENT`, `KB-QUALITY`, `KB-GLOSSARY` and `KB-RISKS`, and the Mermaid
-diagrams live in the owning sections. `npm run modev:check` = **ten lints**
-(length, section refs, count claims, schema, trace, registry, generated, matrix,
-index, verified) + self-check (12 fixtures) + 32 tests; CI runs it before
-`npm test`. `test/kb-symbols.test.ts`
+diagrams live in the owning sections. `agents/KB-GRAPH.json` is the generated
+typed graph; `query relation <ID|layer:§>` and `query summary <layer> <§N>` read
+it. `npm run modev:check` = **twelve lints** (length, section refs, count claims,
+schema, trace, registry, generated, matrix, index, graph, cross-layer, verified)
++ self-check (15 fixtures) + 39 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
 still lists the pre-split `client-kb.md` only (see the K1b journal). The reports
 are the handoff: the POC ledger, `live-*.md`, `agents/research/`,
 `agents/model-reviews/`.
@@ -121,7 +123,7 @@ are the handoff: the POC ledger, `live-*.md`, `agents/research/`,
 trace, registry, generated-table, matrix and budget checks in one pass; run it and
 `npm run modev:check` before the journal. K2 landed (the four model YAMLs, the
 matrix, `modev trace`); K3 landed (the entry map, the five views, the diagrams);
-K4 (the relation graph) is not started.
+K4 landed (the typed graph, `query relation`/`query summary`, the X coverage).
 
 **The extraction (2026-11-22).** `agents/` + `packages/modev` are being extracted
 into a standalone package at `~/dev/agent-alley` (npm `agent-alley`) — a dev

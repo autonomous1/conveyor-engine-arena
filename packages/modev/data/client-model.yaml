@@ -142,6 +142,10 @@ sections:
         tag: "—"
         decision: "—"
         verified: "2026-12-05 @ ef07fea"
+        relations:
+          - type: "consumes"
+            target: "KB-shared-13.1-1"
+            note: "the client side of the snapshot envelope"
       - id: "KB-client-13.1-10"
         class: "S"
         state: "diagnostics and debug hooks"
@@ -255,6 +259,10 @@ sections:
         tag: "—"
         decision: "—"
         verified: "2026-12-05 @ ef07fea"
+        relations:
+          - type: "consumes"
+            target: "KB-shared-13.3-1"
+            note: "health rows are the source of the client vital"
       - id: "KB-client-13.2-8"
         class: "S"
         state: "pawn renders"

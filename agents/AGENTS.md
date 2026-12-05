@@ -49,6 +49,7 @@ A task or run cites the report it builds on (Architecture note or Files table). 
 - **Module:** `query file <path>` → imports, packages, used-by, and the symbol list.
 - **KB section:** `query section <layer|file> <§N>` → exactly that section (`entity <Name>` stitches the §13.6 row).
 - **Entry map:** `agents/KB-INDEX.md` is the one-page map — every layer half and view with its line budget; start there when no section is named.
+- **Graph:** `query relation <ID|layer:§>` prints the typed edges (outgoing then incoming); `query summary <layer> <§N>` prints the generated `Owns:`, S/B/X counts, invariants and edge count.
 - **Discovery** (no task, no Files table): the first search is `find <text>` (unknown name) or `query symbol <name>` (known name); open the file the query names. `rg` follows and is scoped to that file or directory; it is right for call sites, function-locals, `test/` and `packages/` (not in the codemap). A repo-wide `rg --include` sweep is the last resort — say what the query missed.
 - `rg` stays for what the codemap does not index: call sites inside a function, function-locals, and the text of a file you are about to edit.
 - Never open `agents/codemap.md` as a document — not at an offset, not scrolling, not for context. If the CLI is unavailable, make one exact `rg` in `codemap.md`, open the source it names, and say so in the report.
@@ -120,7 +121,7 @@ A candidate invariant is not an `@invariant` until a test or tag confirms it; th
 - Typecheck: `npm run typecheck` (server, client and util tsconfigs).
 - Build: `npm run build` (server via `tsc -p tsconfig.server.json` → `dist/`, client via esbuild → `dist/web/client.js`). Run: `npm start` (http://127.0.0.1:4173, `PORT` overrides).
 - Scene bake: `npm run bake:scene`. Codemap: `npm run codemap`.
-- Model queries: `node packages/modev/cli.mjs query symbol|file|section|entity …`, `find`, `drift`, `stats` (`packages/modev/README.md`).
+- Model queries: `node packages/modev/cli.mjs query symbol|file|section|entity|relation|summary …`, `trace`, `find`, `drift`, `stats` (`packages/modev/README.md`).
 
 ## Rules
 - **Do not change the kernel** (`conveyor-engine-*` packages from conveyor-engine-packages). Work around it in the arena; if a kernel change seems needed, stop and describe it.

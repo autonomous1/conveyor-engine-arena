@@ -74,6 +74,10 @@ sections:
         tag: "—"
         decision: "—"
         verified: "2026-12-05 @ ef07fea"
+        relations:
+          - type: "consumes"
+            target: "KB-shared-13.1-2"
+            note: "the socket carries the inbound frames"
 
   - n: "13.2"
     title: "World"

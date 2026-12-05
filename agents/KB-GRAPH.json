@@ -1,0 +1,2170 @@
+{
+  "v": 1,
+  "nodes": [
+    {
+      "id": "KB-host-12-1",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "DoorBlockers",
+      "class": null,
+      "file": "server/doors.ts"
+    },
+    {
+      "id": "KB-host-12-2",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "SnapshotStore",
+      "class": null,
+      "file": "server/snapshot-store.ts"
+    },
+    {
+      "id": "KB-host-12-3",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "RateLimitedLog",
+      "class": null,
+      "file": "server/rate-limited-log.ts"
+    },
+    {
+      "id": "KB-host-12-4",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "sceneGraphHash",
+      "class": null,
+      "file": "server/arena-host.ts"
+    },
+    {
+      "id": "KB-host-12-5",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "judge",
+      "class": null,
+      "file": "shared/bots/arbiter.ts"
+    },
+    {
+      "id": "KB-host-12-6",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "buildWorldState",
+      "class": null,
+      "file": "shared/bots/state.ts"
+    },
+    {
+      "id": "KB-host-12-7",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "createRoadCache",
+      "class": null,
+      "file": "shared/nav/route.ts"
+    },
+    {
+      "id": "KB-host-12-8",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "resolvedScopes",
+      "class": null,
+      "file": "server/auth/tokens.ts"
+    },
+    {
+      "id": "KB-host-12-9",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "createArenaMessages",
+      "class": null,
+      "file": "server/messages.ts"
+    },
+    {
+      "id": "KB-host-13.1-1",
+      "layer": "host",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "arena data",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.1-2",
+      "layer": "host",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "canonical privileged JSON",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.1-3",
+      "layer": "host",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "page view",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.1-4",
+      "layer": "host",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "content hashes",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.1-5",
+      "layer": "host",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "privileged arrivals before the hash",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.1-6",
+      "layer": "host",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "nav view handed to the loop and brain",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-1",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "kernel server",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-2",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "door leaves + blockers",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-3",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "claims (goal and door)",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-4",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "signal queue",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-5",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "cabs + riders",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-6",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "fire seq gates",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-7",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "grenade bodies + gates",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-8",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "bot sense/decisions/labels",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-9",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "hp, loadout, inventory, audit",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-10",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "snapshot jobs",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-11",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "tick metrics",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-12",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "token revocation",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-1",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "connected clients",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-2",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "seat record",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-3",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "refused hellos",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-4",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "snapshot id counter",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-5",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "roster signature",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-6",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "deny throttles",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.3-7",
+      "layer": "host",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "per-connection handlers",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-1",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "kernel entities",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-2",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "health rows",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-3",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "loadout",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-4",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "inventory",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-5",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "latest input",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-6",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "agent records",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-7",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "wander walks",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-8",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "player/NPC groups",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-9",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "bot-debug ids",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-10",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "pads reserved since the last commit",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.4-11",
+      "layer": "host",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "seat render handles",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-1",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "buildWorldState",
+      "class": null,
+      "file": "bots/state.ts"
+    },
+    {
+      "id": "KB-shared-11-2",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "judge",
+      "class": null,
+      "file": "bots/arbiter.ts"
+    },
+    {
+      "id": "KB-shared-11-3",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createRoadCache",
+      "class": null,
+      "file": "nav/route.ts"
+    },
+    {
+      "id": "KB-shared-11-4",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "PawnHealth",
+      "class": null,
+      "file": "health.ts"
+    },
+    {
+      "id": "KB-shared-11-5",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "pickDoorForUse",
+      "class": null,
+      "file": "doors.ts"
+    },
+    {
+      "id": "KB-shared-11-6",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "canonicalJson",
+      "class": null,
+      "file": "scene-graph.ts"
+    },
+    {
+      "id": "KB-shared-11-7",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "DoorBlockers",
+      "class": null,
+      "file": "server/doors.ts"
+    },
+    {
+      "id": "KB-shared-11-8",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "SpatialNode",
+      "class": null,
+      "file": "spatial-dag.ts"
+    },
+    {
+      "id": "KB-shared-11-9",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "unlock",
+      "class": null,
+      "file": "bots/actions.ts"
+    },
+    {
+      "id": "KB-shared-11-10",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "hasLineOfSightDag",
+      "class": null,
+      "file": "hitscan.ts"
+    },
+    {
+      "id": "KB-shared-11-11",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "sweepIndexed",
+      "class": null,
+      "file": "hitscan.ts"
+    },
+    {
+      "id": "KB-shared-11-pin-1",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Door yaw quarter-turn",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-2",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Door use volume",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-3",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Capsule overlap",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-4",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Movement intent",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-5",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Eye height",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-6",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Pickup id encoding",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-7",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Snapshot revival",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-11-pin-8",
+      "layer": "shared",
+      "section": "11.pins",
+      "kind": "test_pin",
+      "symbol": "Door leaf box",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-1",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "snapshot envelope",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-2",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "inbound arena frames",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-3",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "welcome extras",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-4",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "spawn row",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-5",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "QA result frames",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-6",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "fire / grenade input",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-7",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "bot signals in",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.1-8",
+      "layer": "shared",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "bot signals out",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-1",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "manifest view",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-2",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "scene graph",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-3",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "door locks (advisory)",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-4",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "spatial DAG",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-5",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "canonical hashes",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-6",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "place lookups",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-7",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "player capsule",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.3-1",
+      "layer": "shared",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "health rows",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.3-2",
+      "layer": "shared",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "pickup inventory",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.3-3",
+      "layer": "shared",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "loadout",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.3-4",
+      "layer": "shared",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "audit counters",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.3-5",
+      "layer": "shared",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "door rows",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.3-6",
+      "layer": "shared",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "elevator rows",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-1",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "floor index",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-2",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "nav boxes",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-3",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "occupancy grid",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-4",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "region graphs",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-5",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "route nets",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-6",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "plans",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-7",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "bot fact record",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-8",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "arbiter latches",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-9",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "sense rows",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-10",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "action set and plan",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-11",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "cover / aim solves",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-12",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "traces and sweeps",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-13",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "fire / grenade gates",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-14",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "grenade body",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-15",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "LOS gate",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-16",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "door passage",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.5-1",
+      "layer": "shared",
+      "section": "13.5",
+      "kind": "state",
+      "symbol": "door yaw",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.5-2",
+      "layer": "shared",
+      "section": "13.5",
+      "kind": "state",
+      "symbol": "pickup id encoding",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.5-3",
+      "layer": "shared",
+      "section": "13.5",
+      "kind": "state",
+      "symbol": "snapshot revival",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.5-4",
+      "layer": "shared",
+      "section": "13.5",
+      "kind": "state",
+      "symbol": "door use / leaf",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.5-5",
+      "layer": "shared",
+      "section": "13.5",
+      "kind": "state",
+      "symbol": "capsule overlap",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.5-6",
+      "layer": "shared",
+      "section": "13.5",
+      "kind": "state",
+      "symbol": "eye height",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.6-1",
+      "layer": "shared",
+      "section": "13.6",
+      "kind": "entity",
+      "symbol": "Pawn",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.6-2",
+      "layer": "shared",
+      "section": "13.6",
+      "kind": "entity",
+      "symbol": "Door",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.6-3",
+      "layer": "shared",
+      "section": "13.6",
+      "kind": "entity",
+      "symbol": "Cab",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.6-4",
+      "layer": "shared",
+      "section": "13.6",
+      "kind": "entity",
+      "symbol": "Pickup",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.6-5",
+      "layer": "shared",
+      "section": "13.6",
+      "kind": "entity",
+      "symbol": "Claim",
+      "class": null,
+      "file": null
+    },
+    {
+      "id": "KB-client-12-1",
+      "layer": "client",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "EchoDedupe",
+      "class": null,
+      "file": "client/audio.ts"
+    },
+    {
+      "id": "KB-client-12-2",
+      "layer": "client",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "RateWindow",
+      "class": null,
+      "file": "client/rates.ts"
+    },
+    {
+      "id": "KB-client-12-3",
+      "layer": "client",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "floorLabel",
+      "class": null,
+      "file": "client/map-marker.ts"
+    },
+    {
+      "id": "KB-client-13.1-1",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "page inputs",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-2",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "DOM layers and overlays",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-3",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "renderer, scene, debug overlays",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-4",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "loaded visuals",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-5",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "page subsystems",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-6",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "effect pools",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-7",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "sound system",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-8",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "elevator rooms",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-9",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "kernel client",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-10",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "diagnostics and debug hooks",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.1-11",
+      "layer": "client",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "QA surface",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-1",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "players seen",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-2",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "player teams",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-3",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "door open state",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-4",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "cab state and local pick",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-5",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "pickups remaining",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-6",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "predicted-shot boxes",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-7",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "pawn vitals",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-8",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "pawn renders",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-9",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "scene-map markers",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.2-10",
+      "layer": "client",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "echo dedupes",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-1",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "aimed owned id",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-2",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "send sequences",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-3",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "send clocks",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-4",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "fire-debug trace",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-5",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "inbound queues",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-6",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "QA capture reply",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-7",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "first snapshot",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-8",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "QA freeze/follow",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-9",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "frame clock and input accumulator",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-10",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "counters and rate window",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-11",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "door-swing clock",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-12",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "info-probe inputs",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-13",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "status and hint",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-14",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "fire-debug watch",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-15",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "effect clock",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-16",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "input state",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-17",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "HUD state",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-18",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "net intake state",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-client-13.3-19",
+      "layer": "client",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "subsystem containers",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-bot-11-1",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createCommandHost",
+      "class": null,
+      "file": "commands.ts"
+    },
+    {
+      "id": "KB-bot-11-2",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "openMailbox.poll",
+      "class": null,
+      "file": "mailbox.ts"
+    },
+    {
+      "id": "KB-bot-13.1-1",
+      "layer": "bot",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "owned pawn",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.1-2",
+      "layer": "bot",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "input sequence",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.1-3",
+      "layer": "bot",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "reconnect policy",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.1-4",
+      "layer": "bot",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "socket",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-1",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "pawn rows",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-2",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "health rows",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-3",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "doors",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-4",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "pickups",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-5",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "keys",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-6",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "claims",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-7",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "signals",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-8",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "landed",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-9",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "player ids",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-10",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "scene graph/regions",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-1",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "busy task",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-2",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "abort",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-3",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "last result",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-4",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "status",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-5",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "door claim",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-6",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "rank gate",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-7",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "crossing guard",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-8",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "de-wedge",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.4-1",
+      "layer": "bot",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "inbox offset",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.4-2",
+      "layer": "bot",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "recorder files",
+      "class": "S",
+      "file": null
+    }
+  ],
+  "sections": [
+    {
+      "layer": "host",
+      "n": "12",
+      "title": "Invariant index",
+      "owns": "the host-side `@invariant` entries and, for each, the existing test that consumes it.",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [
+        "KB-host-12-1",
+        "KB-host-12-2",
+        "KB-host-12-3",
+        "KB-host-12-4",
+        "KB-host-12-5",
+        "KB-host-12-6",
+        "KB-host-12-7",
+        "KB-host-12-8",
+        "KB-host-12-9"
+      ],
+      "edges": 0
+    },
+    {
+      "layer": "host",
+      "n": "13.1",
+      "title": "Read-only inputs (boot-only)",
+      "owns": "the map of the host's state — which container holds which record, its key,",
+      "counts": {
+        "S": 4,
+        "B": 2,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 1
+    },
+    {
+      "layer": "host",
+      "n": "13.2",
+      "title": "Sub-hosts (constructed here, internals linked)",
+      "owns": "the map of the host's state — which container holds which record, its key,",
+      "counts": {
+        "S": 5,
+        "B": 6,
+        "X": 1
+      },
+      "invariants": [],
+      "edges": 1
+    },
+    {
+      "layer": "host",
+      "n": "13.3",
+      "title": "Per-client",
+      "owns": "the map of the host's state — which container holds which record, its key,",
+      "counts": {
+        "S": 0,
+        "B": 5,
+        "X": 2
+      },
+      "invariants": [],
+      "edges": 2
+    },
+    {
+      "layer": "host",
+      "n": "13.4",
+      "title": "Per-pawn/entity",
+      "owns": "the map of the host's state — which container holds which record, its key,",
+      "counts": {
+        "S": 3,
+        "B": 7,
+        "X": 1
+      },
+      "invariants": [],
+      "edges": 1
+    },
+    {
+      "layer": "shared",
+      "n": "11",
+      "title": "Invariant index",
+      "owns": "the shared `@invariant` entries, the consumer that relies on each, and the single-source test-pin table with its gaps.",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [
+        "KB-shared-11-1",
+        "KB-shared-11-2",
+        "KB-shared-11-3",
+        "KB-shared-11-4",
+        "KB-shared-11-5",
+        "KB-shared-11-6",
+        "KB-shared-11-7",
+        "KB-shared-11-8",
+        "KB-shared-11-9",
+        "KB-shared-11-10",
+        "KB-shared-11-11"
+      ],
+      "edges": 0
+    },
+    {
+      "layer": "shared",
+      "n": "11.pins",
+      "title": "Single-source test pins",
+      "owns": "the shared `@invariant` entries, the consumer that relies on each, and the single-source test-pin table with its gaps.",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "shared",
+      "n": "13.1",
+      "title": "Wire and protocol",
+      "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 8
+      },
+      "invariants": [],
+      "edges": 10
+    },
+    {
+      "layer": "shared",
+      "n": "13.2",
+      "title": "Baked and manifest inputs",
+      "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
+      "counts": {
+        "S": 5,
+        "B": 2,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "shared",
+      "n": "13.3",
+      "title": "Authority containers (host-owned; shared factories)",
+      "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 6
+      },
+      "invariants": [],
+      "edges": 6
+    },
+    {
+      "layer": "shared",
+      "n": "13.4",
+      "title": "Nav and bot derived",
+      "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
+      "counts": {
+        "S": 13,
+        "B": 3,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "shared",
+      "n": "13.5",
+      "title": "Single sources",
+      "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
+      "counts": {
+        "S": 6,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "shared",
+      "n": "13.6",
+      "title": "Domain entities",
+      "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 7
+    },
+    {
+      "layer": "client",
+      "n": "12",
+      "title": "Invariant index",
+      "owns": "the client `@invariant` entries and the invariants this review found missing (report findings, not tags).",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [
+        "KB-client-12-1",
+        "KB-client-12-2",
+        "KB-client-12-3"
+      ],
+      "edges": 0
+    },
+    {
+      "layer": "client",
+      "n": "13.1",
+      "title": "Boot-time and read-only",
+      "owns": "the map of the client's state — which container holds which record, its",
+      "counts": {
+        "S": 10,
+        "B": 0,
+        "X": 1
+      },
+      "invariants": [],
+      "edges": 1
+    },
+    {
+      "layer": "client",
+      "n": "13.2",
+      "title": "Per-entity containers",
+      "owns": "the map of the client's state — which container holds which record, its",
+      "counts": {
+        "S": 4,
+        "B": 5,
+        "X": 1
+      },
+      "invariants": [],
+      "edges": 1
+    },
+    {
+      "layer": "client",
+      "n": "13.3",
+      "title": "Per-frame and per-input",
+      "owns": "the map of the client's state — which container holds which record, its",
+      "counts": {
+        "S": 4,
+        "B": 15,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "bot",
+      "n": "11",
+      "title": "Invariant index",
+      "owns": "",
+      "counts": {
+        "S": 0,
+        "B": 0,
+        "X": 0
+      },
+      "invariants": [
+        "KB-bot-11-1",
+        "KB-bot-11-2"
+      ],
+      "edges": 0
+    },
+    {
+      "layer": "bot",
+      "n": "13.1",
+      "title": "Session",
+      "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
+      "counts": {
+        "S": 0,
+        "B": 3,
+        "X": 1
+      },
+      "invariants": [],
+      "edges": 1
+    },
+    {
+      "layer": "bot",
+      "n": "13.2",
+      "title": "World",
+      "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
+      "counts": {
+        "S": 3,
+        "B": 7,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "bot",
+      "n": "13.3",
+      "title": "Command host",
+      "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
+      "counts": {
+        "S": 0,
+        "B": 8,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "bot",
+      "n": "13.4",
+      "title": "Mailbox",
+      "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
+      "counts": {
+        "S": 1,
+        "B": 1,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    }
+  ],
+  "edges": [
+    {
+      "from": "KB-host-13.1-1",
+      "to": "KB-shared-13.2-1",
+      "type": "consumes",
+      "note": "the loaded arena is built from the manifest view",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-host-13.2-1",
+      "to": "KB-shared-13.1-1",
+      "type": "produces",
+      "note": "the server emits the per-client snapshots",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-host-13.3-1",
+      "to": "KB-client-13.1-9",
+      "type": "produces",
+      "note": "one kernel client per connected session",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-host-13.3-2",
+      "to": "KB-client-13.1-9",
+      "type": "produces",
+      "note": "the seat's owned entity is the client's owned id",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-host-13.4-1",
+      "to": "KB-shared-13.1-4",
+      "type": "produces",
+      "note": "the world store is the source of spawn rows",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-1",
+      "to": "KB-client-13.1-9",
+      "type": "produces",
+      "note": "the revived tree the client applies",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-1",
+      "to": "KB-host-13.2-1",
+      "type": "consumes",
+      "note": "the host server is the source",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-2",
+      "to": "KB-host-13.3-2",
+      "type": "consumes",
+      "note": "the host attach reads frames against the session",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-3",
+      "to": "KB-client-13.2-7",
+      "type": "produces",
+      "note": "hp/dead seed the client vital",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-4",
+      "to": "KB-client-13.1-9",
+      "type": "produces",
+      "note": "a spawn row becomes a client entity",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-5",
+      "to": "KB-client-13.3-6",
+      "type": "consumes",
+      "note": "the client's QA capture reply is the source",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-6",
+      "to": "KB-host-13.2-6",
+      "type": "consumes",
+      "note": "the fire seq gate admits the input",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-6",
+      "to": "KB-host-13.2-7",
+      "type": "consumes",
+      "note": "the grenade gate admits the input",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-7",
+      "to": "KB-host-13.2-4",
+      "type": "produces",
+      "note": "the host queue the rows enter",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.1-8",
+      "to": "client:13",
+      "type": "produces",
+      "note": "the client consumes the msg batch",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.3-1",
+      "to": "KB-client-13.2-7",
+      "type": "produces",
+      "note": "health frames become client vitals",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.3-2",
+      "to": "KB-host-13.4-4",
+      "type": "produces",
+      "note": "the host container the shared factory feeds",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.3-3",
+      "to": "KB-host-13.4-3",
+      "type": "produces",
+      "note": "the host container the shared factory feeds",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.3-4",
+      "to": "KB-host-13.2-9",
+      "type": "produces",
+      "note": "the host container the shared factory feeds",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.3-5",
+      "to": "KB-host-13.2-2",
+      "type": "produces",
+      "note": "the host door container",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.3-6",
+      "to": "KB-host-13.2-5",
+      "type": "produces",
+      "note": "the host elevator container",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-1",
+      "to": "host:13",
+      "type": "owns",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-1",
+      "to": "client:13",
+      "type": "predicts",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-2",
+      "to": "host:13",
+      "type": "owns",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-2",
+      "to": "client:13",
+      "type": "predicts",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-3",
+      "to": "host:13",
+      "type": "owns",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-4",
+      "to": "host:13",
+      "type": "owns",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.6-5",
+      "to": "host:13",
+      "type": "owns",
+      "note": "",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-client-13.1-9",
+      "to": "KB-shared-13.1-1",
+      "type": "consumes",
+      "note": "the client side of the snapshot envelope",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-client-13.2-7",
+      "to": "KB-shared-13.3-1",
+      "type": "consumes",
+      "note": "health rows are the source of the client vital",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-bot-13.1-4",
+      "to": "KB-shared-13.1-2",
+      "type": "consumes",
+      "note": "the socket carries the inbound frames",
+      "crossLayer": true
+    }
+  ]
+}

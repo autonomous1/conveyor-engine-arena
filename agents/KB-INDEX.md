@@ -47,6 +47,8 @@ query a symbol instead.
 
 - [`KB-TRACE.md`](KB-TRACE.md) — the generated 181-row traceability matrix: the
   invariant rows, the summary and the code-tag gaps (K2).
+- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 181 nodes, the
+  section summaries and the relations; `query relation`/`query summary` read it (K4).
 - [`decisions.md`](decisions.md) — the design rationale (D1–D27); a row's `D#`
   link resolves here.
 - [`research/`](research/) — the dated external-source reviews, including the

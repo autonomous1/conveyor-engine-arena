@@ -6,7 +6,7 @@
 // Invariants: exit 1 and one line per finding; exit 0 with a one-line summary.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadModels, schemaFindings, traceFindings, registryFindings, generatedFindings, matrixFindings, budgetFindings } from "./lib/model-checks.mjs";
+import { loadModels, schemaFindings, traceFindings, registryFindings, generatedFindings, matrixFindings, graphFindings, crossLayerFindings, budgetFindings } from "./lib/model-checks.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const model = loadModels(root);
@@ -20,6 +20,8 @@ const findings = [
   ...registryFindings(model),
   ...generatedFindings(model),
   ...matrixFindings(model),
+  ...graphFindings(model),
+  ...crossLayerFindings(model),
   ...budgetFindings(model),
 ];
 if (findings.length > 0) {

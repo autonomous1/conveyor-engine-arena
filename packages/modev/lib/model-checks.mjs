@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "./yaml.mjs";
 import { readCodemap } from "./parse-codemap.mjs";
-import { LAYERS, MATRIX_REL, regenerate, renderMatrix } from "../generate.mjs";
+import { GRAPH_REL, LAYERS, MATRIX_REL, regenerate, renderGraph, renderMatrix } from "../generate.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA = path.join(HERE, "..", "schema", "schema.json");
@@ -74,7 +74,16 @@ export function schemaFindings(model) {
     invariant: Object.keys(schema.$defs.invariantRow.properties),
     test_pin: Object.keys(schema.$defs.testPinRow.properties),
   };
+  const allIds = new Set();
+  for (const doc of docs) {
+    for (const section of doc.doc.sections ?? []) {
+      for (const row of section.rows ?? []) {
+        if (typeof row.id === "string") allIds.add(row.id);
+      }
+    }
+  }
   const known = (target) => {
+    if (target.startsWith("KB-")) return allIds.has(target);
     if (!registry) return true;
     const [layer, n] = target.split(":");
     return (registry.layers[layer]?.sections ?? []).some((section) => section.n === n && section.status === "active");
@@ -120,8 +129,9 @@ export function schemaFindings(model) {
         if (typeof row.verified === "string" && !traceVerified.test(row.verified)) out.push(at(doc, row.id ?? null, `${where}: bad verified ${JSON.stringify(row.verified)}`));
         for (const relation of row.relations ?? []) {
           if (!relationTypes.includes(relation.type)) out.push(at(doc, row.id ?? null, `${where}: relation type ${JSON.stringify(relation.type)}`));
-          if (typeof relation.target !== "string" || !targetPattern.test(relation.target)) out.push(at(doc, row.id ?? null, `${where}: target ${JSON.stringify(relation.target)} is not layer:§`));
-          else if (!known(relation.target)) out.push(at(doc, row.id ?? null, `${where}: target ${relation.target} is not an active section`));
+          if (typeof relation.target !== "string" || !targetPattern.test(relation.target)) out.push(at(doc, row.id ?? null, `${where}: target ${JSON.stringify(relation.target)} is not layer:§ or a KB row ID`));
+          else if (!known(relation.target)) out.push(at(doc, row.id ?? null, `${where}: target ${relation.target} is not an active section or a known row`));
+          if (relation.note !== undefined && (typeof relation.note !== "string" || relation.note.length === 0)) out.push(at(doc, row.id ?? null, `${where}: relation note must be a non-empty string`));
         }
       }
     }
@@ -279,7 +289,41 @@ export function matrixFindings(model) {
   return [];
 }
 
-/** 6. Every KB file stays inside the 78% read-window budget. */
+/** 6. `agents/KB-GRAPH.json` is the graph rendered from the four models. */
+export function graphFindings(model) {
+  const full = path.join(model.root, GRAPH_REL);
+  if (!existsSync(full)) return [finding(GRAPH_REL, 1, "the graph is missing — run: npm --prefix packages/modev run generate -- --write")];
+  let expected;
+  try {
+    expected = `${JSON.stringify(renderGraph(model.docs), null, 2)}\n`;
+  } catch (error) {
+    return [finding(GRAPH_REL, 1, error.message)];
+  }
+  if (readFileSync(full, "utf8") !== expected) {
+    return [finding(GRAPH_REL, 1, "the graph is stale — run: npm --prefix packages/modev run generate -- --write")];
+  }
+  return [];
+}
+
+/** 7. Every X row names at least one relation whose target is in another layer. */
+export function crossLayerFindings(model) {
+  const out = [];
+  for (const doc of model.docs) {
+    for (const section of doc.doc.sections ?? []) {
+      for (const row of section.rows ?? []) {
+        if (row.class !== "X") continue;
+        const cross = (row.relations ?? []).some((relation) => {
+          const layer = relation.target.startsWith("KB-") ? relation.target.split("-")[1] : relation.target.split(":")[0];
+          return layer !== doc.layer;
+        });
+        if (!cross) out.push(finding(doc.yamlRel, doc.lineOfId.get(row.id) ?? 1, `${row.id} is an X row with no cross-layer relation`));
+      }
+    }
+  }
+  return out;
+}
+
+/** 8. Every KB file stays inside the 78% read-window budget. */
 export function budgetFindings(model) {
   const { registry } = model;
   if (!registry) return [];

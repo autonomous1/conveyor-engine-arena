@@ -641,3 +641,29 @@ copies: a budget change moves the owning section and the entry map follows.
 (`kb-index` fails otherwise); a view links, never copies, a reference row; a
 diagram is text, not a rendered artifact; the index is a map, not a section (no §
 number, not in the registry); the three recipes are the only procedural content.
+
+## D28 — The typed KB graph, its queries and the X coverage (2026-12-05)
+
+A relation target is either a section pointer (`layer:§`) or a row ID (`KB-…`),
+and an edge may carry a one-clause `note`. `agents/KB-GRAPH.json` is generated
+from the four models: `nodes` (one per row: id, layer, section, kind, symbol,
+class, file), `sections` (the `Owns:` line, the S/B/X counts, the invariant IDs,
+the outgoing edge count) and `edges` (`from`, `to`, `type`, `note`,
+`crossLayer`). `query relation <ID|layer:§>` prints the outgoing then incoming
+edges; `query summary <layer> <§N>` prints a section summary, aggregating a
+chapter's subsections. `kb-graph` fails a stale graph; `kb-cross-layer` fails an
+X row with no edge into another layer. The edge vocabulary stays closed:
+`owns` (container → contract), `produces` (writer → reader), `consumes` (the
+reverse), `predicts` (client prediction), `guards` (invariant → protected row).
+
+**Why:** K2 gave every row an ID but the model had almost no edges (the seven
+shared-entity `owns`/`predicts` links), so the 21 X rows' "the contract lives in
+`shared-model §13`" prose was unenforced and an agent could not ask what a row
+produces or consumes without reading the sections. The research's item 9 is the
+GraphRAG-lite step: typed edges + generated summaries + relation retrieval.
+
+**In practice:** add an edge only where the KB already says the link — the X
+rows' counterparts and the writer/contains prose; do not invent one to satisfy
+the coverage check. Run `generate -- --write` (the graph is never hand-edited);
+a chapter summary is an aggregate, not a second section; the JSON is the
+deliverable, not a renderer.
