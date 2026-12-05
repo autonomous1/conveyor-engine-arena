@@ -6,7 +6,7 @@ Browser arena client + authoritative Node host for Conveyor Engine. The host tic
 
 **Node version:** use `~/.nvm/versions/node/v24.0.2/bin/node`. PATH `node` is nvm v4.4.2, which can't run this repo. Start shell commands with `cd ~/dev/conveyor-engine-arena && export PATH=~/.nvm/versions/node/v24.0.2/bin:$PATH &&` so `node`, `npm` and `npx` are Node 24. Don't try other Node versions.
 
-**Roles:** the role briefs are `agents/coder-role.md` (coder method and Pre-Flight/HALT contract), `agents/designer-role.md`, `agents/bot-developer-role.md`, `agents/model-developer-role.md` (the model is a deliverable; writes `agents/` and `packages/modev/`; a stale model costs a coder session; split a KB before it passes the read window), and `agents/researcher-role.md` (external sources measured against this tree; writes `agents/research/` only); this file is the repo-wide rule set common to them. `src/shared/bots/goap.ts` is frozen unless the task explicitly requires a change.
+**Roles:** the role briefs are `agents/coder-role.md` (coder method and Pre-Flight/HALT contract), `agents/designer-role.md`, `agents/bot-developer-role.md` (the live prototype lane; may edit `brains/**` as data — validate and restore, the operator commits), `agents/model-developer-role.md` (the model is a deliverable; writes `agents/` and `packages/modev/`; a stale model costs a coder session; split a KB before it passes the read window), and `agents/researcher-role.md` (external sources measured against this tree; writes `agents/research/` only); this file is the repo-wide rule set common to them. `src/shared/bots/goap.ts` is frozen unless the task explicitly requires a change.
 
 **Starting a session.** Initializing a role is its own task: the first turn of a
 session started with a role brief is **one sentence and nothing else**. Name the role
@@ -108,6 +108,7 @@ A candidate invariant is not an `@invariant` until a test or tag confirms it; th
 - `src/util/` map bake (`bake-map.ts`, run by `npm run bake:map`).
 - `src/app.ts`, `src/run.ts`, `src/bench*.ts`: headless example app, scenarios and bench.
 - `web/` static: `index.html`, `game/arena.game.json` (hand-edited manifest) + baked `*.placements.json`, `bounds.json`, `spawn-points.json`; `assets/models` GLBs.
+- `brains/` the bot's behaviour as JSON: one file per brain (`doctrine` + `policy`), `roles.json` the role/risk map, `README.md` the format; `loadBrain`/`loadRoles` read it and `npm run build` ships it to `dist/web/brains/` (243).
 - `dev/scenes/arena-1/` Inkscape designs and source models for the scene bake (`npm run bake:scene` → blueprint-scene).
 - `packages/bot-client/` the bot lane: `connection.ts`, `world.ts`, `input.ts`, `cli.ts`, `brain.ts`, and the tracked drivers under `tests/`.
 - `test/*.test.ts` node:test suites. `scripts/` build-client, bake and helper scripts.

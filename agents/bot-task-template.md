@@ -13,7 +13,10 @@ build is required, the operator runs it.
 > task.** The bot-developer's turns are ~10× faster than the coder's by design. The
 > evidence is the runs table and the POC package (script/diff + migration analysis),
 > not a unit test. Do not put `src/` or `test/` in this task's Files table; the
-> coder's task is drafted from the POC only after it wins.
+> coder's task is drafted from the POC only after it wins. `brains/<file>.json` is
+> the one product-side file a run may edit — as data (the values), never code:
+> prefer a variant file run with `--brain`, validate it before the run, and restore
+> an in-place edit unless the operator keeps it (the brief's 'The brains' rules).
 >
 > Write the run's script under `packages/bot-client/probe/<name>.ts` — tracked and
 > reviewable; the **Files** table names it. The script implements the behaviour
@@ -75,6 +78,7 @@ build is required, the operator runs it.
 | <the bot session/CLI file> | conveyor-engine-arena | Read-only. The commands and the log fields. |
 | <the host/arena file> | conveyor-engine-arena | Read-only. The accept path, the seat rule. |
 | `packages/bot-client/probe/<name>.ts` | conveyor-engine-arena | **New.** The run's script (tracked, reviewable). |
+| `brains/<file>.json` | conveyor-engine-arena | **Edit / New** — only when the run tunes the brain; values only (no new keys), validated before the run, restored unless the operator keeps it. |
 | `plan/dsh-tasks/logs/<NN>-*` | conveyor-engine-arena | **New.** The raw evidence. |
 | `plan/dsh-tasks/reports/<NN>-<slug>.md` | conveyor-engine-arena | **New.** The report. |
 

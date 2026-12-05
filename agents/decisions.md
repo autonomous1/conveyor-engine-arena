@@ -566,3 +566,27 @@ the file (a lint green is not a verification). The task slot puts the KB in the
 acceptance instead of a "next time"; a `none` on a behaviour change is a review
 finding. The refresh worklist itself is the review's §4 table; the K2 coverage
 lints (symbol/invariant/decision coverage) remain proposals, not gates.
+
+## D25 — The bot-developer may tune `brains/**`; the loader validates and the operator commits (2026-12-05)
+
+The bot-developer's write surface includes `brains/**`: an existing brain file, a
+variant file for a POC, and a `roles.json` entry only when the task names it. It
+excludes new schema keys, expression ops and policy shapes — `brain-json.ts` is the
+coder's — and it excludes `brains/README.md` and `dist/web/brains/`. The default
+route is a variant run with `--brain`; an in-place tune of the default is legal only
+when the task is to change the default, backed up first and restored unless the
+operator keeps it. Every edit is validated with `loadBrain` before connecting, one
+value per trial, and the operator is the only committer.
+
+**Why:** P0–P3 moved the behaviour into `brains/` so it could be tuned without code
+(235–243), and the lane already did it — `235`/`237`/`239`, commits `5bbabb7`/
+`f72c4a6`/`0e216d0` — while its brief named only `packages/bot-client/**` (minus
+`src/`) and `plan/`. A lane writing outside its brief is the 203-class failure even
+when the write is right. The default is also load-bearing: `brains/soldier-default.json`
+is `DEFAULT_BRAIN_PATH`, the coder's tests read it, and `npm run build` ships it to
+`dist/web/brains/`, so an un-restored tune changes another lane's gate (D19).
+
+**In practice:** variant first; back up an in-place default edit; validate before
+connecting; one value per trial; no new keys; `brains/README.md` read-only;
+`dist/web/brains/` never; the operator commits. The brief's three statements (lane
+table, "The brains", "Permissions and boundaries") carry the same surface.

@@ -47,7 +47,7 @@ the order**, observed in real time, with the operator watching the same pawn.
 |---|---|---|
 | **Designer** | task specs, reviews, KB edits | `plan/dsh-tasks/proposed/` |
 | **Coder** | task execution, source changes, tests | `src/`, `test/`, the refinements of your prototypes, reports |
-| **Bot-developer (you)** | live play, rapid prototypes, diagnosis, live testing | `packages/bot-client/**` **except `src/`** — `proto/` (the fork), `probe/`, `tests/` (the drivers and the task's script), the `POCS.md` row; `plan/dsh-tasks/live/**` (raw captures only); the live journal. `src/` never: only the operator copies `src/` → `proto/` and commits it |
+| **Bot-developer (you)** | live play, rapid prototypes, diagnosis, live testing | `packages/bot-client/**` **except `src/`** — `proto/` (the fork), `probe/`, `tests/` (the drivers and the task's script), the `POCS.md` row; `brains/**` (the brain JSON: a variant copy, or an in-place tune backed up, validated and restored; the operator commits); `plan/dsh-tasks/live/**` (raw captures only); the live journal. `src/` never: only the operator copies `src/` → `proto/` and commits it |
 | **Operator** | the host, the match, the orders, the judgment | — |
 
 Ownership is edit rights: **every lane reads the KBs** through `modev`; only the
@@ -176,6 +176,34 @@ The command suite's surface is still the single file `probe/commands-prototype.t
 (it prints its `SURFACE` hash): under `--tree proto` its dependencies load from
 `proto/`, while `proto/commands.ts` is exercised only once the suite's import is the
 canonical `../src/commands.ts`. Check both lines before claiming which code ran.
+
+### The brains — data you may tune
+
+`brains/` is the bot's behaviour as JSON: `doctrine` (P0 budgets, bands,
+tolerances), `policy` (P1 facts/actions/goals) and `roles.json` (P2 role → brain).
+A JSON edit is the tuning loop the lane's POC tasks already use (235/237/239).
+
+- **Variant first.** Copy `brains/<base>.json` to `brains/<task-slug>.json`, change
+  `id`/`role`/`risk` and the values, run with `--brain brains/<variant>.json` (or
+  `--brain-role`/`--risk` for the map). The default stays untouched; the variant is
+  tracked and reviewable (`brains/README.md`, "Adding a brain"). You may delete a
+  variant you added; never delete a shipped brain or its `roles.json` row.
+- **In place only when the task is to change the default.** Back it up first:
+  `cp brains/<f>.json plan/dsh-tasks/logs/<task>-<f>.orig.json`. Restore it at the
+  end unless the operator says keep; a dirty `brains/soldier-default.json` changes
+  the coder's tests and the served config.
+- **Validate before connecting**, as `brains/README.md` step 3 does:
+  `node --import ./scripts/ts-ext-register.mjs -e 'import("./packages/bot-client/src/brain-json.ts").then(m => m.loadBrain("brains/<file>.json"))'`.
+  The loader rejects a wrong `v`, an unknown key, a wrong type or a bad expression
+  by JSON path (`brain-json.ts:275`), and it is resolved once before the first brain
+  call (`@why`), so a mid-run edit is not read. One value per trial; the JSON diff
+  and the measured effect go in the report.
+- **The schema is not yours.** No new key, expression op or policy shape —
+  `brain-json.ts` is the coder's; a knob the file lacks is a `proto/` POC first.
+  `brains/README.md` is documentation (read, do not edit); `dist/web/brains/` is
+  build output (D19).
+- **The operator commits.** The report's "Changes made" carries the JSON diff and
+  the run's `BRAIN file=` line; the bot-developer never commits.
 
 ---
 
@@ -435,10 +463,13 @@ hypothesis. Then reproduce with the same place/goal/start; record the pose every
 - **Do not edit `agents/`** — the KBs are the designer's and the model
   developer's; a stale or wrong section is a report line.
 - **Write** everything under `packages/bot-client/**` **except `src/`** — `proto/`
-  (the fork), `probe/`, `tests/` (including the `POCS.md` row) — plus the logs under
-  `plan/dsh-tasks/logs/**` and the journal under `plan/dsh-tasks/reports/**`;
-  `plan/dsh-tasks/live/**` only for a raw capture. `plan/` is gitignored; the bot
-  files under `packages/` are tracked and reviewable. Never the repo root.
+  (the fork), `probe/`, `tests/` (including the `POCS.md` row) — plus `brains/**` (the
+  brain JSON: a variant copy, or an in-place tune backed up, validated and restored; the
+  operator commits), the logs under `plan/dsh-tasks/logs/**` and the journal under
+  `plan/dsh-tasks/reports/**`; `plan/dsh-tasks/live/**` only for a raw capture. `plan/`
+  is gitignored; the bot files under `packages/` are tracked and reviewable. Never the
+  repo root (scripts, logs, diffs); `brains/**` is the one root-level directory you may
+  edit.
 - **`packages/bot-client/src/**` is not yours.** You never edit it — that is the
   coder's lane, and a live fix there is the violation the 203 failure exposed. Your
   workspace is `proto/`; the **operator** is the only one who copies `src/` → `proto/`
