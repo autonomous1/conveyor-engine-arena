@@ -466,12 +466,15 @@ test("one fire with hit=none keeps the socket and the same pawn", async () => {
     client = openClient(host.url, view);
     const welcome = await client.welcome;
     const spawn = await waitFor(2000, () => client!.poses.get(welcome.ownedEntityId));
+    // The team-a pads sit 1.07 m south of `brutalist-building-1-cbake-wall-25`
+    // (z 30.62); a +Z wish stops at 0.67 m at radius 0.40. Walk east along the
+    // pad row, which is open floor.
     client.ws.send(JSON.stringify({
       v: 1,
       type: "input",
       seq: 1,
-      moveX: 0,
-      moveZ: 1,
+      moveX: 1,
+      moveZ: 0,
       yaw: 0,
       buttons: 0,
       entity: welcome.ownedEntityId,

@@ -20,8 +20,8 @@
       "id": "room-b",
       "kind": "room",
       "y": 0,
-      "polygon": [[24, 0], [34, 0], [34, 8], [24, 8]],
-      "bounds": { "minX": 24, "maxX": 34, "minZ": 0, "maxZ": 8 }
+      "polygon": [[22, 0], [34, 0], [34, 8], [22, 8]],
+      "bounds": { "minX": 22, "maxX": 34, "minZ": 0, "maxZ": 8 }
     },
     {
       "id": "outside",

@@ -5,6 +5,7 @@ import { createOptionsDialog, loadModelChoice, MODEL_CHOICE_STORAGE_KEY, saveMod
 import { createPawnLayer } from "../src/client/presentation.ts";
 import { helloModel, modelFrame, parseModelFrame } from "../src/shared/model-choice.ts";
 import { applyPawnModel, claimClearSpawn, placePawn } from "../dist/server/game.js";
+import { capsuleOverlapsAabb } from "../src/shared/pickups.ts";
 import { startArenaServer } from "../dist/server/main.js";
 import { loadArena } from "../dist/server/world-loader.js";
 
@@ -155,6 +156,24 @@ test("two claims before commit take two player pads and ignore an npc skin", () 
   assert.equal(viewB.render?.assetKey, "player-1");
   assert.ok(Math.hypot(viewA.position.x - padA.x, viewA.position.z - padA.z) < 0.05);
   assert.ok(Math.hypot(viewB.position.x - padB.x, viewB.position.z - padB.z) < 0.05);
+});
+
+test("a player pad faces open floor, not a wall within 1.5 m", () => {
+  // 273b: the arena-2 pads spawned a pawn facing a wall 1.07 m away, so a
+  // forward walk stopped at the capsule. The pad's yaw must face the room.
+  const loaded = loadArena();
+  const walls = loaded.view.aabbs.filter((box) => box.source?.includes("-wall-"));
+  assert.ok(walls.length > 0);
+  assert.ok(loaded.playerSpawns.length > 0);
+  for (const pad of loaded.playerSpawns) {
+    const rad = (pad.yaw * Math.PI) / 180;
+    for (const step of [0.5, 1.0, 1.5]) {
+      const x = pad.x + Math.sin(rad) * step;
+      const z = pad.z + Math.cos(rad) * step;
+      const hit = walls.find((box) => capsuleOverlapsAabb(x, 0, z, loaded.view.pawnRadius, loaded.view.pawnHeight, box));
+      assert.equal(hit, undefined, `${pad.id} yaw ${pad.yaw} hits ${hit?.source ?? "?"} at ${step} m`);
+    }
+  }
 });
 
 test("two clients stand on different player pads with the models they sent", async () => {

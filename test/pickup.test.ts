@@ -13,8 +13,12 @@ import { loadInstalledGame, projectRoot, readManifestSources } from "../dist/ser
 import { startArenaServer } from "../dist/server/main.js";
 import { pickupCandidates, releasePickupObstacle } from "../dist/server/pickups.js";
 import { loadArena } from "../dist/server/world-loader.js";
+import { useFrame } from "../src/shared/doors.ts";
 import { createPawnHealth, MAX_HP } from "../src/shared/health.ts";
-import { STEP_HEIGHT } from "../src/shared/movements.ts";
+import { createNavCache } from "../src/shared/nav/legs.ts";
+import { planPath } from "../src/shared/nav/path.ts";
+import { planRoute, type Gate } from "../src/shared/nav/route.ts";
+import { placeAt, type SceneGraph, type ScenePortal } from "../src/shared/scene-graph.ts";
 import {
   AMMO_PICKUP,
   capsuleOverlapsAabb,
@@ -473,6 +477,10 @@ type LiveClient = {
   gone: Gone[];
   loadouts: Loadout[];
   health: number[];
+  /** 273b: live door leaves from the welcome + `t:"door"` frames. */
+  doors: Map<string, boolean>;
+  /** 273b: the one input/use seq counter this client's frames must keep monotonic. */
+  seq: number;
 };
 
 function openClient(
@@ -486,6 +494,7 @@ function openClient(
   const gone: Gone[] = [];
   const loadouts: Loadout[] = [];
   const health: number[] = [];
+  const doors = new Map<string, boolean>();
   const ws = new WebSocket(url.replace(/^http/, "ws"));
   const welcome = new Promise<Welcome>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("no welcome")), 3000);
@@ -505,9 +514,15 @@ function openClient(
         envelope?: { seq?: number; spawns?: unknown[]; updates?: unknown[]; despawns?: unknown[] };
         entity?: unknown;
         hp?: unknown;
+        open?: unknown;
+        doors?: unknown;
       };
       if (msg.t === "pickup") {
         gone.push({ t: String(msg.t), id: msg.id, gone: msg.gone });
+        return;
+      }
+      if (msg.t === "door" && typeof msg.id === "string" && typeof msg.open === "boolean") {
+        doors.set(msg.id, msg.open);
         return;
       }
       if (msg.t === "loadout") {
@@ -524,6 +539,10 @@ function openClient(
       }
       if (msg.type === "welcome") {
         clearTimeout(timer);
+        for (const row of Array.isArray(msg.doors) ? msg.doors : []) {
+          const door = row as { id?: unknown; open?: unknown };
+          if (typeof door.id === "string" && typeof door.open === "boolean") doors.set(door.id, door.open);
+        }
         const ids = parsePickupSet(msg.pickups) ?? [];
         resolve({
           clientId: Number(msg.clientId),
@@ -568,7 +587,7 @@ function openClient(
       }));
     });
   });
-  return { ws, welcome, poses, entities, despawns, gone, loadouts, health };
+  return { ws, welcome, poses, entities, despawns, gone, loadouts, health, doors, seq: 1 };
 }
 
 function delay(ms: number): Promise<void> {
@@ -591,6 +610,214 @@ function waitFor<T>(ms: number, read: () => T | undefined): Promise<T> {
   });
 }
 
+/* --- 273b: the route the host already knows how to plan ---------------------
+ * A live test client is a human pawn: `input` frames move it and the `use`
+ * frame toggles the door in reach. The brain's shut-door walk
+ * (`brain.ts` walkToPlace) is the reference: plan, and on `no-portal` walk to
+ * the near point of the first shut door on the route, press, then re-plan.
+ */
+
+type RouteArena = ReturnType<typeof loadArena>;
+
+let routeArena: RouteArena | undefined;
+const routeCache = createNavCache();
+
+/** The arena footprint, loaded once for the two route cases. */
+function footprint(): { arena: RouteArena; graph: SceneGraph } {
+  routeArena ??= loadArena();
+  const graph = routeArena.sceneGraph;
+  if (!graph) throw new Error("no scene graph");
+  return { arena: routeArena, graph };
+}
+
+/** The manifest view with the leaves the actor has seen opened. */
+function livePathView(actor: LiveClient) {
+  const { arena } = footprint();
+  return {
+    aabbs: arena.view.aabbs,
+    doors: arena.view.doors.map((door) => ({ ...door, open: actor.doors.get(door.id) ?? door.open })),
+    pawnRadius: arena.view.pawnRadius,
+    pawnHeight: arena.view.pawnHeight,
+  };
+}
+
+/** Open when the live map says so, `locked` for a locked leaf, else shut-unlocked. */
+function gateFor(actor: LiveClient): (portal: ScenePortal) => Gate {
+  const { arena } = footprint();
+  const rows = new Map(arena.view.doors.map((door) => [door.id, door]));
+  return (portal) => {
+    const id = portal.door ?? portal.id;
+    if (actor.doors.get(id) === true) return "open";
+    const row = rows.get(id);
+    if (!row) return "open";
+    return row.locked === true ? "locked" : "closed-unlocked";
+  };
+}
+
+function pressUse(actor: LiveClient, doorId: string, deadline: number): Promise<boolean> {
+  const end = Math.min(deadline, Date.now() + 1_200);
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (actor.ws.readyState === WebSocket.OPEN) actor.ws.send(JSON.stringify(useFrame(actor.seq++)));
+      if (actor.doors.get(doorId) === true) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() > end) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 150);
+  });
+}
+
+/** Press `use` at the near point; the east door's near point needs a closer step. */
+async function openDoor(actor: LiveClient, welcome: Welcome, doorId: string, deadline: number): Promise<void> {
+  if (await pressUse(actor, doorId, deadline)) return;
+  const { arena } = footprint();
+  const door = arena.view.doors.find((row) => row.id === doorId);
+  const pose = actor.poses.get(welcome.ownedEntityId);
+  if (door && pose) {
+    const dx = door.position[0] - pose.x;
+    const dz = door.position[2] - pose.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const end = Math.min(deadline, Date.now() + 300);
+    while (Date.now() < end) {
+      if (actor.ws.readyState === WebSocket.OPEN) {
+        actor.ws.send(JSON.stringify({
+          v: 1, type: "input", seq: actor.seq++, moveX: dx / len, moveZ: dz / len,
+          yaw: Math.atan2(dx, dz), buttons: 0, entity: welcome.ownedEntityId,
+        }));
+      }
+      await delay(50);
+    }
+  }
+  if (await pressUse(actor, doorId, deadline)) return;
+  throw new Error(`door ${doorId} did not open (open=${actor.doors.get(doorId)})`);
+}
+
+/** Follow a planned polyline; the steer loop's sidestep unsticks a door frame. */
+async function followPath(
+  actor: LiveClient,
+  welcome: Welcome,
+  points: ReadonlyArray<readonly [number, number, number]>,
+  deadline: number,
+  done: () => boolean,
+): Promise<void> {
+  let index = 0;
+  let nudge = 0;
+  let stillSince = Date.now();
+  let stillAt = actor.poses.get(welcome.ownedEntityId);
+  while (Date.now() < deadline) {
+    if (done()) return;
+    const pose = actor.poses.get(welcome.ownedEntityId);
+    if (!pose) {
+      await delay(50);
+      continue;
+    }
+    while (index < points.length - 1 &&
+      Math.hypot(pose.x - points[index]![0], pose.z - points[index]![2]) < 0.45) index += 1;
+    // A waypoint leg (the door's near point) ends here; the pickup leg keeps
+    // walking until the host's `gone` frame lands.
+    if (index === points.length - 1 &&
+      Math.hypot(pose.x - points[index]![0], pose.z - points[index]![2]) < 0.45) return;
+    if (stillAt && Math.hypot(pose.x - stillAt.x, pose.z - stillAt.z) > 0.15) {
+      stillAt = pose;
+      stillSince = Date.now();
+      nudge = 0;
+    } else if (Date.now() - stillSince > 500) {
+      nudge = nudge > 0 ? -0.85 : 0.85;
+      stillSince = Date.now();
+    }
+    const target = points[index]!;
+    const dx = target[0] - pose.x;
+    const dz = target[2] - pose.z;
+    const len = Math.hypot(dx, dz) || 1;
+    let moveX = dx / len - (dz / len) * nudge;
+    let moveZ = dz / len + (dx / len) * nudge;
+    const scale = Math.hypot(moveX, moveZ) || 1;
+    moveX /= scale;
+    moveZ /= scale;
+    if (actor.ws.readyState === WebSocket.OPEN) {
+      actor.ws.send(JSON.stringify({
+        v: 1, type: "input", seq: actor.seq++, moveX, moveZ,
+        yaw: Math.atan2(moveX, moveZ), buttons: 0, entity: welcome.ownedEntityId,
+      }));
+    }
+    await delay(50);
+  }
+  throw new Error(`walk stalled at point ${index}/${points.length} (${JSON.stringify(actor.poses.get(welcome.ownedEntityId))})`);
+}
+
+/**
+ * Plan and walk to a pickup, opening at most one shut door on the way.
+ * @post the pickup's `gone` frame reaches the actor, or an Error names the stall.
+ */
+async function routeTo(actor: LiveClient, welcome: Welcome, targetId: string, deadlineMs: number): Promise<void> {
+  const { arena, graph } = footprint();
+  const target = arena.view.pickups.find((row) => row.id === targetId);
+  if (!target) throw new Error(`no pickup ${targetId}`);
+  const to = { x: (target.minX + target.maxX) / 2, y: 0, z: (target.minZ + target.maxZ) / 2 };
+  const deadline = Date.now() + deadlineMs;
+  const gone = () => actor.gone.some((frame) => frame.id === targetId);
+  const landed = () => {
+    if (gone()) {
+      console.log(`route ${targetId} pickup gone`);
+      return true;
+    }
+    return false;
+  };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (landed()) return;
+    const pose = actor.poses.get(welcome.ownedEntityId);
+    if (!pose) {
+      await delay(50);
+      continue;
+    }
+    const gate = gateFor(actor);
+    const opts = { view: livePathView(actor), regions: arena.regions, cache: routeCache };
+    const plan = planPath(graph, pose, to, gate, opts);
+    if (plan.ok) {
+      console.log(`route ${targetId} attempt ${attempt} points=${plan.points.length} from ${JSON.stringify(pose)}`);
+      for (const point of plan.points) console.log(`    ${point.map((value) => Number(value).toFixed(2)).join(",")}`);
+      await followPath(actor, welcome, plan.points, deadline, gone);
+      // `planPath` snaps the last point to a free cell; the pickup fires only on
+      // capsule overlap, so push the last 1 m at the crate itself.
+      const near = actor.poses.get(welcome.ownedEntityId);
+      if (!gone() && near) {
+        await followPath(actor, welcome, [[near.x, near.y, near.z], [to.x, 0, to.z]],
+          Math.min(deadline, Date.now() + 3_000), gone);
+      }
+      if (landed()) return;
+      continue;
+    }
+    if (plan.reason !== "no-portal") throw new Error(`no path to ${targetId}: ${plan.reason}`);
+    // A shut leaf is on the route: walk to its near point, press, then re-plan.
+    const targetPlace = placeAt(graph, to.x, 0, to.z).id;
+    const route = planRoute(graph, pose, targetPlace, gate);
+    if (!route.ok) throw new Error(`no route to ${targetPlace}: ${route.reason}`);
+    const here = placeAt(graph, pose.x, pose.y, pose.z).id;
+    const step = route.steps.find((row) => row.portal.kind === "door" && gate(row.portal) !== "open");
+    if (!step) throw new Error(`no shut door on the ${targetPlace} route`);
+    const near = step.from === here ? step.enter : step.exit;
+    const doorId = step.portal.door ?? step.portal.id;
+    const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, opts);
+    if (!toDoor.ok) throw new Error(`no path to ${doorId}: ${toDoor.reason}`);
+    console.log(`route ${targetId}: door ${doorId} near ${near.map((value) => Number(value).toFixed(2)).join(",")} points=${toDoor.points.length}`);
+    await followPath(actor, welcome, toDoor.points, deadline, gone);
+    await openDoor(actor, welcome, doorId, deadline);
+    // Cross the threshold before re-planning: `planPath` from the near side of a
+    // west-lobe hall picked a doubled-back leg (273b-route.log, attempt 1).
+    const crossed = actor.poses.get(welcome.ownedEntityId);
+    if (crossed) {
+      await followPath(actor, welcome, [
+        [crossed.x, crossed.y, crossed.z],
+        [step.exit[0], step.exit[1], step.exit[2]],
+      ], deadline, gone);
+    }
+  }
+  throw new Error(`route to ${targetId} stalled at ${JSON.stringify(actor.poses.get(welcome.ownedEntityId))}`);
+}
+
 function loadGlb(name: string): Promise<{ scene: THREE.Object3D }> {
   const selfHost = globalThis as { self?: unknown; createImageBitmap?: (blob: Blob) => Promise<unknown> };
   selfHost.self ??= globalThis;
@@ -611,51 +838,6 @@ function loadGlb(name: string): Promise<{ scene: THREE.Object3D }> {
       (err) => reject(err instanceof Error ? err : new Error(String(err))),
     );
   });
-}
-
-type StairBox = { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
-
-/** West-advancing treads whose top step is the one under the weapon. */
-function westStairToward(
-  weapon: { minX: number; maxX: number; minZ: number; maxZ: number },
-  buildings: readonly { id: string; model: string }[],
-  aabbs: readonly { source?: string; minX: number; maxX: number; minY?: number; maxY?: number; minZ: number; maxZ: number }[],
-): StairBox[] {
-  const stepIds = new Set(
-    buildings.filter((building) => building.model.endsWith("/step.glb")).map((building) => `${building.id}-box`),
-  );
-  const steps: StairBox[] = [];
-  for (const box of aabbs) {
-    if (!box.source || !stepIds.has(box.source)) continue;
-    if (typeof box.minY !== "number" || typeof box.maxY !== "number") continue;
-    steps.push({ minX: box.minX, maxX: box.maxX, minY: box.minY, maxY: box.maxY, minZ: box.minZ, maxZ: box.maxZ });
-  }
-  const overlapsZ = (a: StairBox, b: StairBox) => a.maxZ > b.minZ && b.maxZ > a.minZ;
-  const ground = steps.filter((step) => step.minY <= 1e-6 && step.maxY > 0 && step.maxY <= STEP_HEIGHT);
-  const cx = (weapon.minX + weapon.maxX) / 2;
-  const cz = (weapon.minZ + weapon.maxZ) / 2;
-  let best: StairBox[] = [];
-  for (const start of ground) {
-    const run = [start];
-    let current = start;
-    for (;;) {
-      const next = steps.find((step) =>
-        !run.includes(step)
-        && step.maxX <= current.minX + 0.05
-        && step.maxX > current.minX - 0.5
-        && overlapsZ(step, current)
-        && step.maxY - current.maxY > 1e-6
-        && step.maxY - current.maxY <= STEP_HEIGHT + 1e-6);
-      if (!next) break;
-      run.push(next);
-      current = next;
-    }
-    const top = run[run.length - 1];
-    if (!top) continue;
-    const under = cx >= top.minX - 1 && cx <= top.maxX + 1 && cz >= top.minZ - 1 && cz <= top.maxZ + 1;
-    if (under && run.length > best.length) best = run;
-  }
-  return best;
 }
 
 test("one client takes alien-weapon-1 and the other sees it gone", { timeout: 40_000 }, async () => {
@@ -702,8 +884,6 @@ test("one client takes alien-weapon-1 and the other sees it gone", { timeout: 40
     }
     await waitFor(2000, () => a.poses.get(aw.ownedEntityId));
     await delay(200);
-    const start = a.poses.get(aw.ownedEntityId);
-    assert.ok(start);
     const before = [...a.entities].sort((left, right) => left - right);
     assert.ok(before.length > 0);
 
@@ -725,48 +905,9 @@ test("one client takes alien-weapon-1 and the other sees it gone", { timeout: 40
       }));
     }
 
-    const stairs = westStairToward(weapon, view.buildings ?? [], view.aabbs ?? []);
-    assert.ok(stairs.length >= 2, "no west stair reaches the weapon");
-    const first = stairs[0]!;
-    const top = stairs[stairs.length - 1]!;
-    const centerZ = (first.minZ + first.maxZ) / 2;
-    const goals = [
-      { x: start.x, z: centerZ },
-      { x: first.maxX + 0.9, z: centerZ },
-      { x: (top.minX + top.maxX) / 2, z: centerZ },
-      { x: (weapon.minX + weapon.maxX) / 2, z: (weapon.minZ + weapon.maxZ) / 2 },
-    ];
-    const deadline = Date.now() + 15000;
-    let seq = 1;
-    let goal = 0;
-    while (Date.now() < deadline) {
-      const takenA = a.gone.some((frame) => frame.id === "alien-weapon-1");
-      const takenB = b.gone.some((frame) => frame.id === "alien-weapon-1");
-      if (takenA && takenB) break;
-      const pose = a.poses.get(aw.ownedEntityId);
-      if (pose && a.ws.readyState === WebSocket.OPEN) {
-        while (goal < goals.length - 1 && Math.hypot(pose.x - goals[goal]!.x, pose.z - goals[goal]!.z) < 0.45) goal += 1;
-        const target = goals[goal]!;
-        const dx = target.x - pose.x;
-        const dz = target.z - pose.z;
-        const len = Math.hypot(dx, dz) || 1;
-        a.ws.send(JSON.stringify({
-          v: 1,
-          type: "input",
-          seq: seq++,
-          moveX: dx / len,
-          moveZ: dz / len,
-          yaw: Math.atan2(dx, dz),
-          buttons: 0,
-          entity: aw.ownedEntityId,
-        }));
-      }
-      await delay(50);
-    }
-    const pose = a.poses.get(aw.ownedEntityId);
-    const aim = goals[goals.length - 1]!;
-    const dist = pose ? Math.hypot(pose.x - aim.x, pose.z - aim.z) : Number.NaN;
-    const where = `pose ${JSON.stringify(pose)} goal ${goal} dist ${dist.toFixed(3)}`;
+    // 273b: the weapon is in the pad's own place; walk the plan the host would.
+    await routeTo(a, aw, "alien-weapon-1", 25_000);
+    const where = `pose ${JSON.stringify(a.poses.get(aw.ownedEntityId))}`;
     const goneA = a.gone.find((frame) => frame.id === "alien-weapon-1");
     const goneB = b.gone.find((frame) => frame.id === "alien-weapon-1");
     assert.ok(goneA, `A did not see the weapon vanish ${where}`);
@@ -805,7 +946,7 @@ test("one client takes alien-weapon-1 and the other sees it gone", { timeout: 40
   }
 });
 
-test("two tabs see a full pawn clear a health crate and a second crate", { timeout: 45_000 }, async () => {
+test("two tabs see a full pawn clear a health crate and a second crate", { timeout: 60_000 }, async () => {
   const host = await startArenaServer(0, true);
   const open: WebSocket[] = [];
   try {
@@ -841,60 +982,10 @@ test("two tabs see a full pawn clear a health crate and a second crate", { timeo
     assert.equal(aw.pickups.includes("cover-crate-2-1"), true);
     await waitFor(2000, () => a.poses.get(aw.ownedEntityId));
 
-    let seq = 1;
-    let nudge = 0;
-    let stillSince = Date.now();
-    let stillAt = a.poses.get(aw.ownedEntityId);
-    async function steer(id: string, target: { x: number; z: number }) {
-      const deadline = Date.now() + 12_000;
-      while (Date.now() < deadline) {
-        if (a.gone.some((frame) => frame.id === id) && b!.gone.some((frame) => frame.id === id)) return;
-        const pose = a.poses.get(aw.ownedEntityId);
-        if (pose && stillAt && Math.hypot(pose.x - stillAt.x, pose.z - stillAt.z) > 0.15) {
-          stillAt = pose;
-          stillSince = Date.now();
-          nudge = 0;
-        } else if (Date.now() - stillSince > 500) {
-          nudge = nudge > 0 ? -0.85 : 0.85;
-          stillSince = Date.now();
-        }
-        if (pose && a.ws.readyState === WebSocket.OPEN) {
-          const dx = target.x - pose.x;
-          const dz = target.z - pose.z;
-          const len = Math.hypot(dx, dz) || 1;
-          const fx = dx / len;
-          const fz = dz / len;
-          let moveX = fx - fz * nudge;
-          let moveZ = fz + fx * nudge;
-          const scale = Math.hypot(moveX, moveZ) || 1;
-          moveX /= scale;
-          moveZ /= scale;
-          a.ws.send(JSON.stringify({
-            v: 1,
-            type: "input",
-            seq: seq++,
-            moveX,
-            moveZ,
-            yaw: Math.atan2(moveX, moveZ),
-            buttons: 0,
-            entity: aw.ownedEntityId,
-          }));
-        }
-        await delay(50);
-      }
-      const pose = a.poses.get(aw.ownedEntityId);
-      const dist = pose ? Math.hypot(pose.x - target.x, pose.z - target.z) : Number.NaN;
-      assert.fail(`${id} still there at ${JSON.stringify(pose)} dist ${dist.toFixed(3)}`);
-    }
-
-    await steer("cover-crate-2-6-1", {
-      x: (health.minX + health.maxX) / 2,
-      z: (health.minZ + health.maxZ) / 2,
-    });
-    await steer("cover-crate-2-1", {
-      x: (ammo.minX + ammo.maxX) / 2,
-      z: (ammo.minZ + ammo.maxZ) / 2,
-    });
+    // 273b: the crates are `outside`; the hall's only exits are shut doors, so
+    // walk the plan, press the door the route names, and re-plan.
+    await routeTo(a, aw, "cover-crate-2-6-1", 25_000);
+    await routeTo(a, aw, "cover-crate-2-1", 25_000);
     assert.equal(typeof a.gone.find((frame) => frame.id === "cover-crate-2-6-1")?.id, "string");
     assert.deepEqual(b.gone.find((frame) => frame.id === "cover-crate-2-1"), {
       t: "pickup",

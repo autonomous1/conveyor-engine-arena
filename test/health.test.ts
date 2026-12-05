@@ -428,7 +428,11 @@ test("two clients: a kill stops movement and respawn returns full health on a sp
     assert.notEqual(aw.ownedEntityId, bw.ownedEntityId);
     await waitFor(2000, () => (a!.poses.has(aw.ownedEntityId) && b!.poses.has(bw.ownedEntityId) ? true : undefined));
     const origin = b.poses.get(bw.ownedEntityId)!;
-    await holdMove(b.ws, bw.ownedEntityId, 0, 1, 0, 700);
+    // The pads sit 1.07 m south of `brutalist-building-1-cbake-wall-25` (z 30.62),
+    // so a +Z wish stops at 0.67 m at radius 0.40 and never clears the 1.2 m gate.
+    // Walk south-east into the open pad row, stopping once the pawn has left it.
+    await holdMove(b.ws, bw.ownedEntityId, 1, -1, 0, 1_500, () =>
+      poseDistance(b.poses.get(bw.ownedEntityId) ?? origin, origin) >= 1.8);
     await holdMove(b.ws, bw.ownedEntityId, 0, 0, 0, 200);
     const walked = b.poses.get(bw.ownedEntityId)!;
     assert.ok(poseDistance(walked, origin) > 1.2, `never left spawn (${poseDistance(walked, origin).toFixed(2)})`);
@@ -746,7 +750,15 @@ function nearestSpawn(pose: { x: number; z: number }, spawns: Array<{ x: number;
 
 const inputSeq = new WeakMap<WebSocket, number>();
 
-function holdMove(ws: WebSocket, entity: number, moveX: number, moveZ: number, yaw: number, ms: number): Promise<void> {
+function holdMove(
+  ws: WebSocket,
+  entity: number,
+  moveX: number,
+  moveZ: number,
+  yaw: number,
+  ms: number,
+  until?: () => boolean,
+): Promise<void> {
   const started = Date.now();
   // The gateway drops seq <= the last one it accepted. A later hold has to continue.
   let seq = inputSeq.get(ws) ?? 1;
@@ -755,7 +767,7 @@ function holdMove(ws: WebSocket, entity: number, moveX: number, moveZ: number, y
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ v: 1, type: "input", seq: seq++, moveX, moveZ, yaw, buttons: 0, entity }));
       }
-      if (Date.now() - started >= ms) {
+      if (Date.now() - started >= ms || until?.() === true) {
         clearInterval(timer);
         inputSeq.set(ws, seq);
         resolve();
