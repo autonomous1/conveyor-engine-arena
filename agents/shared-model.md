@@ -6,7 +6,7 @@ shared state model plus the cross-layer contract (§13). The flow (§1–§10) i
 that names `shared-kb` §13 still means this §13.
 `agents/shared-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ ef07fea.*
+*Last verified: 2026-12-05 @ a5d6c6b.*
 
 ## 11. Invariant index
 

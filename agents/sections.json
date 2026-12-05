@@ -2,6 +2,13 @@
   "v": 1,
   "generated": "tables from packages/modev/data/*-model.yaml; validated by packages/modev/validate.mjs",
   "budgetLines": 312,
+  "views": [
+    { "id": "context", "title": "Context & scope", "file": "agents/KB-CONTEXT.md" },
+    { "id": "deployment", "title": "Deployment", "file": "agents/KB-DEPLOYMENT.md" },
+    { "id": "quality", "title": "Quality requirements", "file": "agents/KB-QUALITY.md" },
+    { "id": "glossary", "title": "Glossary", "file": "agents/KB-GLOSSARY.md" },
+    { "id": "risks", "title": "Risks and technical debt", "file": "agents/KB-RISKS.md" }
+  ],
   "layers": {
     "host": {
       "files": {

@@ -10,7 +10,7 @@ described. The client's state model (§13) is the model half,
 Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 16 agents (`loadArena()`); 630 tests at that commit; 757 on 2026-11-21 (755 pass, 2 skipped). Target frame is 16.7 ms at 60 Hz.
 
-*Last verified: 2026-12-05 @ e6e354f.*
+*Last verified: 2026-12-05 @ a5d6c6b.*
 
 ## 1. Boot and composition
 
@@ -25,6 +25,19 @@ Construction order matters: HUD and audio must exist before the first snapshot
 can call `onStatus`/`play`; the scene must exist before `renderSnapshot()` sizes
 the pawn layer. The entry points run once per page; there is no re-boot path. The containers
 this boot creates, with their keys and lifetimes, are §13.
+
+**State: boot to ready (`client §1`).**
+
+```mermaid
+stateDiagram-v2
+  [*] --> Boot: page entry
+  Boot --> Loading: /arena.json
+  Loading --> Scene: manifest + game files
+  Scene --> Ready: input, HUD, audio, net
+  Ready --> Ready: RAF frame (60 Hz)
+  Ready --> Fault: drawFrame throws
+  Fault --> Ready: report + resync
+```
 
 ## 2. The frame loop
 

@@ -25,7 +25,7 @@ If the next action belongs to another agent, name it so the operator can route i
 **Read order for every task (hard stop)**
 1. The task file the user named — only once.
 2. This `agents/AGENTS.md` — already injected; do not re-read.
-3. The KB sections named in the task's **Knowledge base** slot (only those sections; the KB is the map, not a field dump). Query them: `node packages/modev/cli.mjs query section <host|shared|client|file> <§N>`. `host-kb.md`/`shared-kb.md`/`client-kb.md` are indexes of their split (not a missing section); `bot-kb.md` is a full KB. If the slot is missing or names no section, stop.
+3. The KB sections named in the task's **Knowledge base** slot (only those sections; the KB is the map, not a field dump). Query them: `node packages/modev/cli.mjs query section <host|shared|client|file> <§N>`. `host-kb.md`/`shared-kb.md`/`client-kb.md` are indexes of their split (not a missing section); `bot-kb.md` is a full KB. If the slot is missing or names no section, start at `agents/KB-INDEX.md` (the entry map) and take the layer half it links; do not read a whole KB.
 4. The task’s **Files table** paths (and only the line ranges / symbols it names).
 5. **Symbol lookup:** `node packages/modev/cli.mjs query symbol <exact name>`, then open the source file it names. Never read `agents/codemap.md`.
 
@@ -48,6 +48,7 @@ A task or run cites the report it builds on (Architecture note or Files table). 
 - **Symbol:** `node packages/modev/cli.mjs query symbol <exact name>` → `file:line`, signature, doc line, tags, calls, used-by. Open that source file and verify: the source is the truth, the codemap is the index.
 - **Module:** `query file <path>` → imports, packages, used-by, and the symbol list.
 - **KB section:** `query section <layer|file> <§N>` → exactly that section (`entity <Name>` stitches the §13.6 row).
+- **Entry map:** `agents/KB-INDEX.md` is the one-page map — every layer half and view with its line budget; start there when no section is named.
 - **Discovery** (no task, no Files table): the first search is `find <text>` (unknown name) or `query symbol <name>` (known name); open the file the query names. `rg` follows and is scoped to that file or directory; it is right for call sites, function-locals, `test/` and `packages/` (not in the codemap). A repo-wide `rg --include` sweep is the last resort — say what the query missed.
 - `rg` stays for what the codemap does not index: call sites inside a function, function-locals, and the text of a file you are about to edit.
 - Never open `agents/codemap.md` as a document — not at an offset, not scrolling, not for context. If the CLI is unavailable, make one exact `rg` in `codemap.md`, open the source it names, and say so in the report.

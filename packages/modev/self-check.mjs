@@ -18,6 +18,7 @@ const { loadModels } = await import(path.join(here, "lib/model-checks.mjs"));
 const { renderMatrix } = await import(path.join(here, "generate.mjs"));
 const k2trace = await import(path.join(here, "lints", "kb-trace.mjs"));
 const k2matrix = await import(path.join(here, "lints", "kb-matrix.mjs"));
+const kbIndex = await import(path.join(here, "lints", "kb-index.mjs"));
 
 const KBS = {
   "host-kb.md": "# Host knowledge base — index\n\nSee `agents/host-flow.md` §1 and `agents/host-model.md` §13.\n",
@@ -97,4 +98,57 @@ writeFileSync(path.join(k2stale, "agents/KB-TRACE.md"), "not the matrix\n");
 assert.deepEqual(k2counts(k2stale), { "kb-trace": 0, "kb-matrix": 1 }, "k2 matrix fixture");
 for (const root of [k2, k2bad, k2stale]) rmSync(root, { recursive: true, force: true });
 
-console.log("modev: self-check passed — 8 fixtures, one finding per failure mode");
+// The entry-map lint needs a registry, the index, and the files it budgets.
+function k3Fixture({ budget = 1, description = "the layer", includeView = true } = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "modev-k3-"));
+  mkdirSync(path.join(root, "agents"));
+  writeFileSync(
+    path.join(root, "agents/sections.json"),
+    JSON.stringify({
+      v: 1,
+      budgetLines: 312,
+      views: [{ id: "context", title: "Context & scope", file: "agents/KB-CONTEXT.md" }],
+      layers: { host: { files: { flow: "agents/host-flow.md", model: "agents/host-model.md" }, sections: [] } },
+    }),
+  );
+  for (const file of ["host-flow.md", "host-model.md", "KB-CONTEXT.md"]) writeFileSync(path.join(root, "agents", file), "x\n");
+  const rows = [
+    `| host | [host-flow.md](host-flow.md) | ${budget} | ${description} |`,
+    "| host | [host-model.md](host-model.md) | 1 | the model |",
+  ];
+  if (includeView) rows.push("| view | [KB-CONTEXT.md](KB-CONTEXT.md) | 1 | the view |");
+  writeFileSync(
+    path.join(root, "agents/KB-INDEX.md"),
+    [
+      "# Entry map",
+      "",
+      "> summary",
+      "",
+      "| Layer | File | Lines | What it is |",
+      "|---|---|---|---|",
+      ...rows,
+      "",
+      "## Task recipes",
+      "### Adding a state field",
+      "Read shared §13.",
+      "### Adding a wire frame",
+      "Read shared §2.",
+      "### Adding a bot goal",
+      "Read bot §3.",
+      "",
+    ].join("\n"),
+  );
+  return root;
+}
+
+const k3 = k3Fixture();
+assert.deepEqual({ "kb-index": kbIndex.run(k3).length }, { "kb-index": 0 }, "k3 clean fixture");
+const k3budget = k3Fixture({ budget: 99 });
+assert.deepEqual({ "kb-index": kbIndex.run(k3budget).length }, { "kb-index": 1 }, "k3 budget fixture");
+const k3desc = k3Fixture({ description: "" });
+assert.deepEqual({ "kb-index": kbIndex.run(k3desc).length }, { "kb-index": 1 }, "k3 description fixture");
+const k3missing = k3Fixture({ includeView: false });
+assert.deepEqual({ "kb-index": kbIndex.run(k3missing).length }, { "kb-index": 1 }, "k3 missing view fixture");
+for (const root of [k3, k3budget, k3desc, k3missing]) rmSync(root, { recursive: true, force: true });
+
+console.log("modev: self-check passed — 12 fixtures, one finding per failure mode");

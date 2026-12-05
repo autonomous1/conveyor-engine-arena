@@ -68,7 +68,7 @@ order.
 
 | id | Fails when | Authority |
 |---|---|---|
-| `kb-length` | a KB half is longer than 78% of the read window | `agents/model-developer-role.md` "The 78% rule" |
+| `kb-length` | a KB file (layer half, view, index or matrix) is longer than 78% of the read window | `agents/model-developer-role.md` "The 78% rule" |
 | `kb-section-refs` | a `host`/`client`/`shared` § reference names no section in that layer, or two files declare it | the KB files themselves |
 | `kb-count-claims` | a prose "N \`always\` gates" disagrees with `test/scopes.json` | `test/scopes.json` |
 | `kb-schema` | a record in the four `data/*-model.yaml` files does not match `schema/schema.json`, or its ID names the wrong section | the schema |
@@ -76,6 +76,7 @@ order.
 | `kb-registry` | `agents/sections.json` misses a heading, declares an absent one, or duplicates a number | the registry |
 | `kb-generated` | the generated tables in the four model files differ from their YAML | the generator |
 | `kb-matrix` | `agents/KB-TRACE.md` differs from the regenerated matrix | the generator |
+| `kb-index` | the entry map misses a layer file or view, a budget differs from the file's line count, a description is empty, or a recipe names no section | `agents/sections.json`, the KB files |
 | `kb-verified` | a KB content file has no `Last verified` anchor, or it is older than 120 days | the marker line |
 
 `kb-length` reads the window from `READ_WINDOW_LINES` in `lints/kb-length.mjs`
@@ -105,6 +106,21 @@ data path is the package's for the arena: the four YAMLs are `data/`, and whethe
 each host repo keeps its own `agents/model/*.yaml` remains the K2 data-home
 question.
 
+## The entry map and the views (K3)
+
+`agents/KB-INDEX.md` is the one-page entry map: the two halves of each layer and
+the five cross-layer views, each linked with a one-line description and its
+**current line count**. The views are hand-written files registered in
+`sections.json.views` — `KB-CONTEXT` (boundaries/trust), `KB-DEPLOYMENT`
+(processes/ports), `KB-QUALITY` (the numbers, source-linked), `KB-GLOSSARY` (the
+ubiquitous language) and `KB-RISKS` (the folded §14 gaps and debt). The Mermaid
+diagrams — a C4-ish context, a deployment, four state diagrams and five
+sequences — live in the owning sections as text; nothing renders them here.
+
+`kb-index` fails when the map is incomplete, a budget is not the file's current
+line count, or a task recipe names no section. `kb-length` and `kb-verified`
+cover `KB-*.md`; the generated `KB-TRACE.md` is length-checked, not anchored.
+
 ## Tests
 
 `test/cli.test.mjs` runs against `test/fixtures/` — a miniature codemap and KB
@@ -123,8 +139,12 @@ pre-split section numbers.
 `D#`, a tag mismatch and a stale matrix are each one finding; `trace <ID>` exits 1
 on a miss and prints the row on a hit.
 
+`test/views.test.mjs` pins the entry map: the clean repo, a wrong budget, a
+missing view link and a recipe without a section are each one finding; the
+views/index are covered by the length and anchor lints.
+
 `self-check.mjs` proves the lints one failure mode at a time on throwaway
-fixtures (eight fixtures). `npm run verify` runs the lints, the self-check and the
+fixtures (twelve fixtures). `npm run verify` runs the lints, the self-check and the
 tests; CI runs `npm run modev:check` before `npm test`.
 
 ## Not built

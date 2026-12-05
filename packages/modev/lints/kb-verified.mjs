@@ -15,7 +15,12 @@ const MARKER = /\*Last verified: (\d{4})-(\d{2})-(\d{2}) @ ([0-9a-f]{7,40})\.\*/
 export function run(root) {
   const dir = path.join(root, "agents");
   const files = readdirSync(dir)
-    .filter((file) => /^(host|shared|client)-(?:flow|model)\.md$/.test(file) || file === "bot-kb.md")
+    .filter(
+      (file) =>
+        /^(host|shared|client)-(?:flow|model)\.md$/.test(file) ||
+        file === "bot-kb.md" ||
+        (/^KB-.*\.md$/.test(file) && file !== "KB-TRACE.md"),
+    )
     .sort();
   const findings = [];
   const now = Date.now();

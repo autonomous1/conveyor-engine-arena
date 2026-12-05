@@ -616,3 +616,28 @@ gate).
 explicit none, never a blank; do not invent a `D#` or a test; the matrix is a
 report, not a KB section (no § number, not in the registry); `test/kb-symbols.test.ts`
 is the coder's.
+
+## D27 — The entry map and the five views are checked (2026-12-05)
+
+`agents/KB-INDEX.md` is the one-page entry map: one H1, one blockquote summary,
+the layer halves and the five views linked with a one-line description and the
+file's **current** line count, the supporting files and three task recipes. The
+five views — context, deployment, quality, glossary, risks — are hand-written
+cross-layer files registered in `sections.json.views` (not a sectioned layer: no
+§ numbers, no YAML rows), each ≤312 lines and anchored at the pass's commit. The
+Mermaid diagrams live in the owning sections as text: a C4-ish context, a
+deployment, four state diagrams and five sequences. `kb-index` fails a missing
+link, a wrong budget, a missing description or a recipe with no §; `kb-length`
+and `kb-verified` cover `KB-*.md` (the generated `KB-TRACE.md` is length-checked
+only).
+
+**Why:** the 2026-12-05 representation review found no entry map (the per-layer
+`*-kb.md` stubs are indexes), roughly 60% of arc42 missing, the risks buried in
+the §14 quirks lists and zero diagrams; a reader arriving without a named section
+guesses which file to open first. The views are source-linked summaries, not
+copies: a budget change moves the owning section and the entry map follows.
+
+**In practice:** update the index's line budgets in the same KB pass
+(`kb-index` fails otherwise); a view links, never copies, a reference row; a
+diagram is text, not a rendered artifact; the index is a map, not a section (no §
+number, not in the registry); the three recipes are the only procedural content.

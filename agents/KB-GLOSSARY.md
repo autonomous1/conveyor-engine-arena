@@ -1,0 +1,29 @@
+# Glossary
+
+> The ubiquitous language of the arena. A term here means the same thing in every
+> layer; the source section is the authority.
+
+*Last verified: 2026-12-05 @ a5d6c6b.*
+
+| Term | Definition | Source | Aliases |
+|---|---|---|---|
+| snapshot | The host→client state tree for one tick, rebuilt by `revive`/`asSnapshot` | `shared §13.1` | state frame, replication envelope |
+| frame | A client→host protocol message parsed by `parseArenaFrame`; the browser's RAF callback is a *presentation frame* | `shared §2` | wire frame |
+| tick | One 50 ms host update; the per-tick order is the contract | `host §2` | host step |
+| claim | A host-mediated key ownership row with an owner and a TTL; the host is the arbiter | `host §13.2` | claim row, goal key |
+| pawn | An entity the host moves; a player or bot controls one through a seat | `shared §13.6` | entity |
+| seat | A connected player/bot slot on the host; the bot token opens one `qa` seat | `host §13.3` | client seat |
+| place | A named scene-graph location the planner routes to | `shared §13.2` | place id |
+| portal | A scene-graph connection between places; a door is the common portal | `shared §13.2` | door portal |
+| region | A baked nav region inside a place; routes and the follower use it | `shared §13.4` | nav region |
+| interest radius | The per-session range the host replicates and snapshots | `host §13.3` | interest |
+| envelope | The outer committed/replicated state the host and client exchange | `host §10` | replication envelope |
+| cab | An elevator car with riders, stops and a room leaf | `shared §13.6` | elevator car |
+| blocker | The live kernel obstacle a door parks while open | `host §5` | door blocker |
+| bake | The offline scene compile (blueprint-scene) that produces placements, bounds and spawn points | `shared §13.2` | scene bake |
+| live | A run against the operator's running host, as opposed to an offline test | `bot §6` | live run, trial |
+| pinned | A single-source test pair recorded in the §11 table | `shared §11` | test pin |
+| leak | A resource (seat, timer, body, listener) that outlives the session that made it | `host §13.5` | session leak |
+
+Term drift is a finding: if a section renames a term, this table is updated in the
+same pass and the `kb-index`/`kb-section-refs` lints keep the links honest.

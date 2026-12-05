@@ -15,7 +15,7 @@ Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 `floorIndexFor` rebuild 0.89 ms, `DoorBlockers.sync` 33 µs, `hasLineOfSight`
 3.8 µs, F1–F10/H1–H11) are cited, not re-derived.
 
-*Last verified: 2026-11-21 @ c2d823c.*
+*Last verified: 2026-12-05 @ a5d6c6b.*
 
 ## 1. Layer map
 
@@ -54,6 +54,47 @@ Parser shape: each arena frame is JSON-parsed once, then a per-`t` parser
 vectors/follow numbers, and scene/regions hashes are checked; `welcome.ammo`
 silently coerces `1e999` to 0 (`parseWelcomeExtras`). Unknown `t`,
 kernel messages, and bad JSON return `undefined`.
+
+**State: a grenade body (`shared §2`; the body lives at most 4 s).**
+
+```mermaid
+stateDiagram-v2
+  [*] --> Flight: throw
+  Flight --> Land: stepGrenade hit
+  Land --> Blast: fuse
+  Blast --> [*]
+```
+
+**Sequence: fire and hit (`shared §2`).**
+
+```mermaid
+sequenceDiagram
+  participant C as client
+  participant H as host
+  participant G as fire gate
+  participant T as traceIndexed
+  C->>H: fire {seq, dir}
+  H->>G: admitFire
+  G->>T: trace
+  T-->>H: hit pawn / miss
+  H-->>C: health / fire-debug
+```
+
+**Sequence: throw and sweep (`shared §2`).**
+
+```mermaid
+sequenceDiagram
+  participant C as client
+  participant H as host
+  participant G as grenade gate
+  participant B as bodies
+  C->>H: grenade {seq, dir}
+  H->>G: admitGrenade
+  G->>B: throwAs
+  B->>B: stepGrenade (sweepSegment)
+  B-->>H: blast row
+  H-->>C: grenade pose / effect
+```
 
 ## 3. Data model
 

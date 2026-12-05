@@ -137,15 +137,24 @@ designer), tasks flow the other (designer → user → executor).
   `packages/modev/generate.mjs`. Every row carries a stable `KB-<layer>-<§>-<n>` ID
   and the four trace links — test, tag, decision, verified (D26). `agents/KB-TRACE.md`
   is the generated matrix (invariant rows, summary, code-tag gaps); `modev trace <ID>`
-  prints one row and its code join. `agents/sections.json` is the section registry
-  (bot's two never-written sections are `absent`). `modev:check` runs **nine** lints,
-  including `kb-schema`, `kb-trace`, `kb-registry`, `kb-generated`, `kb-matrix` and
+  prints one row and its code join. `agents/KB-INDEX.md` is the entry map; the five
+  hand-written views (`KB-CONTEXT`, `KB-DEPLOYMENT`, `KB-QUALITY`, `KB-GLOSSARY`,
+  `KB-RISKS`) are the cross-layer entry points, with the Mermaid diagrams in the
+  owning sections. `agents/sections.json` is the section registry (bot's two
+  never-written sections are `absent`). `modev:check` runs **ten** lints, including
+  `kb-schema`, `kb-trace`, `kb-registry`, `kb-generated`, `kb-matrix`, `kb-index` and
   `kb-verified`.
 - **K2 landed (2026-12-05).** 181 rows migrated (25 invariants; 22 tagged; 1
   deferred; 10 decided; 20 code `@invariant` tags with no KB row, reported as gaps,
   not gated). The new `trace` test fixtures cover a bad ID, a missing test, a bad
-  `D#`, a tag mismatch and a stale matrix; the package runs 27 tests and the
-  self-check has 8 fixtures.
+  `D#`, a tag mismatch and a stale matrix.
+- **K3 landed (2026-12-05).** `agents/KB-INDEX.md` is the entry map (every layer
+  half and view linked with its current line count); the five views sit in
+  `sections.json.views`, each ≤312 lines and anchored. The diagrams are Mermaid
+  text: the C4 context/container, the deployment, four state diagrams (client
+  boot, pawn, door, grenade) and five sequences (snapshot, fire, grenade, claim,
+  door). `kb-index` joins the check (ten lints), the self-check has 12 fixtures and
+  the package 32 tests.
 - **Every KB content file carries `*Last verified: date @ commit.*`**; the
   `kb-verified` lint fails when missing or older than 120 days. The task template
   has a **KB delta** slot (D24).
@@ -156,9 +165,8 @@ designer), tasks flow the other (designer → user → executor).
   shut-near-side stand, de-wedge) is now in `bot-kb` §3/§13/§14; the shared state
   model carries the door passage and the 0.40 m player capsule; the host carries
   the goal/door claim keys.
-- **Open loops:** K3 arc42 views and diagrams, K4 relation graph; the measurement
-  tables (`host-model` §11, `client-model` §11) are out of the row model until a
-  `kind: measurement` exists; `test/kb-symbols` still lists only `client-kb.md`
-  (coder finding); the K2 data-home decision (per-repo `agents/model/` vs the
-  package's `data/`); the coverage gate (every code tag has a KB row) is research
-  item 8, not a lint.
+- **Open loops:** K4 relation graph; the measurement tables (`host-model` §11,
+  `client-model` §11) are out of the row model until a `kind: measurement` exists;
+  `test/kb-symbols` still lists only `client-kb.md` (coder finding); the K2
+  data-home decision (per-repo `agents/model/` vs the package's `data/`); the
+  coverage gate (every code tag has a KB row) is research item 8, not a lint.

@@ -6,7 +6,7 @@ state model (§13), the known quirks, and the layer map. The runtime flow
 ones, so a task that names `host-kb` §13 still means this §13.
 `agents/host-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ ef07fea.*
+*Last verified: 2026-12-05 @ a5d6c6b.*
 
 ## 11. Hot-path table
 
@@ -134,6 +134,17 @@ The roster frame is `playerRoster` (`players.ts`), a pure function over
 | KB-host-13.4-10 | B | pads reserved since the last commit | `reservedPads` | Map | pawn id → `SpawnPick` | hello | cleared every tick |
 | KB-host-13.4-11 | S | seat render handles | `seatRender` | Map | player pad id → kernel render | host construction | boot-only; `role === "player"` only |
 <!-- /generated -->
+
+**State: a pawn (`host §13.4`).**
+
+```mermaid
+stateDiagram-v2
+  [*] --> Alive: spawn / seat
+  Alive --> Dead: hp 0
+  Dead --> Alive: respawn timer
+  Alive --> Gone: close / despawn
+  Dead --> Gone: close / despawn
+```
 
 ### 13.5 Tick-owned and lifetime rules
 

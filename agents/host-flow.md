@@ -15,7 +15,7 @@ The arena loader is `src/server/world-loader.ts`; the numbers come from
 `world.listObstacles()`, `view.doors`, `view.elevators`, `view.pickups`, and
 `agents` after `loadArena()`.
 
-*Last verified: 2026-11-27 @ c867dd3.*
+*Last verified: 2026-12-05 @ a5d6c6b.*
 
 ## 1. Boot and composition
 
@@ -70,6 +70,20 @@ on this tick sees the post-pickup obstacle array; bot sense runs after the
 pickup/commit so it reads the tick's final world. A reorder makes pickup and
 grenade interactions depend on tick parity.
 
+**Sequence: one tick's snapshot (`host §2`; the snapshot path is `host §10`).**
+
+```mermaid
+sequenceDiagram
+  participant W as world
+  participant H as host tick
+  participant S as snapshot job
+  participant C as client
+  W->>H: commit the tick state
+  H->>S: build per-session job
+  S->>C: snapshot (revive / asSnapshot)
+  C-->>H: input / use / fire (next frame)
+```
+
 ## 3. Ownership, input, and seq gates
 
 **Owns:** which client may move which pawn, and which frames are fresh.
@@ -85,6 +99,20 @@ Seq gates are per session: `admitFire` (`src/shared/hitscan.ts`) and
 sequences, and the session id is part of the row key (`fire.ts`,
 `grenade.ts`). A gate row outliving its session is the failure mode;
 both recreate on a sessionId change.
+
+**Sequence: the claim frame (`host §3`; the state is `host §13.2`).**
+
+```mermaid
+sequenceDiagram
+  participant B as client/bot
+  participant H as host attach
+  participant T as claimHost.table
+  participant A as all clients
+  B->>H: claim {key, ttlMs}
+  H->>T: owner = pawn, expires = now + ttl
+  T-->>A: claims rows (broadcast)
+  A-->>T: release {key} / TTL expiry
+```
 
 ## 4. Collision and the floor index
 
@@ -123,6 +151,31 @@ blocker; elevators call it per room door on every moving tick
 press, sorts to a snapshot only for `snapshot`, and `tryUseDoor`
 keeps the key held (`src/shared/doors.ts`). A room leaf compiles its baked lock
 like an exterior door (216). The use-seq gate is per client (`drop`).
+
+**State: a door leaf (`host §5`).**
+
+```mermaid
+stateDiagram-v2
+  [*] --> Shut
+  Shut --> Open: use (unlocked)
+  Shut --> Locked: baked lock
+  Locked --> Open: use with key
+  Open --> Shut: use
+```
+
+**Sequence: use a door (`host §5`).**
+
+```mermaid
+sequenceDiagram
+  participant C as client/bot
+  participant H as host
+  participant D as doorHost
+  participant K as kernel blocker
+  C->>H: use {seq}
+  H->>D: press / tryUseDoor
+  D->>K: sync (park / open)
+  D-->>C: door frame
+```
 
 ## 6. Elevators
 
