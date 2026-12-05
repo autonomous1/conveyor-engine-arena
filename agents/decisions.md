@@ -667,3 +667,31 @@ rows' counterparts and the writer/contains prose; do not invent one to satisfy
 the coverage check. Run `generate -- --write` (the graph is never hand-edited);
 a chapter summary is an aggregate, not a second section; the JSON is the
 deliverable, not a renderer.
+
+## D29 — The coverage ratchet, the stale window and the health line (2026-12-05)
+
+The exported-symbol coverage is a per-layer join: the codemap's exports
+(`local === false`, by file prefix) against the graph's row symbols. It is
+**ratcheted**, not gated at 100%: `packages/modev/data/coverage-baseline.json`
+records the allowed uncovered sets; `kb-coverage` fails a current uncovered
+export outside that set (a new gap, including a covered symbol that lost its
+row), allows improvements, and silently prunes a baseline symbol that no longer
+exists. The baseline is written only by `npm --prefix packages/modev run
+coverage` (the deliberate re-baseline), never by a lint. `kb-stale` fails a row
+whose `verified` date is more than 120 days old (the `kb-verified` window);
+`kb-symbols` fails an invariant row whose symbol (top-level or a dotted root) or
+file does not resolve. `check.mjs` prints one informational `modev: KB health — …`
+line after the lints; the lints own the exit code.
+
+**Why:** the research's item 8 asks for coverage, tag and `D#` checks plus a
+health line on every run. K2's `kb-trace` already met the test/`D#` half; the
+exported-symbol coverage (20/1,135 = 1.8% after the `KB-host-12-4` fix) and the
+row-symbol resolution were unmeasured, and a new export could appear with no KB
+row and no signal. The gap is the semantic-map choice, so a 100% gate would be
+wrong; the ratchet makes the choice visible and prevents silent regression.
+
+**In practice:** add a KB row or re-baseline deliberately; the baseline diff is
+the review surface. `—`/an unparsable `verified` is not stale. The tag coverage
+(21/41 covered, 20 gaps) is reported by the health line/matrix but not gated. A
+fixture without `src/` skips the `kb-symbols` file check; the arena always has
+the tree.

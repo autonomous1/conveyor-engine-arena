@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { drift, findFiles, findSymbols, findText, loadIndex, queryEntity, queryRelation, querySection, querySummary } from "./lib/index.mjs";
 import { loadModels } from "./lib/model-checks.mjs";
+import { computeCoverage, healthLine, writeBaseline } from "./lib/coverage.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The query log is a cache, not content: a temp dir in tests, the package's
@@ -25,6 +26,7 @@ const USAGE = `modev — query the codemap and the KBs without reading them
   node packages/modev/cli.mjs query file <path>
   node packages/modev/cli.mjs query section <host|shared|client> <§N>
   node packages/modev/cli.mjs query entity <Pawn|Door|Cab|Pickup|Claim>
+  node packages/modev/cli.mjs coverage [--write]
   node packages/modev/cli.mjs query relation <ID|layer:§> [--type <t>] [--depth <n>]
   node packages/modev/cli.mjs query summary <layer> <§N>
   node packages/modev/cli.mjs trace <KB-ID>
@@ -45,6 +47,7 @@ function parseArgs(argv) {
     limit: 10,
     type: undefined,
     depth: 1,
+    write: false,
     // Attribution without friction: the harness sets DSH_SESSION_ID per session.
     session: process.env.MODEV_SESSION ?? process.env.DSH_SESSION_ID ?? "unknown",
   };
@@ -59,6 +62,7 @@ function parseArgs(argv) {
       case "--limit": opts.limit = Number(argv[++i] ?? 10); break;
       case "--type": opts.type = argv[++i]; break;
       case "--depth": opts.depth = Number(argv[++i] ?? 1); break;
+      case "--write": opts.write = true; break;
       case "--session": opts.session = argv[++i] ?? "unknown"; break;
       case "--help": case "-h": opts.help = true; break;
       default: positional.push(arg);
@@ -223,6 +227,16 @@ export function main(argv) {
     if (hits.length === 0) { console.error(`modev: no entity ${name}`); return 1; }
     if (opts.json) console.log(JSON.stringify(hits, null, 2));
     else hits.forEach(printEntity);
+    return 0;
+  }
+
+  if (command === "coverage") {
+    const coverage = computeCoverage(opts.root);
+    log(opts, "coverage", opts.write ? "write" : "read", coverage ? 1 : 0);
+    if (!coverage) { console.error("modev: no graph/codemap/models to cover"); return 2; }
+    if (opts.write) writeBaseline(opts.root, coverage, new Date().toISOString().slice(0, 10));
+    if (opts.json) console.log(JSON.stringify(coverage, null, 2));
+    else console.log(healthLine(coverage));
     return 0;
   }
 

@@ -14,7 +14,7 @@ KB row names it.
 | KB-host-12-1 | host §12 | `DoorBlockers` | server/doors.ts | @invariant | test/server-invariants.test.ts::door_blockers_one_obstacle_per_door | — | 2026-12-05 @ ef07fea |
 | KB-host-12-2 | host §12 | `SnapshotStore` | server/snapshot-store.ts | @invariant | test/snapshot-store.test.ts::snapshot_store_mutual_membership | D3 | 2026-12-05 @ ef07fea |
 | KB-host-12-3 | host §12 | `RateLimitedLog` | server/rate-limited-log.ts | @invariant | test/rate-limited-log.test.ts::rate_limited_log_throttle | D9 | 2026-12-05 @ ef07fea |
-| KB-host-12-4 | host §12 | `sceneGraphHash` | server/arena-host.ts | — | lands when-arena-host-gains-a-test-harness | — | 2026-12-05 @ ef07fea |
+| KB-host-12-4 | host §12 | `createArenaHost` | server/arena-host.ts | — | lands when-arena-host-gains-a-test-harness | — | 2026-12-05 @ ef07fea |
 | KB-host-12-5 | host §12 | `judge` | shared/bots/arbiter.ts | @invariant | test/bots-nav-invariants.test.ts::escape_stays_latched_until_outside | — | 2026-12-05 @ ef07fea |
 | KB-host-12-6 | host §12 | `buildWorldState` | shared/bots/state.ts | @invariant | test/bots-nav-invariants.test.ts::world_state_key_sets_both_facts | — | 2026-12-05 @ ef07fea |
 | KB-host-12-7 | host §12 | `createRoadCache` | shared/nav/route.ts | @invariant | test/bots-nav-invariants.test.ts::road_cache_one_net_per_signature | — | 2026-12-05 @ ef07fea |

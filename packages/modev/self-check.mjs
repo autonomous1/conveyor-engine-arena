@@ -4,7 +4,7 @@
 // Order: clean fixture first, then one dirty fixture per lint; the other lints must stay quiet.
 // Invariants: the self-check never touches the real repo; every fixture is temporary.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,11 @@ const k2matrix = await import(path.join(here, "lints", "kb-matrix.mjs"));
 const kbIndex = await import(path.join(here, "lints", "kb-index.mjs"));
 const kbGraph = await import(path.join(here, "lints", "kb-graph.mjs"));
 const kbCross = await import(path.join(here, "lints", "kb-cross-layer.mjs"));
+const kbCoverage = await import(path.join(here, "lints", "kb-coverage.mjs"));
+const kbStale = await import(path.join(here, "lints", "kb-stale.mjs"));
+const kbSymbols = await import(path.join(here, "lints", "kb-symbols.mjs"));
 const { renderGraph } = await import(path.join(here, "generate.mjs"));
+const ROOT = path.resolve(here, "../..");
 
 const KBS = {
   "host-kb.md": "# Host knowledge base — index\n\nSee `agents/host-flow.md` §1 and `agents/host-model.md` §13.\n",
@@ -179,4 +183,42 @@ const k4uncovered = k4Fixture({ relation: false });
 assert.deepEqual({ graph: kbGraph.run(k4uncovered).length, cross: kbCross.run(k4uncovered).length }, { graph: 0, cross: 1 }, "k4 cross fixture");
 for (const root of [k4, k4stale, k4uncovered]) rmSync(root, { recursive: true, force: true });
 
-console.log("modev: self-check passed — 15 fixtures, one finding per failure mode");
+// The coverage lints read the real codemap/graph; a copy is the clean fixture.
+function k5Fixture() {
+  const root = mkdtempSync(path.join(os.tmpdir(), "modev-k5-"));
+  cpSync(path.join(ROOT, "agents"), path.join(root, "agents"), { recursive: true });
+  cpSync(path.join(ROOT, "packages/modev/data"), path.join(root, "packages/modev/data"), { recursive: true });
+  return root;
+}
+
+function k5Counts(root) {
+  return { coverage: kbCoverage.run(root).length, stale: kbStale.run(root).length, symbols: kbSymbols.run(root).length };
+}
+
+function mutateRow(root, id, field, value) {
+  const file = path.join(root, "packages/modev/data/host-model.yaml");
+  const text = readFileSync(file, "utf8");
+  const start = text.indexOf(`- id: "${id}"`);
+  const next = text.indexOf("\n      - id:", start + 1);
+  const end = next < 0 ? text.length : next;
+  const block = text.slice(start, end).replace(new RegExp(`(${field}: )"[^"]*"`), `$1"${value}"`);
+  writeFileSync(file, text.slice(0, start) + block + text.slice(end));
+}
+
+const k5 = k5Fixture();
+assert.deepEqual(k5Counts(k5), { coverage: 0, stale: 0, symbols: 0 }, "k5 clean fixture");
+const k5gap = k5Fixture();
+const baselineFile = path.join(k5gap, "packages/modev/data/coverage-baseline.json");
+const baseline = JSON.parse(readFileSync(baselineFile, "utf8"));
+baseline.layers.host.uncovered.shift();
+writeFileSync(baselineFile, JSON.stringify(baseline, null, 2) + "\n");
+assert.deepEqual(k5Counts(k5gap), { coverage: 1, stale: 0, symbols: 0 }, "k5 gap fixture");
+const k5stale = k5Fixture();
+mutateRow(k5stale, "KB-host-12-1", "verified", "2020-01-01");
+assert.deepEqual(k5Counts(k5stale), { coverage: 0, stale: 1, symbols: 0 }, "k5 stale fixture");
+const k5symbol = k5Fixture();
+mutateRow(k5symbol, "KB-host-12-1", "symbol", "Nope");
+assert.deepEqual(k5Counts(k5symbol), { coverage: 0, stale: 0, symbols: 1 }, "k5 symbol fixture");
+for (const root of [k5, k5gap, k5stale, k5symbol]) rmSync(root, { recursive: true, force: true });
+
+console.log("modev: self-check passed — 19 fixtures, one finding per failure mode");

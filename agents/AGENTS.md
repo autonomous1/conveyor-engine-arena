@@ -50,6 +50,7 @@ A task or run cites the report it builds on (Architecture note or Files table). 
 - **KB section:** `query section <layer|file> <§N>` → exactly that section (`entity <Name>` stitches the §13.6 row).
 - **Entry map:** `agents/KB-INDEX.md` is the one-page map — every layer half and view with its line budget; start there when no section is named.
 - **Graph:** `query relation <ID|layer:§>` prints the typed edges (outgoing then incoming); `query summary <layer> <§N>` prints the generated `Owns:`, S/B/X counts, invariants and edge count.
+- **Coverage/health:** `node packages/modev/cli.mjs coverage` prints the KB health line (coverage, tag gaps, stale rows, the worst budget); `modev:check` prints it after the lints.
 - **Discovery** (no task, no Files table): the first search is `find <text>` (unknown name) or `query symbol <name>` (known name); open the file the query names. `rg` follows and is scoped to that file or directory; it is right for call sites, function-locals, `test/` and `packages/` (not in the codemap). A repo-wide `rg --include` sweep is the last resort — say what the query missed.
 - `rg` stays for what the codemap does not index: call sites inside a function, function-locals, and the text of a file you are about to edit.
 - Never open `agents/codemap.md` as a document — not at an offset, not scrolling, not for context. If the CLI is unavailable, make one exact `rg` in `codemap.md`, open the source it names, and say so in the report.

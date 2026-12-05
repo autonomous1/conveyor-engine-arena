@@ -6,6 +6,7 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeCoverage, healthLine } from "./lib/coverage.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -20,6 +21,13 @@ for (const file of readdirSync(lintDir).filter((f) => f.endsWith(".mjs")).sort()
     console.log(`  ${finding.file}:${finding.line}  ${finding.message}`);
   }
   if (findings.length > 0) failed += 1;
+}
+
+try {
+  const coverage = computeCoverage(root);
+  if (coverage) console.log(`\n${healthLine(coverage)}`);
+} catch {
+  // The health line is informational; a lint finding still owns the exit code.
 }
 
 if (failed > 0) {

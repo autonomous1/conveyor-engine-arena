@@ -141,9 +141,10 @@ designer), tasks flow the other (designer → user → executor).
   hand-written views (`KB-CONTEXT`, `KB-DEPLOYMENT`, `KB-QUALITY`, `KB-GLOSSARY`,
   `KB-RISKS`) are the cross-layer entry points, with the Mermaid diagrams in the
   owning sections. `agents/sections.json` is the section registry (bot's two
-  never-written sections are `absent`). `modev:check` runs **twelve** lints, including
+  never-written sections are `absent`). `modev:check` runs **fifteen** lints, including
   `kb-schema`, `kb-trace`, `kb-registry`, `kb-generated`, `kb-matrix`, `kb-index`,
-  `kb-graph`, `kb-cross-layer` and `kb-verified`.
+  `kb-graph`, `kb-cross-layer`, `kb-coverage`, `kb-stale`, `kb-symbols` and
+  `kb-verified`, and prints the KB health line.
 - **K2 landed (2026-12-05).** 181 rows migrated (25 invariants; 22 tagged; 1
   deferred; 10 decided; 20 code `@invariant` tags with no KB row, reported as gaps,
   not gated). The new `trace` test fixtures cover a bad ID, a missing test, a bad
@@ -157,8 +158,14 @@ designer), tasks flow the other (designer → user → executor).
 - **K4 landed (2026-12-05).** The four YAMLs carry the typed relations; every X
   row names a cross-layer edge (21/21). `agents/KB-GRAPH.json` is generated
   (nodes, section summaries and edges); `query relation <ID|layer:§>` and
-  `query summary <layer> <§N>` read it. `kb-graph` and `kb-cross-layer` join the
-  check (twelve lints), the self-check has 15 fixtures and the package 39 tests.
+  `query summary <layer> <§N>` read it.
+- **K5 landed (2026-12-05).** The coverage ratchet:
+  `packages/modev/data/coverage-baseline.json` allows the known exported-symbol
+  gaps (20/1,135 = 1.8%, after the `KB-host-12-4` symbol fix added
+  `createArenaHost`); `kb-coverage` fails a new gap, `kb-stale` a row older than
+  120 days, `kb-symbols` an unresolved symbol/file. `modev:check` prints the
+  health line (22 tagged rows / 20 tag gaps, 0 stale, worst host-model 276/312,
+  2 near the cap). The self-check has 19 fixtures and the package 44 tests.
 - **Every KB content file carries `*Last verified: date @ commit.*`**; the
   `kb-verified` lint fails when missing or older than 120 days. The task template
   has a **KB delta** slot (D24).
@@ -169,9 +176,9 @@ designer), tasks flow the other (designer → user → executor).
   shut-near-side stand, de-wedge) is now in `bot-kb` §3/§13/§14; the shared state
   model carries the door passage and the 0.40 m player capsule; the host carries
   the goal/door claim keys.
-- **Open loops:** the measurement tables (`host-model` §11, `client-model` §11)
-  are out of the row model until a `kind: measurement` exists; `test/kb-symbols`
-  still lists only `client-kb.md` (coder finding); the K2 data-home decision
-  (per-repo `agents/model/` vs the package's `data/`); the coverage gate (every
-  code tag has a KB row) is research item 8, not a lint; the graph is JSON, not a
-  renderer.
+- **Open loops:** the 1,115 uncovered exports (the ratchet allows them; a KB
+  expansion is deliberate, not a gate); the measurement tables (`host-model` §11,
+  `client-model` §11) are out of the row model until a `kind: measurement` exists;
+  `test/kb-symbols` still lists only `client-kb.md` (coder finding); the K2
+  data-home decision (per-repo `agents/model/` vs the package's `data/`); the tag
+  coverage is reported (21/41) but not gated; the graph is JSON, not a renderer.

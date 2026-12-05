@@ -58,8 +58,8 @@ you a task or says to start.
    indexes) — start at `agents/KB-INDEX.md` when the task names no section; the
    five `KB-*.md` views are the cross-layer entry points. Query the section for a
    reader (`modev query section`); for a row or section's edges use
-   `query relation` / `query summary`; read the file in full before editing it;
-   the model is cross-file.
+   `query relation` / `query summary`, and `coverage` for the health line; read
+   the file in full before editing it; the model is cross-file.
 6. The POC ledger (`packages/bot-client/tests/POCS.md`) and the reports a task or
    run cites — the graph's edges, and the evidence a finding rests on.
 7. The task templates and the role briefs — read the template before editing it, the
@@ -112,9 +112,12 @@ its current line budget); the five hand-written views are `KB-CONTEXT`,
 `KB-DEPLOYMENT`, `KB-QUALITY`, `KB-GLOSSARY` and `KB-RISKS`, and the Mermaid
 diagrams live in the owning sections. `agents/KB-GRAPH.json` is the generated
 typed graph; `query relation <ID|layer:§>` and `query summary <layer> <§N>` read
-it. `npm run modev:check` = **twelve lints** (length, section refs, count claims,
-schema, trace, registry, generated, matrix, index, graph, cross-layer, verified)
-+ self-check (15 fixtures) + 39 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
+it. The coverage ratchet (`packages/modev/data/coverage-baseline.json`) and the
+`modev:check` health line report the exported-symbol coverage, the tag gaps, the
+stale rows and the worst budget. `npm run modev:check` = **fifteen lints** (length,
+section refs, count claims, schema, trace, registry, generated, matrix, index,
+graph, cross-layer, coverage, stale, symbols, verified) + self-check (19 fixtures)
++ 44 tests; CI runs it before `npm test`. `test/kb-symbols.test.ts`
 still lists the pre-split `client-kb.md` only (see the K1b journal). The reports
 are the handoff: the POC ledger, `live-*.md`, `agents/research/`,
 `agents/model-reviews/`.
@@ -123,7 +126,8 @@ are the handoff: the POC ledger, `live-*.md`, `agents/research/`,
 trace, registry, generated-table, matrix and budget checks in one pass; run it and
 `npm run modev:check` before the journal. K2 landed (the four model YAMLs, the
 matrix, `modev trace`); K3 landed (the entry map, the five views, the diagrams);
-K4 landed (the typed graph, `query relation`/`query summary`, the X coverage).
+K4 landed (the typed graph, `query relation`/`query summary`, the X coverage);
+K5 landed (the coverage ratchet, the stale/symbol lints, the health line).
 
 **The extraction (2026-11-22).** `agents/` + `packages/modev` are being extracted
 into a standalone package at `~/dev/agent-alley` (npm `agent-alley`) — a dev

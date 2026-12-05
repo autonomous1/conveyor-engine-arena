@@ -47,7 +47,7 @@ Existing `@invariant`s that protect this layer (from the codemap):
 | KB-host-12-1 | `DoorBlockers` | one live obstacle per door; opening parks it | test/server-invariants.test.ts::door_blockers_one_obstacle_per_door | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-host-12-2 | `SnapshotStore` | `byRequester` and `byId` hold the same jobs | test/snapshot-store.test.ts::snapshot_store_mutual_membership | @invariant | D3 | 2026-12-05 @ ef07fea |
 | KB-host-12-3 | `RateLimitedLog` | one log per client per window | test/rate-limited-log.test.ts::rate_limited_log_throttle | @invariant | D9 | 2026-12-05 @ ef07fea |
-| KB-host-12-4 | `sceneGraphHash` | set once in `sceneGraphReady`, stable afterwards | lands when-arena-host-gains-a-test-harness | — | — | 2026-12-05 @ ef07fea |
+| KB-host-12-4 | `createArenaHost` | `createArenaHost`'s local `sceneGraphHash` is set once in `sceneGraphReady` and stable afterwards | lands when-arena-host-gains-a-test-harness | — | — | 2026-12-05 @ ef07fea |
 | KB-host-12-5 | `judge` | Escape latched until outside | test/bots-nav-invariants.test.ts::escape_stays_latched_until_outside | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-host-12-6 | `buildWorldState` | a held key sets both `hasKey` and `holding`; absent facts are omitted | test/bots-nav-invariants.test.ts::world_state_key_sets_both_facts | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-host-12-7 | `createRoadCache` | one net per gate signature | test/bots-nav-invariants.test.ts::road_cache_one_net_per_signature | @invariant | — | 2026-12-05 @ ef07fea |

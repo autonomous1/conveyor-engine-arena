@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.mjs",
     "generate": "node generate.mjs",
     "validate": "node validate.mjs",
-    "verify": "npm run check && npm run self-check && npm run test"
+    "verify": "npm run check && npm run self-check && npm run test",
+    "coverage": "node cli.mjs coverage --write"
   }
 }

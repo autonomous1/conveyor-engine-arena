@@ -27,6 +27,7 @@ No dependencies, no build step, no daemon, no network. Node 24.
 | `query entity <name>` | the `shared-model` §13.6 row: shared factory, host container, client copy, tests | 0, 1 |
 | `query relation <ID\|layer:§> [--type <t>] [--depth <n>]` | the node/section, then its outgoing and incoming typed edges (`type`, target, layer, cross flag, note) | 0 hit, 1 miss |
 | `query summary <layer> <§N>` | the generated summary: `Owns:`, S/B/X counts, invariant IDs, edge count (a chapter aggregates its subsections) | 0, 1 |
+| `coverage [--write]` | the KB health line (or `--json`): coverage, tag gaps, stale rows, worst budget, near-cap count; `--write` re-baselines | 0, 2 |
 | `trace <KB-ID>` | the row (layer, §, kind, symbol, file, test, tag, D#, verified) and its codemap join | 0 hit, 1 miss |
 | `find <text> [--limit <n>]` | substring hits in symbol names and section titles (discovery) | 0, 1 |
 | `drift` | advisory findings: a `§` ref that does not resolve, a KB `src/…` path that is gone or absent from the codemap, a §13.6 test pin with no test file | 0 clean, 1 findings |
@@ -81,6 +82,9 @@ order.
 | `kb-index` | the entry map misses a layer file or view, a budget differs from the file's line count, a description is empty, or a recipe names no section | `agents/sections.json`, the KB files |
 | `kb-graph` | `agents/KB-GRAPH.json` differs from the regenerated graph | the generator |
 | `kb-cross-layer` | an X row has no relation whose target is in another layer | the AGENTS.md cross-layer rule |
+| `kb-coverage` | a current uncovered export is outside the ratchet baseline (a new gap or a regression) | `data/coverage-baseline.json` |
+| `kb-stale` | a row's `verified` date is older than the 120-day window | the row data |
+| `kb-symbols` | an invariant row's symbol does not resolve in the codemap, or its file is gone | the codemap / files |
 | `kb-verified` | a KB content file has no `Last verified` anchor, or it is older than 120 days | the marker line |
 
 `kb-length` reads the window from `READ_WINDOW_LINES` in `lints/kb-length.mjs`
@@ -135,6 +139,21 @@ are the sample. `query relation` reads the graph by row ID or `layer:§`;
 `query summary` prints a section summary (a chapter aggregates its subsections).
 The graph is JSON, not a renderer — the queries are the surface.
 
+## Coverage, staleness and the health line (K5)
+
+`lib/coverage.mjs` joins the codemap's exported symbols (per file prefix:
+`src/server/` host, `src/shared/` shared, `src/client/` client,
+`packages/bot-client/src/` bot) to the graph's row symbols: **20/1,135 exports
+(1.8%)** today, with the tag coverage at 22 tagged rows / 20 gaps. The ratchet
+baseline `data/coverage-baseline.json` allows the known gaps; a new uncovered
+export (or a covered symbol that lost its row) fails `kb-coverage`, and
+`npm --prefix packages/modev run coverage` deliberately re-baselines. `kb-stale`
+fails a row verified more than 120 days ago; `kb-symbols` fails a row whose
+symbol (a top-level or dotted root) or file does not resolve. `check.mjs` prints
+the one-line `modev: KB health — …` after the lints; `cli.mjs coverage` prints
+the same line and `coverage --write` writes the baseline. The health line is
+informational; the lints own the exit code.
+
 ## Tests
 
 `test/cli.test.mjs` runs against `test/fixtures/` — a miniature codemap and KB
@@ -161,9 +180,14 @@ views/index are covered by the length and anchor lints.
 cross-linked; a stale graph and an uncovered X row are each one finding; the
 `relation`/`summary` queries print and the unknown target exits 1.
 
+`test/coverage.test.mjs` pins the coverage contract: the 20/1,135 join, the
+41 tags / 20 gaps, the 0 stale rows and the 2 near-cap files; a new gap, a stale
+row and an unresolved symbol are each one finding; `coverage` prints the health
+line and the JSON.
+
 `self-check.mjs` proves the lints one failure mode at a time on throwaway
-fixtures (fifteen fixtures). `npm run verify` runs the lints, the self-check and
-the 39 tests; CI runs `npm run modev:check` before `npm test`.
+fixtures (nineteen fixtures). `npm run verify` runs the lints, the self-check and
+the 44 tests; CI runs `npm run modev:check` before `npm test`.
 
 ## Not built
 

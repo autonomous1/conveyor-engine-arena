@@ -33,7 +33,7 @@
       "layer": "host",
       "section": "12",
       "kind": "invariant",
-      "symbol": "sceneGraphHash",
+      "symbol": "createArenaHost",
       "class": null,
       "file": "server/arena-host.ts"
     },
