@@ -97,6 +97,14 @@ export const APPROACH_GRID_CELL = 0.1;
  *      measured p50 6 / p95 39 / max 83 ms (256).
  */
 export const WALK_GRID_CELL = 0.25;
+/**
+ * Extra walk-grid radius on the attack's point walks (`planPursuit`/`planToPoint`).
+ * @why 281: the resolved pose sits at `pawnRadius` (`dist 0.392–0.408`), so a
+ *      zero-margin grid lets the follower's chord graze the face; 6 cm keeps a
+ *      clear cell off it without narrowing the 1.073 m door leaf.
+ * @internal Exported for test/bot-grid-cell.test.ts.
+ */
+export const WALK_CLEARANCE = 0.06;
 /** The minimum free door strip a point passage may claim. */
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
@@ -880,7 +888,7 @@ function planPursuit(
   });
   if (!plan.ok) return undefined;
   const points = plan.points.map(triple);
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace), intercept };
+  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, WALK_CLEARANCE), intercept };
 }
 
 /**
@@ -905,7 +913,7 @@ function planToPoint(
   });
   if (!plan.ok) return undefined;
   const points = plan.points.map(triple);
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace) };
+  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, WALK_CLEARANCE) };
 }
 
 /**
@@ -3096,6 +3104,7 @@ function gridFor(
   baseY: number,
   trace?: (line: string) => void,
   cell: number = APPROACH_GRID_CELL,
+  clearance = 0,
 ): Grid {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -3123,11 +3132,11 @@ function gridFor(
   const started = Date.now();
   const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
     cell,
-    radius: view.pawnRadius,
+    radius: view.pawnRadius + clearance,
     height: view.pawnHeight,
     baseY,
   });
-  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
+  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started} margin=${clearance}`);
   return grid;
 }
 

@@ -1379,7 +1379,7 @@ async function main(): Promise<void> {
     }
     record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS} surface=${SURFACE_NAME} tree=${tree}`);
     if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
-    type Seat = { index: number; session: BotSession; cmdHost: CommandHost; world: BotSession["world"]; name: string; closed: boolean };
+    type Seat = { index: number; session: BotSession; cmdHost: CommandHost; world: BotSession["world"]; name: string; closed: boolean; wish: { x: number; z: number; yaw: number } };
     const seats = new Map<number, Seat>();
     /** Abort the seat's running command and stop its pawn where it stands. */
     const haltSeat = (seat: Seat): void => {
@@ -1452,11 +1452,11 @@ async function main(): Promise<void> {
             const counts = seatPhaseCounts.get(seat.index) ?? new Map<string, number>();
             counts.set(phase, (counts.get(phase) ?? 0) + 1);
             seatPhaseCounts.set(seat.index, counts);
-            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)}`);
+            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
           } else {
             // Still touching the same box, the attack phase changed: a CONTACT
             // line, not a second collision.
-            record(`CONTACT seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} from=${prev} to=${phase} move=${move} speed=${speed.toFixed(1)}`);
+            record(`CONTACT seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} from=${prev} to=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
           }
         }
         for (const key of [...touching.keys()]) if (!seen.has(key)) touching.delete(key);
@@ -1538,6 +1538,17 @@ async function main(): Promise<void> {
           },
         });
         const world = session.world;
+        // 281: keep the seat's last movement wish so a contact can be classified
+        // as a slam (wish into the face) or a slide (along it). The brain sends
+        // through this object, so wrapping the method covers every caller.
+        const wish = { x: 0, z: 0, yaw: 0 };
+        const sendWish = session.input.sendInput.bind(session.input);
+        session.input.sendInput = (cmd) => {
+          wish.x = cmd.moveX;
+          wish.z = cmd.moveZ;
+          wish.yaw = cmd.yaw;
+          sendWish(cmd);
+        };
         const joinAt = Date.now();
         while ((!world.self() || !world.sceneGraph()) && Date.now() - joinAt < 15_000) await sleep(50);
         const me = world.self();
@@ -1550,7 +1561,7 @@ async function main(): Promise<void> {
             if (m) seatPhase.set(i, m[1]!);
           },
         });
-        seats.set(i, { index: i, session, cmdHost, world, name: `${NAME}-${i}`, closed: false });
+        seats.set(i, { index: i, session, cmdHost, world, name: `${NAME}-${i}`, closed: false, wish });
         record(`SHELL seat ${i} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
       } catch (err) {
         record(`SHELL seat ${i} failed why=${err instanceof Error ? err.message : String(err)}`);
