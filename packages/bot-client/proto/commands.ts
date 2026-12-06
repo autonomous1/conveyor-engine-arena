@@ -20,6 +20,8 @@ import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
 import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
+import { createBotContext } from "../../../src/shared/bots/actions.js";
+import { buildWorldState, type WorldState } from "../../../src/shared/bots/state.js";
 import type { Goal } from "../../../src/shared/bots/goap.js";
 import { hasLineOfSight } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT, PITCH_LIMIT } from "../../../src/shared/look.js";
@@ -462,7 +464,7 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
 };
 
 type PropRow = { id: string; kind?: string; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
-type Prop = { item: PropRow; place: string; d: number; rank: number };
+type Prop = { item: PropRow; place: string; d: number; route: number; samePlace: boolean; rank: number };
 
 /**
  * Available props of one kind, nearest-reachable first.
@@ -470,11 +472,26 @@ type Prop = { item: PropRow; place: string; d: number; rank: number };
  *      handlers pinned one id and one pad. One selector ranks every candidate by
  *      same-place, then same-floor, then XZ distance; the caller retrieves the
  *      first that works and falls through to the next. `reload` uses it too.
+ * @why 282: raw XZ distance ranked a locked room's crate first (its route is
+ *      Infinity until the key is held) and handed four team-mates the same first
+ *      crate, so three failed `gone`. The route cost plus a per-seat rotation of
+ *      the four nearest make the order reachable and distinct; with no scene
+ *      graph it falls back to the old XZ order.
  */
 const availableProps = (kind: "weapon" | "key" | "ammo"): Prop[] => {
   const avail = new Set(world.pickups());
   const me = world.self();
   const here = me ? world.placeOf(me)?.id : undefined;
+  // One route state per scan (282): the live door/key facts decide which places
+  // the strict route can reach, so a locked room ranks behind every reachable
+  // crate. Rebuilt each call, so a picked-up key or an opened door is seen.
+  const graph = world.sceneGraph();
+  let ctx: ReturnType<typeof createBotContext> | undefined;
+  let state: WorldState | undefined;
+  if (graph && here !== undefined) {
+    ctx = createBotContext(graph, world.pickupPlacements());
+    state = buildWorldState({ at: here, pickups: [...avail], doors: world.doors(), heldKeys: [...world.keys()] });
+  }
   const rows = (world.pickupPlacements() as readonly PropRow[])
     .filter((p) => p.kind === kind && avail.has(p.id))
     .map((p) => {
@@ -484,11 +501,35 @@ const availableProps = (kind: "weapon" | "key" | "ammo"): Prop[] => {
       const d = me ? Math.hypot(x - me.x, z - me.z) : 0;
       const samePlace = here !== undefined && here === place;
       const sameFloor = me ? Math.abs((p.minY ?? 0) - me.y) <= 1.5 : true;
-      return { item: p, place, d, rank: (samePlace ? 0 : 1000) + (sameFloor ? 0 : 500) + d };
+      const route = ctx && state && here !== undefined ? ctx.routeCost(here, place, state) : Number.POSITIVE_INFINITY;
+      const rank = (samePlace ? 0 : 1000) + (sameFloor ? 0 : 500) + (Number.isFinite(route) ? route : 1e6 + d) + d * 1e-3;
+      return { item: p, place, d, route, samePlace, rank };
     })
     .sort((a, b) => a.rank - b.rank || (a.item.id < b.item.id ? -1 : 1));
-  record(`${kind}: candidates=[${rows.map((r) => `${r.item.id}@${r.place}@d=${r.d.toFixed(1)}`).join(" ") || "-"}]`);
-  return rows;
+  // 282: rotate the four nearest by pawn id so a pad cluster's four seats take
+  // four crates, but only when those four are near-equal (the 4th within 12 m of
+  // the best, in rank terms). A blind top-4 rotation sent a sparse seat to a
+  // 33.8 m crate (188 s rearm); a 6 m window then collided four seats on two
+  // crates (7 `gone`). The 12 m cut keeps the cluster spread and the nearest
+  // crate for a seat whose neighbours are far.
+  const top = rows.slice(0, Math.min(4, rows.length));
+  const nearEqual = top.length > 1 && top[top.length - 1]!.rank - top[0]!.rank <= 0.012;
+  const spread = nearEqual ? top.length : 1;
+  const k = me && spread > 1 ? me.id % spread : 0;
+  const ordered = k > 0 ? [...rows.slice(k, spread), ...rows.slice(0, k), ...rows.slice(spread)] : rows;
+  const logged = new Set<string>();
+  for (const r of rows.slice(0, 12)) {
+    logged.add(r.item.id);
+    record(`rank crate=${r.item.id} place=${r.place} route=${Number.isFinite(r.route) ? r.route.toFixed(1) : "inf"} samePlace=${r.samePlace ? 1 : 0} d=${r.d.toFixed(1)}`);
+  }
+  // The locked-room crates are the evidence for the route gate; log the first few.
+  for (const r of rows) {
+    if (Number.isFinite(r.route) || logged.has(r.item.id) || logged.size >= 15) continue;
+    logged.add(r.item.id);
+    record(`rank crate=${r.item.id} place=${r.place} route=inf samePlace=${r.samePlace ? 1 : 0} d=${r.d.toFixed(1)}`);
+  }
+  record(`${kind}: candidates=[${ordered.map((r) => `${r.item.id}@${r.place}@d=${r.d.toFixed(1)}`).join(" ") || "-"}]`);
+  return ordered;
 };
 
 const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
