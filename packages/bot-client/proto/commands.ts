@@ -1770,8 +1770,15 @@ const retreatHandler = async (a: Record<string, unknown>, opts?: DispatchOptions
   return runMissionTask(`reach:${place}`, "retreat", opts?.claim, opts?.operatorId);
 };
 
-const rearmHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> =>
-  runGoalTask("rearm", { id: "rearm", want: { hasAmmo: true }, priority: () => 100 }, opts?.claim, opts?.operatorId);
+// Task 279: `rearm` is the 202 reload cycle (nearest available ammo crate,
+// re-scanned per attempt), not the `hasAmmo` mission whose flat `pickup:` cost
+// ties every outdoor crate at one place and tie-breaks to the lowest id.
+const rearmHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
+  if (world.ammo() > 0) return { ok: true, code: 0, note: "already-loaded", data: { ammo: world.ammo() } };
+  const r = await reloadCycle(undefined, opts?.claim, opts?.operatorId);
+  if (r.ok) return { ok: true, code: 0, data: { ammo: r.ammo, crate: r.crate } };
+  return { ok: false, code: r.code, why: r.why ?? "no-crate" };
+};
 
 const surviveHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> =>
   runGoalTask("survive", { id: "survive", want: { hpHigh: true }, priority: () => 100 }, opts?.claim, opts?.operatorId);

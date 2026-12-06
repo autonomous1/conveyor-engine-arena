@@ -1093,6 +1093,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let approached = false;
   let nextFire = 0;
   let nextStandoffLog = 0;
+  let nextStraightHoldLog = 0;
   let facing = false;
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
   let coverHold: { x: number; z: number; broken: boolean | undefined } | undefined;
@@ -1156,6 +1157,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           const slide = slideYaw(session, me, yaw, 1.0);
           session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
         } else {
+          // 280: the hold is a non-moving phase; the host keeps the last input
+          // frame, so a silent branch keeps the previous walk pressing.
+          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
           const broken = !hasLineOfSightDag(dag, eye, targetPoint);
           if (broken !== hold.broken) {
             hold.broken = broken;
@@ -1206,6 +1210,14 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         if (slide !== yaw) {
           if (lastAttackPhase !== "straight-slide") log(`attack: straight slide at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${yaw.toFixed(2)}->${slide.toFixed(2)}`);
           session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
+        } else if (wallAhead(session, me, yaw, 1.2)) {
+          // 280: cornered — every slide is blocked, so holding beats pressing
+          // the face. Re-plans continue each tick until a route appears.
+          if (now >= nextStraightHoldLog) {
+            nextStraightHoldLog = now + 500;
+            log(`attack: straight hold at=${me.x.toFixed(2)},${me.z.toFixed(2)}`);
+          }
+          session.input.sendInput({ moveX: 0, moveZ: 0, yaw });
         } else {
           session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
         }
@@ -1230,21 +1242,47 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       if (range < D.attack.fireMinM) {
         attackLine("standoff", 1, range, los);
-        session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
+        // 280: the back-off is a movement wish; a wall behind the pawn used to
+        // keep pressing. Probe it, slide along the wall, or hold when cornered.
+        const back = aimYaw + Math.PI;
+        const blocked = wallAhead(session, me, back, 1.0);
+        let side = 0;
+        if (blocked) {
+          for (const cand of [0.6, -0.6, 1.2, -1.2, 1.8, -1.8]) {
+            if (!wallAhead(session, me, back + cand, 1.0)) {
+              side = cand;
+              break;
+            }
+          }
+        }
+        if (!blocked) {
+          session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
+        } else if (side !== 0) {
+          session.input.sendInput({ ...moveIntent(back + side, 1, 0), yaw: aimYaw });
+        } else {
+          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        }
         if (now >= nextStandoffLog) {
           nextStandoffLog = now + STANDOFF_LOG_MS;
           log(`attack: standoff range=${range.toFixed(1)}`);
+          if (blocked) log(`attack: standoff wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${back.toFixed(2)}${side !== 0 ? ` slide=${(back + side).toFixed(2)}` : " hold"}`);
         }
-      } else if (now >= nextFire) {
-        attackLine("fire", 1, range, los);
-        const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
-          && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
-        if (player) {
-          log(`attack: friendly_blocked id=${player.id}`);
-        } else {
-          nextFire = now + 250;
-          session.input.fire(aimYaw, pitch);
-          log(`attack: fire range=${range.toFixed(1)} los=${los ? "yes" : "no"} yaw=${aimYaw.toFixed(2)}`);
+      } else {
+        // 280: a fire frame carries no movement, and the host keeps applying the
+        // last input, so the previous pursue/standoff wish would keep walking the
+        // pawn into the wall while it fires. Zero it for the whole fire band.
+        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        if (now >= nextFire) {
+          attackLine("fire", 1, range, los);
+          const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
+            && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
+          if (player) {
+            log(`attack: friendly_blocked id=${player.id}`);
+          } else {
+            nextFire = now + 250;
+            session.input.fire(aimYaw, pitch);
+            log(`attack: fire range=${range.toFixed(1)} los=${los ? "yes" : "no"} yaw=${aimYaw.toFixed(2)}`);
+          }
         }
       }
     }
