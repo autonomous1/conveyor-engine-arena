@@ -4,21 +4,27 @@
 // ARCHITECTURE: The two JSON tiers of a brain file: the doctrine (executor timers,
 //   tolerances, handler defaults, predict snap/blend) and the policy (facts,
 //   action templates, the goal ladder, the verb orders), plus the pure evaluator,
-//   the grounding that expands a policy into the planner's actions/goals, and the
-//   role-map selection that maps role + risk to a brain file.
+//   the grounding that expands a policy into the planner's actions/goals, the
+//   `extends` resolver that merges a base + overlays into one brain, the
+//   canonical hash, and the role-map selection that maps role + risk to a file.
 // Wiring: cli.ts selects one file (--brain / --brain-role+--risk / the default)
 //   and passes the typed object into runMission; brain.ts reads the policy through
-//   its vocabulary seam; commands.ts uses the verb orders; predict.ts reads the
-//   doctrine's predict tier.
+//   its vocabulary seam and the doctrine through `D.<group>.<key>`; commands.ts
+//   uses the verb orders; predict.ts reads the doctrine's predict tier;
+//   scripts/brains.ts drives `resolve`/`check` over the same resolver.
 // Order: load before the session's first brain call; never at import time; the
-//   expressions are validated and compiled once per load.
+//   `extends` chain resolves first (base-first), then the merged object is
+//   validated once and hashed; the expressions are compiled once per load.
 // Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
-//   (test: doctrine_defaults_equal_the_constants); the evaluator never calls a
-//   function, loops, mutates, or names a TS symbol; a grounding expands fresh
-//   actions and never mutates a template; an unknown key or a bad type is a load
-//   error naming its JSON path; no process-global mutable doctrine or policy; one
-//   resolved brain travels with each session/run.
+//   (test: doctrine_defaults_equal_the_constants); the resolved brain carries no
+//   `extends` (test: resolve_extends_merges_base_then_overlay); the evaluator
+//   never calls a function, loops, mutates, or names a TS symbol; a grounding
+//   expands fresh actions and never mutates a template; an unknown key or a bad
+//   type is a load error naming its JSON path; no process-global mutable doctrine
+//   or policy; one resolved brain travels with each session/run.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -44,6 +50,11 @@ export type BrainDoctrine = {
     retreatThreatM: number;
     retreatEscapeM: number;
     retreatMaxMs: number;
+    standoffProbeM: number;
+    straightProbeM: number;
+    slideOffsetsRad: number[];
+    faceRad: number;
+    faceSettleMs: number;
   };
   movement: {
     standToleranceM: number;
@@ -53,7 +64,17 @@ export type BrainDoctrine = {
     arrivalM: number;
     teamSpreadM: number;
     teamQueueM: number;
+    walkClearanceM: number;
+    queueHoldMs: number;
+    queueArrivalM: number;
+    teamSpreadA: number;
+    pickupWaitMs: number;
+    graphWaitMs: number;
+    useWaitMs: number;
+    rideSummonMs: number;
+    rideWaitMs: number;
   };
+  team: { doorClaimTtlMs: number; doneClaimTtlMs: number };
   executors: {
     arm: { attempts: number; missionMs: number };
     reload: { attempts: number; missionMs: number };
@@ -77,6 +98,9 @@ export type BrainDoctrine = {
  *      (177); coldPlanBudgetMs 4000 is a cap, not a delay (134/136/154).
  * @invariant Every key here equals the constant it replaced
  *            (test: doctrine_defaults_equal_the_constants).
+ * @why The 288 tier adds the walk clearance, the queue hold/arrival, the
+ *      standoff/straight/slide probes, the face settle, the claim TTLs and the
+ *      pre-P0 waits — each is the constant `brain.ts` carried.
  */
 export const DEFAULT_DOCTRINE: BrainDoctrine = {
   plan: { replanMs: 5_000, planBudgetMs: 600, threatPlanBudgetMs: 1_500, coldPlanBudgetMs: 4_000 },
@@ -90,6 +114,11 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     retreatThreatM: 8,
     retreatEscapeM: 18,
     retreatMaxMs: 6_000,
+    standoffProbeM: 1,
+    straightProbeM: 1.2,
+    slideOffsetsRad: [0.6, -0.6, 1.2, -1.2, 1.8, -1.8],
+    faceRad: 0.05,
+    faceSettleMs: 150,
   },
   movement: {
     standToleranceM: 0.35,
@@ -99,7 +128,17 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     arrivalM: 0.6,
     teamSpreadM: 1.2,
     teamQueueM: 2,
+    walkClearanceM: 0.06,
+    queueHoldMs: 12_000,
+    queueArrivalM: 1,
+    teamSpreadA: 0,
+    pickupWaitMs: 2_000,
+    graphWaitMs: 1_500,
+    useWaitMs: 1_000,
+    rideSummonMs: 30_000,
+    rideWaitMs: 60_000,
   },
+  team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },
@@ -169,15 +208,17 @@ function nums(raw: Record<string, unknown>, key: string, path: string, fallback:
  */
 function mergeDoctrine(raw: unknown): BrainDoctrine {
   const doc = section(raw, "doctrine");
-  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict"], "doctrine");
+  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team"], "doctrine");
   const plan = section(doc.plan, "doctrine.plan");
   only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs"], "doctrine.plan");
   const pursuit = section(doc.pursuit, "doctrine.pursuit");
   only(pursuit, ["replanMs", "driftM", "windowMs", "leadM"], "doctrine.pursuit");
   const attack = section(doc.attack, "doctrine.attack");
-  only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs"], "doctrine.attack");
+  only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs", "standoffProbeM", "straightProbeM", "slideOffsetsRad", "faceRad", "faceSettleMs"], "doctrine.attack");
   const movement = section(doc.movement, "doctrine.movement");
-  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM"], "doctrine.movement");
+  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM", "walkClearanceM", "queueHoldMs", "queueArrivalM", "teamSpreadA", "pickupWaitMs", "graphWaitMs", "useWaitMs", "rideSummonMs", "rideWaitMs"], "doctrine.movement");
+  const teamDoc = section(doc.team, "doctrine.team");
+  only(teamDoc, ["doorClaimTtlMs", "doneClaimTtlMs"], "doctrine.team");
   const exec = section(doc.executors, "doctrine.executors");
   only(exec, ["arm", "reload", "hunt", "defend", "patrol", "stand", "walk", "projectile"], "doctrine.executors");
   const arm = section(exec.arm, "doctrine.executors.arm");
@@ -221,6 +262,11 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       retreatThreatM: num(attack, "retreatThreatM", "doctrine.attack", D.attack.retreatThreatM),
       retreatEscapeM: num(attack, "retreatEscapeM", "doctrine.attack", D.attack.retreatEscapeM),
       retreatMaxMs: num(attack, "retreatMaxMs", "doctrine.attack", D.attack.retreatMaxMs),
+      standoffProbeM: num(attack, "standoffProbeM", "doctrine.attack", D.attack.standoffProbeM),
+      straightProbeM: num(attack, "straightProbeM", "doctrine.attack", D.attack.straightProbeM),
+      slideOffsetsRad: nums(attack, "slideOffsetsRad", "doctrine.attack", D.attack.slideOffsetsRad),
+      faceRad: num(attack, "faceRad", "doctrine.attack", D.attack.faceRad),
+      faceSettleMs: num(attack, "faceSettleMs", "doctrine.attack", D.attack.faceSettleMs),
     },
     movement: {
       standToleranceM: num(movement, "standToleranceM", "doctrine.movement", D.movement.standToleranceM),
@@ -230,6 +276,19 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       arrivalM: num(movement, "arrivalM", "doctrine.movement", D.movement.arrivalM),
       teamSpreadM: num(movement, "teamSpreadM", "doctrine.movement", D.movement.teamSpreadM),
       teamQueueM: num(movement, "teamQueueM", "doctrine.movement", D.movement.teamQueueM),
+      walkClearanceM: num(movement, "walkClearanceM", "doctrine.movement", D.movement.walkClearanceM),
+      queueHoldMs: num(movement, "queueHoldMs", "doctrine.movement", D.movement.queueHoldMs),
+      queueArrivalM: num(movement, "queueArrivalM", "doctrine.movement", D.movement.queueArrivalM),
+      teamSpreadA: num(movement, "teamSpreadA", "doctrine.movement", D.movement.teamSpreadA),
+      pickupWaitMs: num(movement, "pickupWaitMs", "doctrine.movement", D.movement.pickupWaitMs),
+      graphWaitMs: num(movement, "graphWaitMs", "doctrine.movement", D.movement.graphWaitMs),
+      useWaitMs: num(movement, "useWaitMs", "doctrine.movement", D.movement.useWaitMs),
+      rideSummonMs: num(movement, "rideSummonMs", "doctrine.movement", D.movement.rideSummonMs),
+      rideWaitMs: num(movement, "rideWaitMs", "doctrine.movement", D.movement.rideWaitMs),
+    },
+    team: {
+      doorClaimTtlMs: num(teamDoc, "doorClaimTtlMs", "doctrine.team", D.team.doorClaimTtlMs),
+      doneClaimTtlMs: num(teamDoc, "doneClaimTtlMs", "doctrine.team", D.team.doneClaimTtlMs),
     },
     executors: {
       arm: {
@@ -265,14 +324,75 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   };
 }
 
+/** One brain file's resolution: the typed brain, the `extends` chain and its hash. */
+export type BrainResolution = { brain: BrainFile; sources: string[]; hash: string };
+
 /**
- * Load and validate one brain file.
- * @post A JSON syntax error, a wrong `v`, an unknown key, a wrong-typed doctrine
- *       value or a `policy` key throws with the file and JSON paths.
- * @why The CLI resolves `--brain` once, before the session's first brain call; a
- *      malformed file must fail the run it was meant to tune.
+ * Canonical JSON: sorted object keys, no whitespace. The parity/GA identity of a
+ * resolved brain is this text, not the file set that produced it.
+ * @invariant Two resolutions that differ only in key order hash the same
+ *            (test: golden_snapshots_resolve_byte_equal).
  */
-export function loadBrain(path: string, log?: (line: string) => void): BrainFile {
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function isObj(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The whitelisted expression ops — an object using them is replaced whole, never patched. */
+const EXPR_OPS = new Set(["var", "==", "!=", "<", "<=", ">", ">=", "and", "or", "!", "if", "+", "-", "*", "/", "min", "max"]);
+
+function isExpr(value: Record<string, unknown>): boolean {
+  const keys = Object.keys(value);
+  return keys.length === 1 && EXPR_OPS.has(keys[0]!);
+}
+
+/** `policy.actions`/`policy.goals`: replace by id, append new after the base, base order kept. */
+function mergeById(base: readonly unknown[], over: readonly unknown[]): unknown[] {
+  const out = base.map((row) => row);
+  for (const row of over) {
+    const id = isObj(row) && typeof row.id === "string" ? row.id : undefined;
+    const at = id === undefined ? -1 : out.findIndex((b) => isObj(b) && b.id === id);
+    if (at >= 0) out[at] = row;
+    else out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Merge one raw brain object over another per the research §3 rules.
+ * @post Objects deep-merge; scalars/booleans/strings replace; `null` deletes a
+ *       map key; plain arrays replace; expression objects replace whole;
+ *       `policy.actions`/`goals` merge by id; params/facts/orders merge as maps.
+ */
+function mergeBrainObjects(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    if (value === null) {
+      delete out[key];
+      continue;
+    }
+    const prev = out[key];
+    if (Array.isArray(prev) && Array.isArray(value) && (key === "actions" || key === "goals")) {
+      out[key] = mergeById(prev, value);
+    } else if (isObj(prev) && isObj(value) && !isExpr(prev) && !isExpr(value)) {
+      out[key] = mergeBrainObjects(prev, value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** Read one raw brain file (no resolution) and check its own top-level keys. */
+function readBrainRaw(path: string): Record<string, unknown> {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -286,25 +406,90 @@ export function loadBrain(path: string, log?: (line: string) => void): BrainFile
     throw new Error(`brain ${path}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
   }
   const obj = section(parsed, "brain");
-  for (const key of Object.keys(obj)) {
-    if (["v", "id", "role", "risk", "doctrine", "policy"].includes(key)) continue;
-    throw new Error(`brain ${path}: unknown key "${key}"`);
+  // `only` prefixes `brain `: the path is the file itself, not a JSON sub-path.
+  only(obj, ["v", "id", "role", "risk", "doctrine", "policy", "extends"], path);
+  return obj;
+}
+
+/**
+ * Resolve one brain file: `extends` (string or list, later wins), the merge
+ * rules, the chain and the canonical hash.
+ * @pre `extends` names at most 5 ancestors; no cycles.
+ * @post The resolved object has no `extends`; a missing ancestor or a cycle
+ *       throws naming the chain; `sources` is base-first, the file last.
+ * @why Resolution happens at load (one code path, no build-order surprise); the
+ *      hash makes a GA score comparable only across identical resolved brains.
+ */
+function resolveRaw(path: string, chain: readonly string[]): { raw: Record<string, unknown>; sources: string[] } {
+  if (chain.length > 5) throw new Error(`brain ${path}: extends depth > 5 (${[...chain, path].join(" -> ")})`);
+  if (chain.includes(path)) throw new Error(`brain ${path}: extends cycle (${[...chain, path].join(" -> ")})`);
+  const raw = readBrainRaw(path);
+  const ext = raw.extends;
+  let sources: string[] = [];
+  let merged: Record<string, unknown> = {};
+  if (ext !== undefined) {
+    const list = typeof ext === "string" ? [ext] : Array.isArray(ext) ? ext.map(String) : null;
+    if (list === null || list.length === 0) throw new Error(`brain ${path}: extends must be a non-empty string or list`);
+    for (const rel of list) {
+      const child = join(dirname(path), rel);
+      const resolvedBase = resolveRaw(child, [...chain, path]);
+      merged = mergeBrainObjects(merged, resolvedBase.raw);
+      sources.push(...resolvedBase.sources);
+    }
   }
-  if (obj.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(obj.v)}`);
-  const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : "brain";
-  const doctrine = mergeDoctrine(obj.doctrine);
-  const policy = obj.policy === undefined ? undefined : mergePolicy(obj.policy);
-  log?.(`BRAIN brain=${id}${obj.role === undefined ? "" : ` role=${String(obj.role)}`}${obj.risk === undefined ? "" : ` risk=${String(obj.risk)}`} path=${path}`);
-  log?.(`BRAIN doctrine=${JSON.stringify(doctrine)}`);
-  if (policy) log?.(`BRAIN policy params=${Object.keys(policy.params).length} facts=${Object.keys(policy.facts).length} actions=${policy.actions.length} goals=${policy.goals.map((g) => g.id).join(",")}`);
-  return {
+  sources.push(path);
+  const { extends: _drop, ...own } = raw;
+  merged = mergeBrainObjects(merged, own);
+  return { raw: merged, sources };
+}
+
+/**
+ * Resolve one brain file to its typed brain, source chain and canonical hash.
+ * @post A wrong `v`, an unknown key, a wrong-typed doctrine value or a `policy`
+ *       key throws with the file, the ancestor chain and the JSON path.
+ * @invariant The resolved brain carries no `extends`
+ *            (test: resolve_extends_merges_base_then_overlay).
+ */
+export function resolveBrainFile(path: string): BrainResolution {
+  const { raw: merged, sources } = resolveRaw(path, []);
+  if (merged.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(merged.v)}`);
+  const id = typeof merged.id === "string" && merged.id.length > 0 ? merged.id : "brain";
+  let doctrine: BrainDoctrine;
+  let policy: BrainPolicy | undefined;
+  try {
+    doctrine = mergeDoctrine(merged.doctrine);
+    policy = merged.policy === undefined ? undefined : mergePolicy(merged.policy);
+  } catch (err) {
+    // Name the chain so an overlay's bad leaf is traceable to its source.
+    throw new Error(`brain ${path} (via ${sources.slice(0, -1).join(",") || "-"}): ${err instanceof Error ? err.message.replace(/^brain /, "") : String(err)}`);
+  }
+  const brain: BrainFile = {
     v: 1,
     id,
-    ...(typeof obj.role === "string" ? { role: obj.role } : {}),
-    ...(typeof obj.risk === "string" ? { risk: obj.risk } : {}),
+    ...(typeof merged.role === "string" ? { role: merged.role } : {}),
+    ...(typeof merged.risk === "string" ? { risk: merged.risk } : {}),
     doctrine,
     ...(policy ? { policy } : {}),
   };
+  const hash = createHash("sha256").update(canonicalJson(brain)).digest("hex");
+  return { brain, sources, hash };
+}
+
+/**
+ * Load and validate one brain file.
+ * @post A JSON syntax error, a wrong `v`, an unknown key, a wrong-typed doctrine
+ *       value or a `policy` key throws with the file and JSON paths.
+ * @why The CLI resolves `--brain` once, before the session's first brain call; a
+ *      malformed file must fail the run it was meant to tune.
+ */
+export function loadBrain(path: string, log?: (line: string) => void): BrainFile {
+  const resolved = resolveBrainFile(path);
+  const { brain } = resolved;
+  const chain = resolved.sources.map((s) => s.replace(/^brains\//, "")).join(",");
+  log?.(`BRAIN brain=${brain.id}${brain.role === undefined ? "" : ` role=${brain.role}`}${brain.risk === undefined ? "" : ` risk=${brain.risk}`} path=${path} sources=${chain} resolved=${resolved.hash.slice(0, 12)}`);
+  log?.(`BRAIN doctrine=${JSON.stringify(brain.doctrine)}`);
+  if (brain.policy) log?.(`BRAIN policy params=${Object.keys(brain.policy.params).length} facts=${Object.keys(brain.policy.facts).length} actions=${brain.policy.actions.length} goals=${brain.policy.goals.map((g) => g.id).join(",")}`);
+  return brain;
 }
 
 // ---------------------------------------------------------------------------

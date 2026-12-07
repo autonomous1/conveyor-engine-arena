@@ -5,6 +5,7 @@ One JSON file per brain. A brain has an identity header and two tiers:
 | key | what |
 |---|---|
 | `v` | format version (1) |
+| `extends` | one path or a list of ancestors, relative to the file (later wins); resolved at load |
 | `id` | the brain id (`soldier-default`) |
 | `role` / `risk` | the identity the role map selects on |
 | `doctrine` | P0 tuning: plan/pursuit budgets, attack bands, movement tolerances, executor defaults, predictor snap/blend |
@@ -17,11 +18,39 @@ selected brain travels with the session; there is no process-global brain
 (`packages/bot-client/src/brain-json.ts`, `brain-genome.ts`). `npm run build`
 ships `brains/` to `dist/web/brains/`; the host serves it as configuration.
 
+## `extends` — the resolution rules
+
+`base.json` is the shared brain; `soldier-default.json` and `commander-flank.json`
+extend it and list only their overrides (`risk`/`role`, `retreatHp`, `fireS`, the
+mission goal row). A fix in the base lands in every variant.
+
+`loadBrain` resolves the chain (base-first, the file last), merges, validates and
+hashes:
+
+1. `extends` is a string or a list (later wins), relative to the file; at most 5
+   ancestors; a cycle or a missing ancestor is an error naming the chain.
+2. Objects deep-merge; scalars/booleans/strings replace; `null` deletes a map
+   key; plain arrays replace; expression objects (`if`/`var`/…) replace whole.
+3. `policy.actions`/`policy.goals` merge **by `id`**: replace the same id, append
+   a new one after the base, keep the base order. `params`/`facts`/`orders` merge
+   as maps.
+4. `extends` is stripped from the resolved brain; `id`/`role`/`risk` are inherited
+   but overridable.
+5. The resolved brain is validated by the closed schema and hashed
+   (SHA-256 of the canonical JSON) — the log line
+   `BRAIN … sources=base.json,<file> resolved=<hash>`.
+
+Tools: `npm run brains:resolve brains/commander-flank.json` prints the chain, the
+hash and the canonical resolved brain; `npm run brains:check` resolves every brain
+named by `roles.json` and every `brains/*.json`, and fails on a cycle/unknown
+ancestor (`scripts/brains.ts`).
+
 ## Adding a brain
 
-1. Copy `soldier-default.json`, change `id`/`role`/`risk` and the values you want.
+1. Add a file that `extends` `base.json` (or another brain) and lists only the
+   `id`/`role`/`risk` and the values you want; put a shared value in `base.json`.
 2. Add a `brains` row and the role's risk bundle in `roles.json`.
-3. Validate: `node --import ./scripts/ts-ext-register.mjs -e 'import("./packages/bot-client/src/brain-json.ts").then(m => m.loadBrain("brains/<file>.json"))'`.
+3. Validate: `npm run brains:resolve brains/<file>.json` and `npm run brains:check`.
 4. `npm run build` and `node scripts/check-web-bundle.mjs web`.
 
 A genome is a numeric leaf addressed by JSON path. Only the whitelisted

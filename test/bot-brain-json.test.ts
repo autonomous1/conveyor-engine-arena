@@ -20,6 +20,11 @@ const DEFAULTS = {
     retreatThreatM: 8,
     retreatEscapeM: 18,
     retreatMaxMs: 6_000,
+    standoffProbeM: 1,
+    straightProbeM: 1.2,
+    slideOffsetsRad: [0.6, -0.6, 1.2, -1.2, 1.8, -1.8],
+    faceRad: 0.05,
+    faceSettleMs: 150,
   },
   movement: {
     standToleranceM: 0.35,
@@ -29,7 +34,17 @@ const DEFAULTS = {
     arrivalM: 0.6,
     teamSpreadM: 1.2,
     teamQueueM: 2,
+    walkClearanceM: 0.06,
+    queueHoldMs: 12_000,
+    queueArrivalM: 1,
+    teamSpreadA: 0,
+    pickupWaitMs: 2_000,
+    graphWaitMs: 1_500,
+    useWaitMs: 1_000,
+    rideSummonMs: 30_000,
+    rideWaitMs: 60_000,
   },
+  team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },
@@ -88,6 +103,45 @@ test("load_brain_validates_with_json_paths_and_merges_defaults", () => {
     const again = loadBrain(file("second.json", { v: 1, doctrine: { plan: { planBudgetMs: 900 } } }));
     assert.equal(again.doctrine.plan.planBudgetMs, 900);
     assert.equal(DEFAULT_DOCTRINE.plan.planBudgetMs, 600);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("load_brain_accepts_extends_and_the_extended_doctrine", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "brain-json-"));
+  const file = (name: string, body: unknown): string => {
+    const target = path.join(dir, name);
+    writeFileSync(target, JSON.stringify(body));
+    return target;
+  };
+  try {
+    file("base.json", { v: 1, doctrine: { movement: { walkClearanceM: 0.2 } } });
+    const leaf = file("leaf.json", {
+      v: 1,
+      extends: "base.json",
+      doctrine: { attack: { slideOffsetsRad: [0.3] }, team: { doneClaimTtlMs: 90_000 } },
+    });
+    const loaded = loadBrain(leaf);
+    assert.equal(loaded.doctrine.movement.walkClearanceM, 0.2, "the inherited doctrine value is resolved");
+    assert.deepEqual(loaded.doctrine.attack.slideOffsetsRad, [0.3], "a plain array is overridden whole");
+    assert.equal(loaded.doctrine.team.doneClaimTtlMs, 90_000, "the team group parses");
+    assert.equal("extends" in loaded, false, "extends never survives the resolution");
+
+    const plain = loadBrain(file("plain.json", { v: 1, doctrine: {} }));
+    assert.equal(plain.doctrine.movement.walkClearanceM, 0.06, "a missing key keeps the default");
+    assert.deepEqual(plain.doctrine.team, { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 });
+
+    assert.throws(
+      () => loadBrain(file("bogus.json", { v: 1, doctrine: { movement: { bogusKey: 1 } } })),
+      /doctrine\.movement\.bogusKey/,
+      "an unknown doctrine key still fails by JSON path",
+    );
+    assert.throws(
+      () => loadBrain(file("top.json", { v: 1, extra: 1 })),
+      /extra: unknown key/,
+      "an unknown top-level key still fails",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
