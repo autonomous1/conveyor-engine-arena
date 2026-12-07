@@ -24,6 +24,7 @@ import {
 } from "../shared/hitscan.js";
 import { deliverAuditFrame } from "./audit.js";
 import { clientSeesPawn, deliverHealthFrames } from "./health.js";
+import type { MatchTelemetry } from "./telemetry.js";
 import type { SpatialDAG } from "../shared/spatial-dag.js";
 
 /**
@@ -71,6 +72,8 @@ export function createArenaFire(opts: {
   dag?: SpatialDAG;
   /** Dynamic shut-door boxes for the DAG path. */
   dynamic?: () => readonly TraceAabb[];
+  /** Per-match sink the in-process GA host owns. Absent keeps the host wire-only. */
+  telemetry?: MatchTelemetry;
 }): ArenaFire {
   const now = opts.now ?? Date.now;
   const gates = new Map<number, { sessionId: number; gate: FireGate }>();
@@ -117,15 +120,21 @@ export function createArenaFire(opts: {
     const hitId = traced.hitId;
     if (hitId !== undefined && hitId !== entity && capsules.some((cap) => cap.id === hitId)) {
       let killed = false;
+      opts.telemetry?.fire(entity, hitId, true);
       if (opts.health) {
+        const before = opts.health.get(hitId).hp;
         const next = opts.health.wound(hitId, entity, undefined, "laser");
         if (next) {
+          opts.telemetry?.wound(hitId, before - next.hp);
+          if (next.dead) opts.telemetry?.death(hitId);
           log.writePawn(`health pawn=${hitId} ${next.hp}`);
           deliverHealthFrames(opts.server, opts.server.connected, [healthFrame(hitId, next.hp, next.dead, next.dead ? "laser" : undefined)]);
           killed = next.hp === 0;
         }
       }
       audit.pawnHit(killed);
+    } else {
+      opts.telemetry?.fire(entity, undefined, false);
     }
     return "done";
   }

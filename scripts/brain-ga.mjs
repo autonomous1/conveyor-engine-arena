@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * The P3 GA harness in its production home (task 242).
+ * The P3 GA harness in its production home (task 242) + the G0 match-v2
+ * telemetry (task 290).
  *
  * One match = a fresh in-process host (`loadArena` + `createArenaHost`, the
  * engine's wander seed is fixed in `game.ts`), a `memoryPair()` transport, and
@@ -12,7 +13,13 @@
  * The genome is applied in memory through `setGene` (never a written variant
  * file, never `brains/`). Results go to `plan/dsh-tasks/logs/brain-ga-*.ndjson`.
  *
+ * G0 (290): the row is match-v2. The host's `telemetry.snapshot()` carries the
+ * fire/hit/wound/death rows (damage dealt/taken, hp transitions); the command
+ * host's log carries `stuck`, `no plan:`, `DOORSTEP … failed`, the `plan done
+ * <ms>` timings and the `HUNT` lines. `--screen` is a 20 s screening match.
+ *
  * Run: npm run brain:ga -- --genome brains/soldier-default.json --seed 20260917 --repeats 3 --seconds 60
+ *      npm run brain:ga -- --genome brains/soldier-default.json --seed 20260917 --screen --repeats 3
  *      npm run brain:ga -- --genome brains/soldier-default.json --seed 20260917 --sweep <file> --seconds 60
  *      npm run brain:ga -- --dry-run --genome brains/soldier-default.json --seed 1
  *
@@ -23,26 +30,16 @@
  */
 import { createServer } from "node:http";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { memoryPair } from "conveyor-engine-transport-ws";
 import { loadArena } from "../src/server/world-loader.ts";
 import { createArenaHost } from "../src/server/arena-host.ts";
 import { connectBot } from "../packages/bot-client/src/connection.ts";
 import { createCommandHost } from "../packages/bot-client/src/commands.ts";
-import { loadBrain } from "../packages/bot-client/src/brain-json.ts";
+import { loadBrain, canonicalJson } from "../packages/bot-client/src/brain-json.ts";
 import { GENE_PATHS, setGene } from "../packages/bot-client/src/brain-genome.ts";
 
-const argv = process.argv.slice(2);
-const arg = (name) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 ? argv[i + 1] : undefined;
-};
-const DRY_RUN = argv.includes("--dry-run");
-const GENOME = arg("genome") ?? "brains/soldier-default.json";
-const SECONDS = Number(arg("seconds") ?? 60);
-const REPEATS = Number(arg("repeats") ?? 3);
-const SEED_RAW = arg("seed");
-const SWEEP_FILE = arg("sweep");
-const PRELOAD_CRATE = arg("crate");
 const LOG_DIR = "plan/dsh-tasks/logs";
 const ENGINE_SEED = 20_260_917; // `splitMix(20260917)` in src/server/game.ts (fixed; F7)
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -50,57 +47,121 @@ const NDJSON = `${LOG_DIR}/brain-ga-${STAMP}.ndjson`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const fitnessOf = (row) => row.kills - 0.5 * row.deaths;
+const hashOf = (brain) => createHash("sha256").update(canonicalJson(brain)).digest("hex");
 
-if (SEED_RAW === undefined || SEED_RAW === "") {
-  console.error("brain:ga: --seed is required (the engine's wander seed is fixed at 20260917)");
-  process.exit(2);
-}
-const SEED = Number(SEED_RAW);
-if (!Number.isFinite(SEED)) {
-  console.error(`brain:ga: bad seed ${SEED_RAW}`);
-  process.exit(2);
-}
-if (SEED !== ENGINE_SEED) console.error(`GA warn seed=${SEED} engine=${ENGINE_SEED} (the engine seed is fixed; F7)`);
-
-function sweepGenes() {
-  if (SWEEP_FILE === undefined) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(readFileSync(SWEEP_FILE, "utf8"));
-  } catch (err) {
-    console.error(`brain:ga: --sweep ${SWEEP_FILE}: ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-  }
-  const genes = Array.isArray(parsed?.genes) ? parsed.genes : [];
-  if (genes.length === 0) {
-    console.error(`brain:ga: --sweep ${SWEEP_FILE}: expected {genes:[{path,values}]}`);
-    process.exit(1);
-  }
-  for (const row of genes) {
-    if (!(GENE_PATHS.includes(row?.path))) {
-      console.error(`brain:ga: --sweep ${SWEEP_FILE}: unknown gene ${String(row?.path)} (known: ${GENE_PATHS.join(", ")})`);
-      process.exit(1);
-    }
-    if (!Array.isArray(row.values) || row.values.length === 0 || row.values.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
-      console.error(`brain:ga: --sweep ${SWEEP_FILE}: ${row.path} values must be a non-empty finite-number array`);
-      process.exit(1);
-    }
-  }
-  return genes;
+/** Nearest-rank percentile; `null` for an empty sample. */
+export function percentile(values, p) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[at];
 }
 
-const BASE = loadBrain(GENOME);
-const GENES = sweepGenes();
-
-if (DRY_RUN) {
-  console.log(`GA dry-run genome=${BASE.id} path=${GENOME} seed=${SEED} engine=${ENGINE_SEED}`);
-  for (const gene of GENES) {
-    for (const value of gene.values) {
-      const variant = setGene(BASE, gene.path, value);
-      console.log(`GA dry-run genome=${variant.id} gene=${gene.path} value=${value}`);
-    }
+/**
+ * The bot-derived counters from the command host's log (already timestamped).
+ * @post `firstKillT` is the `HUNT result … kills=1` line (the first kill), not the
+ *       first target seen; `planMs` is every `plan done <ms>` sample.
+ */
+export function deriveBotCounters(lines) {
+  const planMs = [];
+  let stuck = 0;
+  let noPlan = 0;
+  let doorFails = 0;
+  let shots = 0;
+  let firstKillT;
+  let huntElapsedS;
+  for (const { t, line } of lines) {
+    if (line.includes("stuck: ")) stuck += 1;
+    if (line.includes("no plan: ")) noPlan += 1;
+    if (/DOORSTEP .*phase=failed/.test(line)) doorFails += 1;
+    const plan = /plan done (\d+)ms/.exec(line);
+    if (plan) planMs.push(Number(plan[1]));
+    if (line.includes("attack: fire")) shots += 1;
+    if (firstKillT === undefined && /HUNT result .*kills=1\b/.test(line)) firstKillT = t;
+    const elapsed = /HUNT end .* elapsed=([\d.]+)s/.exec(line);
+    if (elapsed) huntElapsedS = Number(elapsed[1]);
   }
-  process.exit(0);
+  return { stuck, noPlan, doorFails, planMs, shots, firstKillT, huntElapsedS };
+}
+
+/** A `no-self`/`not-armed`/`no-ammo`/`error` result is invalid; a death is not. */
+function invalidOf(why) {
+  if (why === "bad-args") return "bad-args:command-rejected";
+  if (why === "no-self" || why.startsWith("no-self:")) return "no-self";
+  if (why.startsWith("not-armed")) return why;
+  if (why.startsWith("no-ammo")) return why;
+  if (why.startsWith("error:")) return why;
+  return null;
+}
+
+/**
+ * Build one match-v2 row (research §3.1) from the host telemetry, the hunt result
+ * and the bot-derived counters.
+ * @post Every field is present; an invalid run keeps its rows and names the
+ *       reason instead of being dropped; `snapshot` rows are not mutated.
+ */
+export function buildMatchRow(input) {
+  const {
+    brain, resolvedHash, genome, seed, durationS, mode, opponents, matchId, self,
+    result, telemetry, counters, huntStart,
+  } = input;
+  const damage = telemetry?.damage ?? [];
+  const health = telemetry?.health ?? [];
+  const selfRows = self === undefined ? [] : health.filter((row) => row.entity === self);
+  const hpStart = selfRows.length > 0 ? selfRows[0].hp : (result.hp ?? 100);
+  const hpEnd = self === undefined ? (result.hp ?? hpStart) : (selfRows.at(-1)?.hp ?? result.hp ?? hpStart);
+  const hpMin = selfRows.reduce((min, row) => Math.min(min, row.hp), hpStart);
+  const damageDealt = damage.filter((row) => row.shooter === self).reduce((sum, row) => sum + row.amount, 0);
+  const damageTaken = damage.filter((row) => row.target === self).reduce((sum, row) => sum + row.amount, 0);
+  const invalid = invalidOf(result.why);
+  const kills = result.kills;
+  const deaths = result.deaths;
+  const elapsedS = counters.huntElapsedS ?? result.wallMs / 1000;
+  const firstKillS = counters.firstKillT === undefined || huntStart === undefined
+    ? null
+    : Number(((counters.firstKillT - huntStart) / 1000).toFixed(2));
+  return {
+    v: 2,
+    brain,
+    resolvedHash,
+    genome,
+    seed,
+    durationS,
+    mode,
+    opponents,
+    matchId,
+    kills,
+    deaths,
+    shots: result.shots,
+    hits: telemetry?.hits ?? 0,
+    damageDealt,
+    damageTaken,
+    hpStart,
+    hpMin,
+    hpEnd,
+    reloads: result.reloads ?? 0,
+    heals: result.heals ?? 0,
+    firstKillS,
+    killsPerMin: elapsedS > 0 ? Number((kills / (elapsedS / 60)).toFixed(2)) : 0,
+    ammoUsed: result.shots,
+    stuck: counters.stuck,
+    noPlan: counters.noPlan,
+    doorFails: counters.doorFails,
+    planMsP50: percentile(counters.planMs, 50),
+    planMsP95: percentile(counters.planMs, 95),
+    win: invalid === null && kills > 0 && deaths === 0,
+    invalid,
+    wallMs: result.wallMs,
+    why: result.why,
+  };
+}
+
+function record(row) {
+  mkdirSync(LOG_DIR, { recursive: true });
+  appendFileSync(NDJSON, `${JSON.stringify(row)}\n`);
+  console.log(
+    `GA row v2 brain=${row.brain} mode=${row.mode} seed=${row.seed} kills=${row.kills} deaths=${row.deaths} hits=${row.hits}/${row.shots} dmg=${row.damageDealt}/${row.damageTaken} hp=${row.hpStart}/${row.hpMin}/${row.hpEnd} stuck=${row.stuck} noPlan=${row.noPlan} doorFails=${row.doorFails} planP50=${row.planMsP50} planP95=${row.planMsP95} firstKillS=${String(row.firstKillS)} fitness=${fitnessOf(row)} invalid=${String(row.invalid)} wallMs=${row.wallMs}`,
+  );
 }
 
 // ---- the wire adapters (TransportSocket <-> the bot and the host) ----------
@@ -156,17 +217,12 @@ function hostConn(transport) {
   };
 }
 
-function record(row) {
-  mkdirSync(LOG_DIR, { recursive: true });
-  appendFileSync(NDJSON, `${JSON.stringify(row)}\n`);
-  console.log(`GA row genome=${String(row.genome)} gene=${String(row.gene)} value=${String(row.value)} seed=${row.seed} fitness=${row.fitness} kills=${row.kills} deaths=${row.deaths} shots=${row.shots} wallMs=${row.wallMs} why=${String(row.why)}`);
-}
-
 /**
  * Run one in-process match for a brain, from the genome variant (already loaded).
- * @post The host, the HTTP shim and both transport ends are closed, even on error.
+ * @post The host, the HTTP shim and both transport ends are closed, even on error;
+ *       the telemetry snapshot and the bot log are captured before `host.stop()`.
  */
-async function match(brain, label) {
+async function match(brain, label, seconds, preloadCrate) {
   const started = Date.now();
   const consoleLog = console.log;
   console.log = (...args) => console.error(...args); // loadArena's prop spam
@@ -188,7 +244,8 @@ async function match(brain, label) {
   await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
   const port = http.address().port;
   let session;
-  const result = { kills: 0, shots: 0, deaths: 0, ok: false, why: "-", wallMs: 0 };
+  const lines = [];
+  const result = { kills: 0, shots: 0, deaths: 0, reloads: 0, heals: 0, hp: null, ok: false, why: "-", wallMs: 0 };
   try {
     session = await connectBot({
       url: `http://127.0.0.1:${port}`,
@@ -207,7 +264,10 @@ async function match(brain, label) {
     }
     const cmd = createCommandHost({
       session,
-      log: (line) => console.error(`${label} ${line}`),
+      log: (line) => {
+        lines.push({ t: Date.now(), line });
+        console.error(`${label} ${line}`);
+      },
       doctrine: brain.doctrine,
       ...(brain.policy ? { policy: brain.policy } : {}),
     });
@@ -217,22 +277,30 @@ async function match(brain, label) {
       result.why = `not-armed:${arm.why}`;
       return result;
     }
-    const reload = await cmd.dispatch({ id: `${label}-reload`, name: "reload", args: PRELOAD_CRATE ? { crate: PRELOAD_CRATE } : {} });
+    const reload = await cmd.dispatch({ id: `${label}-reload`, name: "reload", args: preloadCrate ? { crate: preloadCrate } : {} });
     console.error(`${label} preload ok=${reload.ok ? 1 : 0} ammo=${world.ammo()} why=${reload.ok ? "-" : reload.why}`);
     if (world.ammo() <= 0) {
       result.why = `no-ammo:${reload.ok ? "-" : reload.why}`;
       return result;
     }
-    const hunt = await cmd.dispatch({ id: `${label}-hunt`, name: "hunt", args: { minutes: SECONDS / 60 } });
+    result.self = world.self()?.id;
+    const huntStart = Date.now();
+    const hunt = await cmd.dispatch({ id: `${label}-hunt`, name: "hunt", args: { minutes: seconds / 60 } });
     const data = hunt.ok ? hunt.data : undefined;
     result.kills = data?.kills ?? 0;
     result.shots = data?.shots ?? 0;
+    result.reloads = data?.reloads ?? 0;
+    result.heals = data?.heals ?? 0;
+    result.hp = data?.hp ?? null;
     result.deaths = world.health?.()?.dead === true || (!hunt.ok && "why" in hunt && hunt.why === "died") ? 1 : 0;
     result.ok = hunt.ok;
     result.why = hunt.ok ? "-" : "why" in hunt ? hunt.why : "?";
+    result.huntStart = huntStart;
   } catch (err) {
     result.why = `error:${err instanceof Error ? err.message : String(err)}`;
   } finally {
+    result.telemetry = host.telemetry.snapshot();
+    result.counters = deriveBotCounters(lines);
     session?.close();
     await sleep(200);
     http.close();
@@ -242,47 +310,138 @@ async function match(brain, label) {
   return result;
 }
 
-async function runOne(brain, label, gene, value) {
-  const r = await match(brain, label);
-  const row = {
-    genome: brain.id,
-    gene: gene ?? "-",
-    value: value ?? "-",
-    seed: SEED,
-    engineSeed: ENGINE_SEED,
-    seconds: SECONDS,
-    kills: r.kills,
-    deaths: r.deaths,
-    shots: r.shots,
-    fitness: fitnessOf(r),
-    wallMs: r.wallMs,
-    why: r.why,
-  };
+async function runOne(brain, label, gene, value, opts) {
+  const r = await match(brain, label, opts.seconds, opts.crate);
+  const row = buildMatchRow({
+    brain: brain.id,
+    resolvedHash: hashOf(brain),
+    genome: gene === undefined ? {} : { [gene]: value },
+    seed: opts.seed,
+    durationS: opts.seconds,
+    mode: opts.mode,
+    opponents: "npc-hunt",
+    matchId: `${STAMP}-${label}`,
+    self: r.self,
+    result: r,
+    telemetry: r.telemetry,
+    counters: r.counters,
+    huntStart: r.huntStart,
+  });
   record(row);
   return row;
 }
 
-// ---- the sweep: baseline + one match per (gene, value) ---------------------
-if (GENES.length > 0) {
-  await runOne(BASE, "baseline", "-", "-");
-  for (const gene of GENES) {
-    const rows = [];
-    for (const value of gene.values) {
-      const variant = setGene(BASE, gene.path, value);
-      rows.push(await runOne(variant, `${gene.path}=${value}`, gene.path, value));
-    }
-    const fits = rows.map((row) => row.fitness);
-    console.log(`GA summary gene=${gene.path} values=${fits.join(",")} spread=${(Math.max(...fits) - Math.min(...fits)).toFixed(2)}`);
+async function main() {
+  const argv = process.argv.slice(2);
+  const arg = (name) => {
+    const i = argv.indexOf(`--${name}`);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const DRY_RUN = argv.includes("--dry-run");
+  const SCREEN = argv.includes("--screen");
+  // The hunt handler rejects minutes < 0.5, so a screening match is 30 s, not 20:
+  // a true 20 s screen needs a `commands.ts` change (outside this task).
+  const SCREEN_SECONDS = 30;
+  const GENOME = arg("genome") ?? "brains/soldier-default.json";
+  let SECONDS = Number(arg("seconds") ?? (SCREEN ? SCREEN_SECONDS : 60));
+  if (SCREEN && SECONDS < SCREEN_SECONDS) {
+    console.error(`brain:ga: --screen ${SECONDS}s is below the hunt's 0.5-minute floor; using ${SCREEN_SECONDS}s`);
+    SECONDS = SCREEN_SECONDS;
   }
+  const REPEATS = Number(arg("repeats") ?? 3);
+  const SEED_RAW = arg("seed");
+  const SWEEP_FILE = arg("sweep");
+  const PRELOAD_CRATE = arg("crate");
+  const mode = SCREEN ? "screen" : "match";
+
+  if (SEED_RAW === undefined || SEED_RAW === "") {
+    console.error("brain:ga: --seed is required (the engine's wander seed is fixed at 20260917)");
+    process.exit(2);
+  }
+  const SEED = Number(SEED_RAW);
+  if (!Number.isFinite(SEED)) {
+    console.error(`brain:ga: bad seed ${SEED_RAW}`);
+    process.exit(2);
+  }
+  if (SEED !== ENGINE_SEED) console.error(`GA warn seed=${SEED} engine=${ENGINE_SEED} (the engine seed is fixed; F7)`);
+
+  const sweepGenes = () => {
+    if (SWEEP_FILE === undefined) return [];
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(SWEEP_FILE, "utf8"));
+    } catch (err) {
+      console.error(`brain:ga: --sweep ${SWEEP_FILE}: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+    const genes = Array.isArray(parsed?.genes) ? parsed.genes : [];
+    if (genes.length === 0) {
+      console.error(`brain:ga: --sweep ${SWEEP_FILE}: expected {genes:[{path,values}]}`);
+      process.exit(1);
+    }
+    for (const row of genes) {
+      if (!GENE_PATHS.includes(row?.path)) {
+        console.error(`brain:ga: --sweep ${SWEEP_FILE}: unknown gene ${String(row?.path)} (known: ${GENE_PATHS.join(", ")})`);
+        process.exit(1);
+      }
+      if (!Array.isArray(row.values) || row.values.length === 0 || row.values.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+        console.error(`brain:ga: --sweep ${SWEEP_FILE}: ${row.path} values must be a non-empty finite-number array`);
+        process.exit(1);
+      }
+    }
+    return genes;
+  };
+
+  const BASE = loadBrain(GENOME);
+  const GENES = sweepGenes();
+  const opts = { seconds: SECONDS, mode, seed: SEED, crate: PRELOAD_CRATE };
+
+  if (DRY_RUN) {
+    console.log(`GA dry-run genome=${BASE.id} path=${GENOME} seed=${SEED} engine=${ENGINE_SEED} mode=${mode} seconds=${SECONDS}`);
+    for (const gene of GENES) {
+      for (const value of gene.values) {
+        const variant = setGene(BASE, gene.path, value);
+        console.log(`GA dry-run genome=${variant.id} gene=${gene.path} value=${value}`);
+      }
+    }
+    process.exit(0);
+  }
+
+  // ---- the sweep: baseline + one match per (gene, value) -------------------
+  if (GENES.length > 0) {
+    await runOne(BASE, "baseline", undefined, undefined, opts);
+    for (const gene of GENES) {
+      const rows = [];
+      for (const value of gene.values) {
+        const variant = setGene(BASE, gene.path, value);
+        rows.push(await runOne(variant, `${gene.path}=${value}`, gene.path, value, opts));
+      }
+      const fits = rows.map((row) => fitnessOf(row));
+      console.log(`GA summary gene=${gene.path} values=${fits.join(",")} spread=${(Math.max(...fits) - Math.min(...fits)).toFixed(2)}`);
+    }
+    process.exit(0);
+  }
+
+  // ---- repeatability (the default mode) -----------------------------------
+  const scores = [];
+  for (let i = 1; i <= REPEATS; i += 1) {
+    const row = await runOne(BASE, `repeat-${i}`, undefined, undefined, opts);
+    // An invalid run is written with its reason and excluded from the aggregate.
+    if (row.invalid !== null) {
+      console.error(`GA exclude match=${row.matchId} reason=${row.invalid}`);
+      continue;
+    }
+    scores.push(fitnessOf(row));
+  }
+  const spread = scores.length > 0 ? Math.max(...scores) - Math.min(...scores) : 0;
+  const mean = scores.length > 0 ? scores.reduce((sum, value) => sum + value, 0) / scores.length : 0;
+  const sd = scores.length > 1
+    ? Math.sqrt(scores.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (scores.length - 1))
+    : 0;
+  console.log(`GA repeat genome=${BASE.id} seed=${SEED} mode=${mode} scores=${scores.join(",")} spread=${spread.toFixed(2)} mean=${mean.toFixed(2)} sd=${sd.toFixed(2)} rows=${NDJSON}`);
   process.exit(0);
 }
 
-// ---- repeatability (the default mode) -------------------------------------
-const scores = [];
-for (let i = 1; i <= REPEATS; i += 1) {
-  const row = await runOne(BASE, `repeat-${i}`, "-", "-");
-  scores.push(row.fitness);
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main();
 }
-const spread = Math.max(...scores) - Math.min(...scores);
-console.log(`GA repeat genome=${BASE.id} seed=${SEED} scores=${scores.join(",")} spread=${spread.toFixed(2)} rows=${NDJSON}`);
-process.exit(0);

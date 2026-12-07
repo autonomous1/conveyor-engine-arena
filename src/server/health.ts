@@ -6,6 +6,7 @@
 // Invariants: Sent state is per session — a reconnect starts with an empty row.
 import { encodeFrame, type EngineWsServer } from "conveyor-engine-transport-ws";
 import type { HealthFrame } from "../shared/health.js";
+import type { MatchTelemetry } from "./telemetry.js";
 
 /**
  * @post Owner always sees their pawn. Everyone else needs it in the last
@@ -49,13 +50,17 @@ export function sentFor<T>(
 /**
  * Arena health frame on the same socket that already carries snapshots.
  * @post Only a value this client session has not seen for that pawn is sent.
+ * @post Each frame reaches an optional match sink once, before the per-client
+ *       dedupe (the sink dedupes by `entity|hp|dead` itself).
  */
 export function deliverHealthFrames(
   server: EngineWsServer,
   clientIds: Iterable<number>,
   frames: readonly HealthFrame[],
+  telemetry?: MatchTelemetry,
 ): void {
   if (frames.length === 0) return;
+  if (telemetry) for (const frame of frames) telemetry.health(frame);
   const texts: (string | undefined)[] = [];
   for (const clientId of clientIds) {
     const socket = server.session(clientId)?.socket;

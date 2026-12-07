@@ -38,6 +38,7 @@ import { placeAt, type SceneGraph, type ScenePortal, type Vec3 } from "../shared
 import { buildWanderStallDump, writeWanderStallDump } from "./wander-debug.js";
 import { deliverAuditFrame } from "./audit.js";
 import { deliverHealthFrames } from "./health.js";
+import type { MatchTelemetry } from "./telemetry.js";
 import { dispatchHostFrame, hostSnapPath } from "./host-path.js";
 import { createTickMetrics } from "./tick-metrics.js";
 import type { WanderAgent } from "./world-loader.js";
@@ -991,6 +992,8 @@ export function startWanderLoop(
   /** Cab step. Rider ids skip input for this tick and ride through slabs. */
   elevators?: { step(dt: number): readonly number[] },
   wanderNav?: WanderNav,
+  /** Per-match sink the in-process GA host owns. Absent is the live host. */
+  telemetry?: MatchTelemetry,
 ): () => void {
   const rng = splitMix(20260917);
   const navCache = createNavCache();
@@ -1103,7 +1106,7 @@ export function startWanderLoop(
     }
     metrics.endPhase("publish");
     // Only changed or not-yet-seen rows leave; a new session gets every visible pawn once.
-    if (health && snapped.length > 0) deliverHealthFrames(server, snapped, health.frames());
+    if (health && snapped.length > 0) deliverHealthFrames(server, snapped, health.frames(), telemetry);
     if (audit) deliverAuditFrame(server, audit.frame());
     if (tick <= 3 || tick % 40 === 0) {
       log(`[live] ${JSON.stringify({

@@ -26,6 +26,7 @@ import { createHostBotSense } from "./bot-sense.js";
 import { createArenaDoors, createDoorBlockers } from "./doors.js";
 import { createArenaElevators } from "./elevators.js";
 import { createArenaFire } from "./fire.js";
+import { createMatchTelemetry, type MatchTelemetry } from "./telemetry.js";
 import { applyPawnModel, claimClearSpawn, createHeldInputs, placePawn, startPropAnimation, startWanderLoop, teleportBlockReason } from "./game.js";
 import { playerRoster, playerTeams } from "./players.js";
 import { createArenaClaims } from "./claims.js";
@@ -116,6 +117,8 @@ export type ArenaSession = {
   sceneGraphReady: Promise<void>;
   /** Read-only sensed state of the wander bots. */
   botSense: BotSenseReader;
+  /** Per-match host telemetry (fire/wound/death/health); the GA harness reads it. */
+  telemetry: MatchTelemetry;
   attach(conn: HostConn): void;
   stop(): void;
 };
@@ -414,12 +417,15 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     pawnHeight: loaded.view.pawnHeight,
     liveDoors: () => doorHost.snapshot(),
   };
+  // The GA's measurement sink: fire/wound/death/health without a protocol frame.
+  const telemetry = createMatchTelemetry();
   // Fire is built first so the brain can shoot. Without the two callbacks FightBack stays off.
   const fire = createArenaFire({
     world: loaded.world,
     server: engine,
     health,
     audit,
+    telemetry,
     send(clientId, frame) {
       engine.session(clientId)?.socket.send(encodeFrame(frame));
     },
@@ -510,7 +516,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     botSense.update(bodies);
     botBrain?.update();
     botLabels.update();
-  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav);
+  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry);
   const propClips = startPropAnimation(loaded.view.props);
   const arenaJson = JSON.stringify({ ...loaded.view, propClips });
 
@@ -544,6 +550,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     },
     sceneGraphReady,
     botSense: { get: (id) => botSense.get(id), ids: () => botSense.ids() },
+    telemetry,
     attach(conn) {
       const denyTeleport = (clientId: number): void => {
         if (!teleportDenyLog.shouldLog(clientId, Date.now())) return;
