@@ -225,13 +225,15 @@ function hostConn(transport) {
  * @post The host, the HTTP shim and both transport ends are closed, even on error;
  *       the telemetry snapshot and the bot log are captured before `host.stop()`.
  */
-async function match(brain, label, seconds, preloadCrate) {
+async function match(brain, label, seconds, preloadCrate, seed) {
   const started = Date.now();
   const consoleLog = console.log;
   console.log = (...args) => console.error(...args); // loadArena's prop spam
   const loaded = loadArena();
   console.log = consoleLog;
-  const host = createArenaHost(loaded, { grantSceneGraph: true });
+  // 298: the per-match seed is real, and the host grants the ammo the crate
+  // preload used to route-luck (the prologue can no longer void a match).
+  const host = createArenaHost(loaded, { grantSceneGraph: true, seed, preloadAmmo: 30 });
   await host.sceneGraphReady;
   const pair = memoryPair();
   host.attach(hostConn(pair.server));
@@ -281,11 +283,15 @@ async function match(brain, label, seconds, preloadCrate) {
       result.why = `not-armed:${arm.why}`;
       return result;
     }
-    const reload = await cmd.dispatch({ id: `${label}-reload`, name: "reload", args: preloadCrate ? { crate: preloadCrate } : {} });
-    console.error(`${label} preload ok=${reload.ok ? 1 : 0} ammo=${world.ammo()} why=${reload.ok ? "-" : reload.why}`);
     if (world.ammo() <= 0) {
-      result.why = `no-ammo:${reload.ok ? "-" : reload.why}`;
-      return result;
+      const reload = await cmd.dispatch({ id: `${label}-reload`, name: "reload", args: preloadCrate ? { crate: preloadCrate } : {} });
+      console.error(`${label} preload ok=${reload.ok ? 1 : 0} ammo=${world.ammo()} why=${reload.ok ? "-" : reload.why}`);
+      if (world.ammo() <= 0) {
+        result.why = `no-ammo:${reload.ok ? "-" : reload.why}`;
+        return result;
+      }
+    } else {
+      console.error(`${label} preload ammo=${world.ammo()} (host grant)`);
     }
     result.self = world.self()?.id;
     const huntStart = Date.now();
@@ -315,7 +321,7 @@ async function match(brain, label, seconds, preloadCrate) {
 }
 
 async function runOne(brain, label, gene, value, opts) {
-  const r = await match(brain, label, opts.seconds, opts.crate);
+  const r = await match(brain, label, opts.seconds, opts.crate, opts.seed);
   const row = buildMatchRow({
     brain: brain.id,
     resolvedHash: hashOf(brain),

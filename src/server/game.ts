@@ -994,8 +994,10 @@ export function startWanderLoop(
   wanderNav?: WanderNav,
   /** Per-match sink the in-process GA host owns. Absent is the live host. */
   telemetry?: MatchTelemetry,
+  /** The wander rng seed (the GA's per-match seed); the live host's fixed constant by default. */
+  wanderSeed = 20_260_917,
 ): () => void {
-  const rng = splitMix(20260917);
+  const rng = splitMix(wanderSeed);
   const navCache = createNavCache();
   const snaps = hostSnapPath((clientId, envelope) => {
     server.sendSnapshot(clientId, envelope);

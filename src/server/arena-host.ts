@@ -99,6 +99,10 @@ export type ArenaHostOptions = {
    * verified claims include the `scene-graph` scope.
    */
   grantSceneGraph?: boolean;
+  /** The wander rng seed (the GA's per-match seed). Default 20260917. */
+  seed?: number;
+  /** Ammo granted to the first owned pawn on welcome (the GA's deterministic prologue). */
+  preloadAmmo?: number;
 };
 
 /**
@@ -119,6 +123,8 @@ export type ArenaSession = {
   botSense: BotSenseReader;
   /** Per-match host telemetry (fire/wound/death/health); the GA harness reads it. */
   telemetry: MatchTelemetry;
+  /** The wander rng seed this host runs on. */
+  seed: number;
   attach(conn: HostConn): void;
   stop(): void;
 };
@@ -130,6 +136,8 @@ export type ArenaSession = {
 export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession {
   const holdNpcs = opts.holdNpcs ?? false;
   const botDebug = opts.botDebug === true;
+  const seed = opts.seed ?? 20_260_917;
+  const preloadAmmo = opts.preloadAmmo;
   if (botDebug) console.log("[bot] labels on");
   const grantSceneGraph = opts.grantSceneGraph === true;
   const sceneGraphJson = loaded.sceneGraph ? canonicalJson(sceneGraphPayload(loaded.sceneGraph)) : undefined;
@@ -192,6 +200,9 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     welcome.messages = true;
     const owned = welcome.ownedEntityId;
     if (typeof owned === "number") {
+      // The GA's deterministic prologue: a fresh pawn starts with ammo, so the
+      // crate preload cannot void a match (`no-plan` on a route).
+      if (preloadAmmo !== undefined && kit.ammoOf(owned) === 0) kit.addAmmo(owned, preloadAmmo);
       const vital = health.get(owned);
       welcome.hp = vital.hp;
       welcome.dead = vital.dead;
@@ -516,7 +527,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     botSense.update(bodies);
     botBrain?.update();
     botLabels.update();
-  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry);
+  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry, seed);
   const propClips = startPropAnimation(loaded.view.props);
   const arenaJson = JSON.stringify({ ...loaded.view, propClips });
 
@@ -551,6 +562,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     sceneGraphReady,
     botSense: { get: (id) => botSense.get(id), ids: () => botSense.ids() },
     telemetry,
+    seed,
     attach(conn) {
       const denyTeleport = (clientId: number): void => {
         if (!teleportDenyLog.shouldLog(clientId, Date.now())) return;
