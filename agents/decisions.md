@@ -695,3 +695,29 @@ the review surface. `—`/an unparsable `verified` is not stale. The tag coverag
 (21/41 covered, 20 gaps) is reported by the health line/matrix but not gated. A
 fixture without `src/` skips the `kb-symbols` file check; the arena always has
 the tree.
+
+## D30 — One scoped test run per task; a two-command Test scope is a spec bug (2026-12-07)
+
+A task names exactly **one** scoped test command: `test:scope <scopes>` when the
+change is the lane's whole contract (it selects the full lane plus the always-gates),
+otherwise `test:related -- <files>` for a focused change. The coder runs that command **once** before the
+report; the only other allowed run is the one edited test file alone while
+fixing. No per-file sweep of the task's test list, no second overlapping scoped
+command, and no full `npm test` in the per-task loop.
+
+**Why:** task 286 (two source files) named both `npm run test:scope bot` and
+`npm run test:related -- …`, and its Acceptance required "standalone scoped runs
+of the new/edited test files". The coder followed the task: the bot suite ran
+twice and the edited files were walked individually, taking >40 minutes for a
+two-file migration. `test:scope bot` selects the full bot lane; `test:related` selects the named
+files and their importers; the two overlap and one is the superset for this change.
+The second command and the per-file runs added no information. The task
+template's "and/or" slot and its standalone-run acceptance invited the bug; the
+coder brief's "one scoped command" was the correct rule but a task can override
+prose, so the template now forbids the pair.
+
+**In practice:** a task that names both is a spec bug — run the one that selects the superset
+once (usually the layer scope), say so in the report, and the designer corrects the
+task. The one scoped run is
+the acceptance; a standalone run is not a second gate. A missing Test scope is a
+designer finding, not a reason to run the suite.

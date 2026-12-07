@@ -63,7 +63,7 @@ the live conditions (the same options, state and fixtures the run uses).
 The per-task loop is:
 
 1. `npm run typecheck`
-2. the task's scoped test command
+2. the task's scoped test command — **one** run; if the task names both `test:scope` and `test:related`, run the one that selects the superset (usually the layer scope) once and note the redundancy in the report
 3. `npm run build` when the task's acceptance requires it
 4. the codemap delta
 
@@ -336,7 +336,7 @@ header. Tag every **new or changed export**. Do not sweep untouched code.
 Run, in order:
 
 1. `npm run typecheck`
-2. the task's scoped test command (it includes the always-gates)
+2. the task's scoped test command — one run, not one per edited test file; it includes the always-gates
 3. `npm run build` only when the task's acceptance requires it
 4. the codemap baseline/regenerate/diff/check commands above
 
@@ -363,7 +363,12 @@ run the task's scoped command once, before the report. A scoped run pays the
 always-gates plus a ~15 s `dist` build whenever a selected test imports `dist/`.
 
 Do not run the gate files separately unless the task explicitly requires it;
-the scoped runner already selects them. Do not fall back to the full suite.
+the scoped runner already selects them. Do not walk the task's test list one file
+at a time: the edited file alone is the only targeted run allowed while fixing,
+and the final validation is one scoped run. Do not fall back to the full suite. A
+task whose Test scope names both `test:scope` and `test:related` is a spec bug:
+run the one that selects the superset once and say so in the report; the other is
+redundant.
 
 Triage failures as type error, assertion failure, gate failure, or
 environmental/data failure. Do not “fix” a gate by weakening it, deleting an

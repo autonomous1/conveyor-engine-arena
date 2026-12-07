@@ -29,7 +29,7 @@ Read `agents/AGENTS.md` first. Then this file. Then the KB sections named in **K
 **Headers and tags:** for every touched module that exports more than one symbol, update or create its four-slot header (`ARCHITECTURE` / `Wiring` / `Order` / `Invariants`); tag every new or changed export (`@invariant` with `(test: <name>)` or a deferred `(test lands …)`, plus `@pre` / `@post` / `@why` / `@when` / `@see` / `@internal`). See `agents/AGENTS.md` "Comment as contract".
 
 **Test-must-fail-first:** <for a new invariant, the test that fails on current `HEAD`, with the expected failure to paste in the report. For extractions, the import-error fail-first (`ERR_MODULE_NOT_FOUND`) is honest and sufficient — state in the report that it is weaker than an assertion fail-first.>
-**Test scope:** <the `npm run test:scope <scopes>` and/or `npm run test:related -- <files>` command; which new/edited test files belong to which scope; the expected `selected N/<total>`. If a new test matches no `test/scopes.json` scope, add the pattern to the manifest as a step. The scoped run is the task loop; the full `npm test` is the merge gate (CI on push/PR and every two hours), not a per-task requirement.>
+**Test scope:** **one** command, not two: the designer names it — `npm run test:scope <scopes>` when the change is the lane's whole contract (the scope selects the full lane plus the always-gates), or `npm run test:related -- <files>` for a focused change. Never write both; two overlapping scoped runs are a spec bug. If both appear, the coder runs the one that selects the superset once and notes it. Name which new/edited test files belong to the scope and the expected `selected N/<total>`. If a new test matches no `test/scopes.json` scope, add the pattern to the manifest as a step. The scoped run is the task loop; the full `npm test` is the merge gate (CI on push/PR and every two hours), not a per-task requirement.>
 **Artifacts:** <exact paths under `plan/dsh-tasks/logs/`, e.g. `49-fail-first.log`, `49-tests.log`, `49-codemap.diff`; never the repo root. The report links them.>
 
 ### Problem
@@ -76,7 +76,7 @@ residual diff in the report.>
 ### Acceptance (hard gate)
 
 <- `npm run typecheck` passes; the **scoped** run from Test scope passes; **N scoped tests, 0 fail**. The scoped runner builds `dist` only when a selected test imports it; do not run the full `npm test` — it is the merge gate (CI on push/PR and every two hours), not the per-task loop.>
-<- Standalone scoped run of the new/edited test file passes; both test names appear in the report.>
+<- The **one** scoped run from Test scope covers the new/edited test files; the report names the new test cases. Do not add a per-file sweep or a second scoped run.>
 <- **Fail-first is demonstrated** — report includes the failing run before the fix and the passing run after, both verbatim.>
 <- **Prototype parity** (prototype-derived tasks only): after the port, the bot-developer runs the driver's scenario against the product path and both outputs are pasted. A unit test is not parity.>
 <- `npm run codemap:check` passes.>
