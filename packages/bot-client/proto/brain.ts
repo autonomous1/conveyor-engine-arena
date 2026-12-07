@@ -47,8 +47,10 @@
 //   0.25 m (the portal crosses the door);
 //   the walk clearance, the queue hold/arrival, the probes, the claim TTLs and the
 //   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
-//   local literal; one brain file travels with each session/run — no
-//   process-global doctrine/policy.
+//   local literal; every plan/replan/safety/deadline decision reads the injected
+//   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
+//   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
+//   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../src/shared/bots/goap.js";
@@ -128,7 +130,11 @@ const NO_GRAPH = "no scene graph (token lacks scene-graph scope?)";
  * and the per-plan budget.
  */
 export type BrainOptions = {
-  /** The clock for every plan/replan/safety/deadline decision. Default Date.now. */
+  /**
+   * The clock for every plan/replan/safety/deadline decision. Default Date.now.
+   * @why 291: the GA must replay the same decisions under one clock; a caller that
+   *      omits it gets the wall clock (the default path is byte-equivalent).
+   */
   now?: () => number;
   timeoutMs?: number;
   /** Integrate inputs locally. Default on. The browser client stays as it is. */
@@ -1785,7 +1791,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           this.moving = false;
           if (!use.sent) log(`DOOROPEN id=${walked.doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} reason=claim ms=0`);
           const status = pressDoor(session, walked.doorId, use, current, now, send, D.movement.useWaitMs, false);
-          if (status === "failed" && pressTries < 2) {
+          // One retry only: the fork's `pressTries < 2` allowed two, contradicting
+          // its own "re-send the use once" comment and the task's bound.
+          if (status === "failed" && pressTries < 1) {
             pressTries += 1;
             log(`PRESS retry door=${walked.doorId} try=${pressTries}`);
             use = { started: now, sent: false, second: false, secondAt: 0 };

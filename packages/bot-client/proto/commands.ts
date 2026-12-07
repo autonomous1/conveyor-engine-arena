@@ -19,7 +19,9 @@
 //   so a locked place's crate is `route=inf` and ranks behind every reachable
 //   one (test: availableProps_ranks_a_locked_places_crate_last); the k-th team
 //   seat gets the k-th outdoor crate (test: teamAssignedCrate_gives_each_seat_its_kth_crate);
-//   `rearm` is the reload cycle, not a `hasAmmo` plan.
+//   `rearm` is the reload cycle, not a `hasAmmo` plan; the host's timers and
+//   deadlines read the injected clock (`options.now`, default `Date.now`), never
+//   the wall clock directly (the engine's sleeps stay wall-clock).
 import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
 import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
@@ -119,7 +121,11 @@ export type DispatchOptions = { onLine?: (line: string) => void; claim?: "goal" 
  */
 export type CreateCommandHostOptions = {
   session: BotSession;
-  /** The clock for the command host's deadlines/timers. Default Date.now. */
+  /**
+   * The clock for the command host's deadlines/timers. Default Date.now.
+   * @why 291: the GA's controllable clock reaches the handlers through the host;
+   *      omitting it is the wall clock (byte-equivalent for the CLI/live seat).
+   */
   now?: () => number;
   log: (line: string) => void;
   /** The resolved doctrine; absent = the brain file's (else DEFAULT_DOCTRINE). */
