@@ -39,6 +39,7 @@ import { connectBot } from "../packages/bot-client/src/connection.ts";
 import { createCommandHost } from "../packages/bot-client/src/commands.ts";
 import { loadBrain, canonicalJson } from "../packages/bot-client/src/brain-json.ts";
 import { GENE_PATHS, setGene } from "../packages/bot-client/src/brain-genome.ts";
+import { CAMPAIGN_WEIGHTS, ROBUST_LAMBDA, rankCampaign, rankingTable, successiveHalving } from "./ga-score.mjs";
 
 const LOG_DIR = "plan/dsh-tasks/logs";
 const ENGINE_SEED = 20_260_917; // `splitMix(20260917)` in src/server/game.ts (fixed; F7)
@@ -352,6 +353,8 @@ async function main() {
   const SEED_RAW = arg("seed");
   const SWEEP_FILE = arg("sweep");
   const PRELOAD_CRATE = arg("crate");
+  const SEEDS_RAW = arg("seeds");
+  const HALVING = argv.includes("--halving");
   const mode = SCREEN ? "screen" : "match";
 
   if (SEED_RAW === undefined || SEED_RAW === "") {
@@ -364,6 +367,20 @@ async function main() {
     process.exit(2);
   }
   if (SEED !== ENGINE_SEED) console.error(`GA warn seed=${SEED} engine=${ENGINE_SEED} (the engine seed is fixed; F7)`);
+  // The campaign seed labels: a comma list, or a count that derives `SEED + i`
+  // (the engine seed is fixed until G0b's clock injection lands in `src/`).
+  const SEEDS = (() => {
+    if (SEEDS_RAW === undefined) return [SEED];
+    const parts = SEEDS_RAW.split(",").map((part) => Number(part.trim())).filter((value) => Number.isFinite(value));
+    if (parts.length === 0) {
+      console.error("brain:ga: --seeds expects a comma list of seeds or a count");
+      process.exit(2);
+    }
+    if (parts.length === 1 && Number.isInteger(parts[0]) && parts[0] > 0 && parts[0] <= 64) {
+      return Array.from({ length: parts[0] }, (_, index) => SEED + index);
+    }
+    return parts;
+  })();
 
   const sweepGenes = () => {
     if (SWEEP_FILE === undefined) return [];
@@ -407,17 +424,27 @@ async function main() {
     process.exit(0);
   }
 
-  // ---- the sweep: baseline + one match per (gene, value) -------------------
+  // ---- the campaign: every candidate on the same seeds, in the same order --
   if (GENES.length > 0) {
-    await runOne(BASE, "baseline", undefined, undefined, opts);
-    for (const gene of GENES) {
-      const rows = [];
-      for (const value of gene.values) {
-        const variant = setGene(BASE, gene.path, value);
-        rows.push(await runOne(variant, `${gene.path}=${value}`, gene.path, value, opts));
+    const candidates = GENES.reduce((sum, gene) => sum + gene.values.length, 0);
+    console.log(`GA campaign candidates=${candidates + 1} seeds=${SEEDS.join(",")} mode=${mode} seconds=${SECONDS} weights=${JSON.stringify(CAMPAIGN_WEIGHTS)} lambda=${ROBUST_LAMBDA}`);
+    const rows = [];
+    for (const seed of SEEDS) {
+      rows.push(await runOne(BASE, `seed-${seed}-baseline`, undefined, undefined, { ...opts, seed }));
+      for (const gene of GENES) {
+        for (const value of gene.values) {
+          const variant = setGene(BASE, gene.path, value);
+          rows.push(await runOne(variant, `seed-${seed}-${gene.path}=${value}`, gene.path, value, { ...opts, seed }));
+        }
       }
-      const fits = rows.map((row) => fitnessOf(row));
-      console.log(`GA summary gene=${gene.path} values=${fits.join(",")} spread=${(Math.max(...fits) - Math.min(...fits)).toFixed(2)}`);
+    }
+    const ranked = rankCampaign(rows);
+    console.log(`GA ranking weights=${JSON.stringify(CAMPAIGN_WEIGHTS)} lambda=${ROBUST_LAMBDA} rows=${rows.length}`);
+    console.log(rankingTable(ranked));
+    if (HALVING) {
+      for (const round of successiveHalving(ranked)) {
+        console.log(`GA halving seeds=${round.seeds} pool=${round.pool} keep=${round.keep.join(",")}`);
+      }
     }
     process.exit(0);
   }
