@@ -2,8 +2,8 @@
  * 20 Hz executor. A GOAP plan becomes a route, a grid path, and world-space inputs.
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
-// ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, and pickup state machine.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world.
+// ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door.
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
@@ -19,11 +19,16 @@
 //   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
 //   action set and `max(estimate, combatHeuristic)`; a goal whose first step
 //   failed twice is demoted for the next plan;
-//   a follower defers to the previous rank via the host claim table (12 s
-//   fallback); the step-up walks the door normal to the stand; a failed
+//   a follower defers to the previous rank via the host claim table (the 12 s
+//   clock only names the hold — a follower never crosses out of rank); the step-up
+//   walks the door normal to the stand; a failed
 //   signature gives up after two; a finished crossing is not reversed within
 //   10 s; the direct-steering attack paths slide along a wall (cornered →
-//   straight); the walk leg grid is 0.1 on a door route and 0.25 otherwise;
+//   straight → hold); every non-moving attack branch sends a zero wish (the
+//   host holds the last input frame); the pursuit/retreat goal is clamped to its
+//   last clear point (the first point is always kept); a team order exits one
+//   door (the pinned `teamDoorId`, matched to its hall); the walk leg grid is
+//   0.1 on a door route and 0.25 otherwise;
 //   the crossing guard arms on the far-side place change, not the near-stand
 //   door-step done; a pickup replan is held during a door/outside step; the
 //   queue timeout logs once; a door whose stand is past a short landing uses a
@@ -103,6 +108,8 @@ export const WALK_GRID_CELL = 0.25;
  *      zero-margin grid lets the follower's chord graze the face; 6 cm keeps a
  *      clear cell off it without narrowing the 1.073 m door leaf.
  * @internal Exported for test/bot-grid-cell.test.ts.
+ * @invariant The walk margin is 6 cm and the default 0 keeps every other grid
+ *            (test: walk_clearance_widens_the_grid_radius).
  */
 export const WALK_CLEARANCE = 0.06;
 /** The minimum free door strip a point passage may claim. */
@@ -613,14 +620,19 @@ export function slideYaw(session: BotSession, at: { x: number; y: number; z: num
 
 /**
  * The rank gate for the door claim: rank 0 passes; rank r passes once it has
- * seen rank r−1 own and then release the key, or after a 12 s timeout.
+ * seen rank r−1 own and then release the key. The 12 s branches HOLD.
  * @internal Exported for test/bot-brain-team.test.ts.
  * @post The two 12 s branches are distinct (`prev-never-claimed` and
  *       `prev-not-released`); the returned state carries the seen/wait progress.
+ *       A timeout returns `pass:false` and only names the reason for the log.
  * @why The host claim table is cross-process; a position test misfires when the
- *      previous rank walks near the door early (245).
+ *      previous rank walks near the door early (245). 285: a follower must never
+ *      cross out of rank on the clock — if the previous rank never claims, the
+ *      ordered mission times out loudly rather than the queue silently inverting.
  * @invariant A follower defers to the previous rank via the host claim table
  *            (test: queueGate_defers_until_the_previous_rank_releases).
+ * @invariant A follower never crosses on the 12 s clock
+ *            (test: queueGate_holds_instead_of_passing_at_12s).
  */
 export function queueGate(
   rank: number,
@@ -634,9 +646,6 @@ export function queueGate(
   const seen = prevSeen || owner === prevId;
   const gone = owner === undefined || owner !== prevId;
   if (seen && gone) return { pass: true, prevSeen: seen, gateWait };
-  // 285: the 12 s branches HOLD instead of passing. A follower must never cross
-  // out of rank on the timeout; if the previous rank never claims, the order
-  // fails loudly (the mission timeout) rather than silently out of order.
   if (!seen && gone && gateWait !== 0 && now - gateWait >= 12_000) {
     return { pass: false, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
   }
@@ -876,6 +885,10 @@ function interceptPoint(
  * @post The first point is always kept; when even it is blocked the original list
  *       comes back and `clear=0` is logged (the de-wedge case is `beginDoor`'s).
  * @internal Exported for test/bot-brain-team.test.ts.
+ * @invariant The clamp keeps the first point and trims only the end
+ *            (test: clampClearEnd_trims_the_end_at_a_wall).
+ * @invariant A blocked first point returns the original list
+ *            (test: clampClearEnd_keeps_the_original_when_the_first_point_is_blocked).
  */
 export function clampClearEnd(session: BotSession, points: readonly Triple[], trace?: (line: string) => void): Triple[] {
   if (points.length <= 1) return [...points];
@@ -1145,6 +1158,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let approached = false;
   let nextFire = 0;
   let nextStandoffLog = 0;
+  /** 280: the 500 ms throttle on the cornered-straight hold log. */
   let nextStraightHoldLog = 0;
   let facing = false;
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
@@ -1433,7 +1447,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let ctx: BotCtx | undefined;
   let placements: ReturnType<BotSession["world"]["pickupPlacements"]> = [];
   let grounded = "";
-  /** 284: the one door a team order exits by; chosen once from the team centroid. */
+  /** 284/285: the one door a team order exits by; chosen once from the team centroid. */
   let teamDoorId: string | undefined;
   let plan: Plan | undefined;
   let exec: Running | undefined;
@@ -2026,6 +2040,33 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
       }
     }
+    // 287: the approach stand must be capsule-clear at the walk margin. The
+    // b1-5 default stand is not (the 285 253-stuck loop), so fall to the landing
+    // stand; the STAND line names both points and the result.
+    const standClearAt = (p: { x: number; y: number; z: number }): boolean => {
+      const r = session.world.pawnRadius + WALK_CLEARANCE;
+      return !session.world.aabbs.some((box) =>
+        capsuleOverlapsAabb(p.x, p.y, p.z, r, session.world.pawnHeight, {
+          minX: box.minX,
+          maxX: box.maxX,
+          minY: box.minY ?? 0,
+          maxY: box.maxY ?? session.world.pawnHeight,
+          minZ: box.minZ,
+          maxZ: box.maxZ,
+        }),
+      );
+    };
+    let standClear = standClearAt(stand);
+    let standWhy = "-";
+    const graph287 = session.world.sceneGraph();
+    if (!standClear && graph287) {
+      const landing = landingStand(session, doorId, placeAt(graph287, stand.x, stand.y, stand.z).id);
+      if (landing) {
+        stand = landing;
+        standClear = standClearAt(stand);
+        standWhy = "landing";
+      }
+    }
     // 218: the leader takes the near stand; the followers wait 2 m behind it so
     // they cannot crowd the doorway and stall the leader.
     const self0 = session.world.self();
@@ -2065,6 +2106,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const leaderId = teamIds[0];
     const isLeader = self !== undefined && self.id === leaderId;
     const claimKey = `door:${team ?? "-"}:${doorId}`;
+    // 287: the crossing's release marker. The seat that crosses acquires
+    // `door:<team>:<door>:done:<rank>` for 60 s; the next rank reads it. Unlike
+    // the 285 position check, it survives a step re-creation and a late follower.
+    const doneKey = (r: number): string => `door:${team ?? "-"}:${doorId}:done:${r}`;
     const stepStarted = Date.now();
     /** 246 instrumentation: the door step lifecycle, with the failure branch named. */
     const doorStep = (phase: "start" | "done" | "failed", why: string, at?: Pose): void => {
@@ -2083,6 +2128,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let gateWait = 0;
     // 259: latch the 12 s timeout line; run 29 logged it every tick.
     let timeoutLogged = false;
+    // 287: the claim release is logged once per seat.
+    let releaseLogged = false;
     const prevId = rank > 0 ? teamIds[rank - 1] : undefined;
     const releaseClaim = (): void => {
       if (doorClaim !== claimKey) return;
@@ -2090,6 +2137,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       session.claims.release(claimKey);
       doorClaim = undefined;
     };
+    log(`STAND seat=${self?.id ?? "?"} door=${doorId} stand=${stand.x.toFixed(2)},${stand.z.toFixed(2)} near=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} clear=${standClear ? 1 : 0} why=${standWhy}`);
     log(`door ${doorId} named=${named ?? "-"} stand=${standPlace} side=${here !== undefined && standPlace === here ? "near" : "far"} claim=${claimKey} lead=${leaderId ?? "-"} rank=${rank}`);
     /** 245 instrumentation: the queue/step-up geometry, per seat, once per phase. */
     const queueLine = (phase: string, at?: Pose): void => {
@@ -2140,6 +2188,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       started: Date.now(),
       onDone() {
         sticky = `door:${doorId}`;
+        // 287: record the crossing for the next rank (60 s covers a slow walk).
+        session.claims.acquire(doneKey(rank), 60_000);
       },
       tick(current, nowTick, now) {
         if (dewedge !== undefined && dewedgeTicks > 0) {
@@ -2162,18 +2212,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           const gate = queueGate(rank, prevId, row0?.owner, prevSeen, gateWait, now);
           prevSeen = gate.prevSeen;
           gateWait = gate.gateWait;
-          // 285: the previous rank's crossing is the release, not the 12 s
-          // clock. A follower that starts after the previous rank released never
-          // sees the claim, so the position (the prev pawn now outside the hall)
-          // is the signal; the timeout only logs the hold.
-          const prevPawn = prevId !== undefined ? session.world.others().find((pawn) => pawn.id === prevId) : undefined;
-          const prevOutside = prevPawn !== undefined && session.world.placeOf(prevPawn)?.id === "outside";
-          if (gate.timeout !== undefined && !timeoutLogged && !prevOutside) {
+          // 287: the release is the previous rank's done CLAIM (host table). It
+          // survives a step re-creation and a follower that starts late; the 12 s
+          // clock still only names the hold.
+          const prevDone = rank > 0 ? session.world.claims().get(doneKey(rank - 1)) !== undefined : false;
+          if (prevDone && !gate.pass && !releaseLogged) {
+            releaseLogged = true;
+            const rel = session.world.self();
+            log(`QUEUE release seat=${rel?.id ?? "?"} rank=${rank} via=claim key=${doneKey(rank - 1)}`);
+          }
+          if (gate.timeout !== undefined && !timeoutLogged && !prevDone) {
             timeoutLogged = true;
             const hold = session.world.self();
             log(`QUEUE hold seat=${hold?.id ?? "?"} rank=${rank} at=${hold ? `${hold.x.toFixed(1)},${hold.z.toFixed(1)}` : "?"} reason=${gate.timeout}`);
           }
-          if (!gate.pass && !prevOutside) {
+          if (!gate.pass && !prevDone) {
             const stepGate = follow.step(current, otherPawns(session), nowTick);
             send(stepGate.input);
             if (stepGate.status === "stuck") return "stuck";
@@ -3210,7 +3263,17 @@ function cabCentre(polygon: ReadonlyArray<readonly [number, number]>, y: number)
   return { x: x / polygon.length, y, z: z / polygon.length };
 }
 
-function gridFor(
+/**
+ * Build the walk grid for one planned polyline.
+ * @post `radius = pawnRadius + clearance`; a zero clearance reproduces the
+ *       pre-281 grid exactly and the trace names the margin.
+ * @internal Exported for test/bot-grid-cell.test.ts.
+ * @why 281: the pursuit/point walks pay the 6 cm margin; the door/pickup
+ *      approaches stay at 0 so the narrow leaf strip is not narrowed.
+ * @invariant The grid radius carries the walk clearance and the trace names it
+ *            (test: walk_clearance_widens_the_grid_radius).
+ */
+export function gridFor(
   session: BotSession,
   graph: SceneGraph,
   points: readonly Triple[],
