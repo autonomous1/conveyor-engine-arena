@@ -18,7 +18,9 @@
 //   actions and never mutates a template; an unknown key or a bad type is a load
 //   error naming its JSON path; no process-global mutable doctrine or policy; one
 //   resolved brain travels with each session/run.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -322,7 +324,70 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
  * @why The CLI resolves `--brain` once, before the session's first brain call; a
  *      malformed file must fail the run it was meant to tune.
  */
-export function loadBrain(path: string, log?: (line: string) => void): BrainFile {
+/** One brain file's resolution: the typed brain, the `extends` chain and its hash. */
+export type BrainResolution = { brain: BrainFile; sources: string[]; hash: string };
+
+/** A resolved child brain, canonicalized (sorted keys) for the parity hash. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function isObj(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The whitelisted expression ops — an object using them is replaced whole, never patched. */
+const EXPR_OPS = new Set(["var", "==", "!=", "<", "<=", ">", ">=", "and", "or", "!", "if", "+", "-", "*", "/", "min", "max"]);
+
+function isExpr(value: Record<string, unknown>): boolean {
+  const keys = Object.keys(value);
+  return keys.length === 1 && EXPR_OPS.has(keys[0]!);
+}
+
+/** `policy.actions`/`policy.goals`: replace by id, append new after the base, base order kept. */
+function mergeById(base: readonly unknown[], over: readonly unknown[]): unknown[] {
+  const out = base.map((row) => row);
+  for (const row of over) {
+    const id = isObj(row) && typeof row.id === "string" ? row.id : undefined;
+    const at = id === undefined ? -1 : out.findIndex((b) => isObj(b) && b.id === id);
+    if (at >= 0) out[at] = row;
+    else out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Merge one raw brain object over another per the research §3 rules.
+ * @post Objects deep-merge; scalars/booleans/strings replace; `null` deletes a
+ *       map key; plain arrays replace; expression objects replace whole;
+ *       `policy.actions`/`goals` merge by id; params/facts/orders merge as maps.
+ */
+function mergeBrainObjects(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    if (value === null) {
+      delete out[key];
+      continue;
+    }
+    const prev = out[key];
+    if (Array.isArray(prev) && Array.isArray(value) && (key === "actions" || key === "goals")) {
+      out[key] = mergeById(prev, value);
+    } else if (isObj(prev) && isObj(value) && !isExpr(prev) && !isExpr(value)) {
+      out[key] = mergeBrainObjects(prev, value);
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** Read one raw brain file (no resolution) and check its own top-level keys. */
+function readBrainRaw(path: string): Record<string, unknown> {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -336,25 +401,74 @@ export function loadBrain(path: string, log?: (line: string) => void): BrainFile
     throw new Error(`brain ${path}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
   }
   const obj = section(parsed, "brain");
-  for (const key of Object.keys(obj)) {
-    if (["v", "id", "role", "risk", "doctrine", "policy"].includes(key)) continue;
-    throw new Error(`brain ${path}: unknown key "${key}"`);
+  only(obj, ["v", "id", "role", "risk", "doctrine", "policy", "extends"], `brain ${path}`);
+  return obj;
+}
+
+/**
+ * Resolve one brain file: `extends` (string or list, later wins), the merge
+ * rules, the chain and the canonical hash.
+ * @pre `extends` names at most 5 ancestors; no cycles.
+ * @post The resolved object has no `extends`; a missing ancestor or a cycle
+ *       throws naming the chain; `sources` is base-first, the file last.
+ */
+function resolveRaw(path: string, chain: readonly string[]): { raw: Record<string, unknown>; sources: string[] } {
+  if (chain.length > 5) throw new Error(`brain ${path}: extends depth > 5 (${[...chain, path].join(" -> ")})`);
+  if (chain.includes(path)) throw new Error(`brain ${path}: extends cycle (${[...chain, path].join(" -> ")})`);
+  const raw = readBrainRaw(path);
+  const ext = raw.extends;
+  let sources: string[] = [];
+  let merged: Record<string, unknown> = {};
+  if (ext !== undefined) {
+    const list = typeof ext === "string" ? [ext] : Array.isArray(ext) ? ext.map(String) : null;
+    if (list === null || list.length === 0) throw new Error(`brain ${path}: extends must be a non-empty string or list`);
+    for (const rel of list) {
+      const child = join(dirname(path), rel);
+      const resolvedBase = resolveRaw(child, [...chain, path]);
+      merged = mergeBrainObjects(merged, resolvedBase.raw);
+      sources.push(...resolvedBase.sources);
+    }
   }
-  if (obj.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(obj.v)}`);
-  const id = typeof obj.id === "string" && obj.id.length > 0 ? obj.id : "brain";
-  const doctrine = mergeDoctrine(obj.doctrine);
-  const policy = obj.policy === undefined ? undefined : mergePolicy(obj.policy);
-  log?.(`BRAIN brain=${id}${obj.role === undefined ? "" : ` role=${String(obj.role)}`}${obj.risk === undefined ? "" : ` risk=${String(obj.risk)}`} path=${path}`);
-  log?.(`BRAIN doctrine=${JSON.stringify(doctrine)}`);
-  if (policy) log?.(`BRAIN policy params=${Object.keys(policy.params).length} facts=${Object.keys(policy.facts).length} actions=${policy.actions.length} goals=${policy.goals.map((g) => g.id).join(",")}`);
-  return {
+  sources.push(path);
+  const { extends: _drop, ...own } = raw;
+  merged = mergeBrainObjects(merged, own);
+  return { raw: merged, sources };
+}
+
+/** Resolve one brain file to its typed brain, source chain and canonical hash. */
+export function resolveBrainFile(path: string): BrainResolution {
+  const { raw: merged, sources } = resolveRaw(path, []);
+  if (merged.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(merged.v)}`);
+  const id = typeof merged.id === "string" && merged.id.length > 0 ? merged.id : "brain";
+  let doctrine: BrainDoctrine;
+  let policy: BrainPolicy | undefined;
+  try {
+    doctrine = mergeDoctrine(merged.doctrine);
+    policy = merged.policy === undefined ? undefined : mergePolicy(merged.policy);
+  } catch (err) {
+    // Name the chain so an overlay's bad leaf is traceable to its source.
+    throw new Error(`brain ${path} (via ${sources.slice(0, -1).join(",") || "-"}): ${err instanceof Error ? err.message.replace(/^brain /, "") : String(err)}`);
+  }
+  const brain: BrainFile = {
     v: 1,
     id,
-    ...(typeof obj.role === "string" ? { role: obj.role } : {}),
-    ...(typeof obj.risk === "string" ? { risk: obj.risk } : {}),
+    ...(typeof merged.role === "string" ? { role: merged.role } : {}),
+    ...(typeof merged.risk === "string" ? { risk: merged.risk } : {}),
     doctrine,
     ...(policy ? { policy } : {}),
   };
+  const hash = createHash("sha256").update(canonicalJson(brain)).digest("hex");
+  return { brain, sources, hash };
+}
+
+export function loadBrain(path: string, log?: (line: string) => void): BrainFile {
+  const resolved = resolveBrainFile(path);
+  const { brain } = resolved;
+  const chain = resolved.sources.map((s) => s.replace(/^brains\//, "")).join(",");
+  log?.(`BRAIN brain=${brain.id}${brain.role === undefined ? "" : ` role=${brain.role}`}${brain.risk === undefined ? "" : ` risk=${brain.risk}`} path=${path} sources=${chain} resolved=${resolved.hash.slice(0, 12)}`);
+  log?.(`BRAIN doctrine=${JSON.stringify(brain.doctrine)}`);
+  if (brain.policy) log?.(`BRAIN policy params=${Object.keys(brain.policy.params).length} facts=${Object.keys(brain.policy.facts).length} actions=${brain.policy.actions.length} goals=${brain.policy.goals.map((g) => g.id).join(",")}`);
+  return brain;
 }
 
 // ---------------------------------------------------------------------------

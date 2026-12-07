@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "extends": "../base.json",
+  "id": "probe-high",
+  "role": "soldier",
+  "risk": "high",
+  "doctrine": {
+    "attack": {
+      "retreatHp": 35
+    }
+  }
+}

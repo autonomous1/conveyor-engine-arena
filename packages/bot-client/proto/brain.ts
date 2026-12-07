@@ -1587,7 +1587,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         // a detour, not an exit. Prefer a portal that connects the hall to
         // `placeWanted(goal)`; fall back to nearest when the goal has no direct
         // portal (a two-hop place), named in the line.
-        const wanted = placeWanted(goal);
+        // A `retrieve:<id>@<place>` goal's want carries only `holding:<id>`; its
+        // place is in the id. `placeWanted` covers reach/stand.
+        const wanted = placeWanted(goal) ?? /@([^@]+)$/.exec(goal.id)?.[1];
         let best: string | undefined;
         let bestD = Infinity;
         let bestWhy = "nearest";
