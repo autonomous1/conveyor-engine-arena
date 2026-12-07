@@ -47,8 +47,10 @@
 //   0.25 m (the portal crosses the door);
 //   the walk clearance, the queue hold/arrival, the probes, the claim TTLs and the
 //   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
-//   local literal; one brain file travels with each session/run — no
-//   process-global doctrine/policy.
+//   local literal; every plan/replan/safety/deadline decision reads the injected
+//   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
+//   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
+//   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../src/shared/bots/goap.js";
@@ -128,6 +130,12 @@ const NO_GRAPH = "no scene graph (token lacks scene-graph scope?)";
  * and the per-plan budget.
  */
 export type BrainOptions = {
+  /**
+   * The clock for every plan/replan/safety/deadline decision. Default Date.now.
+   * @why 291: the GA must replay the same decisions under one clock; a caller that
+   *      omits it gets the wall clock (the default path is byte-equivalent).
+   */
+  now?: () => number;
   timeoutMs?: number;
   /** Integrate inputs locally. Default on. The browser client stays as it is. */
   predictOwned?: boolean;
@@ -298,14 +306,15 @@ export function patrolLegOutcome(
  * Run one goal, or loop a patrol until the timeout. Exit 0 met, 2 no plan, 3 timeout.
  */
 export async function runMission(session: BotSession, mission: Mission, opts: BrainOptions = {}): Promise<number> {
+  const clock = opts.now ?? Date.now;
   if (mission.kind === "goal") return runBrain(session, mission.goal, opts);
   if (mission.kind === "stand") return runBrain(session, standAt(mission.target), opts);
   if (mission.kind === "attack") return runAttack(session, mission.target, opts);
   const timeoutMs = opts.timeoutMs ?? 300_000;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = clock() + timeoutMs;
   let index = 0;
   let consecutiveSkips = 0;
-  while (Date.now() < deadline) {
+  while (clock() < deadline) {
     const place = mission.places[index]!;
     // One leg = one `reach(place)`; the ladder inside runBrain pre-empts for
     // combat and the leg resumes because its `at` fact is still unmet (201).
@@ -315,7 +324,7 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
       const m = /no plan: ([a-z-]+)/.exec(line);
       if (m) noPlan = m[1]!;
     };
-    let code = await runBrain(session, reach(place), { ...opts, timeoutMs: deadline - Date.now(), log: legLog });
+    let code = await runBrain(session, reach(place), { ...opts, timeoutMs: deadline - clock(), log: legLog });
     let retried = false;
     let outcome = patrolLegOutcome(code, noPlan, consecutiveSkips, retried);
     if (outcome.action === "retry") {
@@ -323,7 +332,7 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
       let retryNoPlan: string | null = null;
       code = await runBrain(session, reach(place), {
         ...opts,
-        timeoutMs: deadline - Date.now(),
+        timeoutMs: deadline - clock(),
         log: (line) => {
           opts.log?.(line);
           const m = /no plan: ([a-z-]+)/.exec(line);
@@ -1010,6 +1019,7 @@ function planToPoint(
  *       retreat plans one cover/away point and holds when none plans.
  */
 export async function runAttack(session: BotSession, targetId: number, opts: BrainOptions = {}): Promise<number> {
+  const clock = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
   const self = session.world.self();
   if (!self) return 2;
@@ -1035,7 +1045,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     log("attack: no_ammo");
     return 2;
   }
-  const deadline = Date.now() + (opts.timeoutMs ?? 60_000);
+  const deadline = clock() + (opts.timeoutMs ?? 60_000);
   const D = opts.doctrine ?? DEFAULT_DOCTRINE;
   /** 247 instrumentation: the attack movement source (plan=1 is a planned path). */
   let lastAttackPhase = "";
@@ -1142,7 +1152,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       return;
     }
     let tick = 0;
-    while (Date.now() < until) {
+    while (clock() < until) {
       opts.onTick?.();
       const nowSelf = session.world.self();
       if (!nowSelf) return;
@@ -1190,9 +1200,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
   log("attack: acquire");
-  while (Date.now() < deadline) {
+  while (clock() < deadline) {
     opts.onTick?.();
-    const now = Date.now();
+    const now = clock();
     const me = session.world.self();
     if (!me) return 2;
     const target = session.world.others().find((pawn) => pawn.id === targetId);
@@ -1273,7 +1283,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         const planned = planPursuit(session, pose, target, velocity, cache, D.pursuit, log, D.movement.walkClearanceM);
         if (planned) {
           // Stamp after planning so the 200 ms cadence starts when the plan exists.
-          const plannedAt = Date.now();
+          const plannedAt = clock();
           pursuit = {
             follower: createFollower(planned.points, planned.grid, { radius: session.world.pawnRadius }),
             target: { x: target.x, z: target.z },
@@ -1420,11 +1430,12 @@ export async function runBrain(session: BotSession, goal: Goal, opts: BrainOptio
 }
 
 async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number> {
+  const clock = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
   const error = opts.error ?? (() => {});
-  const deadline = Date.now() + (opts.timeoutMs ?? 300_000);
-  const startedAt = Date.now();
-  const secs = () => ((Date.now() - startedAt) / 1000).toFixed(2);
+  const deadline = clock() + (opts.timeoutMs ?? 300_000);
+  const startedAt = clock();
+  const secs = () => ((clock() - startedAt) / 1000).toFixed(2);
   const D = opts.doctrine ?? DEFAULT_DOCTRINE;
   if (!(await waitForGraph(session, deadline, error, D.movement.graphWaitMs))) return 2;
 
@@ -1704,7 +1715,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // ~100 ms wrong, and a safety replan cannot afford it (162).
     const state: Record<string, Fact> = {
       ...buildWorldState(snapshot(exec?.moving === true)),
-      ...combatFactsFor(session, { clock: hpClock, now: Date.now(), target: missionTarget() ?? undefined, enemies: opts.enemies, policy: opts.policy }, goal),
+      ...combatFactsFor(session, { clock: hpClock, now: clock(), target: missionTarget() ?? undefined, enemies: opts.enemies, policy: opts.policy }, goal),
     };
     const self = session.world.self();
     if (stand && resolvedStand && self && Math.hypot(self.x - resolvedStand.x, self.z - resolvedStand.z) <= D.movement.standToleranceM &&
@@ -1737,7 +1748,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   };
 
   const finish = (row: Running, failed = false): void => {
-    const dt = ((Date.now() - row.started) / 1000).toFixed(2);
+    const dt = ((clock() - row.started) / 1000).toFixed(2);
     log(`finish ${row.id} t=${secs()}s dt=${dt}s${failed ? " failed" : ""}`);
   };
 
@@ -1752,6 +1763,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let thread = walked.thread ? createDoorThread(walked.thread) : undefined;
     let threadEntered = false;
     let threadTicks = 0;
+    // 297: a press that never opens the door (no door frame) used to fail the
+    // step after one 1 s window. Re-send the use once before giving up; the
+    // retry is logged so a genuinely stuck door stays visible.
+    let pressTries = 0;
     const releaseDoor = (): void => {
       if (!doorClaim) return;
       log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released`);
@@ -1763,7 +1778,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind: "goTo",
       arg: place,
       moving: phase === "walk",
-      started: Date.now(),
+      started: clock(),
       onDone() {
         sticky = undefined;
       },
@@ -1775,7 +1790,16 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (phase === "use" && walked.doorId && use) {
           this.moving = false;
           if (!use.sent) log(`DOOROPEN id=${walked.doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} reason=claim ms=0`);
-          return pressDoor(session, walked.doorId, use, current, now, send, D.movement.useWaitMs, false);
+          const status = pressDoor(session, walked.doorId, use, current, now, send, D.movement.useWaitMs, false);
+          // One retry only: the fork's `pressTries < 2` allowed two, contradicting
+          // its own "re-send the use once" comment and the task's bound.
+          if (status === "failed" && pressTries < 1) {
+            pressTries += 1;
+            log(`PRESS retry door=${walked.doorId} try=${pressTries}`);
+            use = { started: now, sent: false, second: false, secondAt: 0 };
+            return "running";
+          }
+          return status;
         }
         if (thread !== undefined) {
           const t = thread.tick({ x: current.x, z: current.z });
@@ -1877,11 +1901,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind: "standAt",
       arg: key,
       moving: true,
-      started: Date.now(),
+      started: clock(),
       tick(current, nowTick) {
         if (phase === "press" && doorId) {
-          use ??= { started: Date.now(), sent: false, second: false, secondAt: 0 };
-          const status = pressDoor(session, doorId, use, current, Date.now(), send, D.movement.useWaitMs, false);
+          use ??= { started: clock(), sent: false, second: false, secondAt: 0 };
+          const status = pressDoor(session, doorId, use, current, clock(), send, D.movement.useWaitMs, false);
           if (status === "failed") return "failed";
           if (status === "done") phase = "retry";
           return "running";
@@ -1978,7 +2002,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const landing = { x: landingAt[0], y: landingAt[1], z: landingAt[2] };
     const destination = { x: destinationAt[0], y: destinationAt[1], z: destinationAt[2] };
     let phase: "landing" | "summon" | "enter" | "exit" = "landing";
-    let waitAt = Date.now();
+    let waitAt = clock();
     const firstWalk = walkToPoint(pose, landing, new Set());
     if (!firstWalk) return undefined;
     let follow = makeFollow(firstWalk);
@@ -1989,7 +2013,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind: byGoal ? "rideTo" : "ride",
       arg: arg,
       moving: true,
-      started: Date.now(),
+      started: clock(),
       tick(current, nowTick, now) {
         const self = session.world.self();
         if (!self) return "running";
@@ -2139,12 +2163,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // `door:<team>:<door>:done:<rank>`; the next rank reads it. Unlike the 285
     // position check it survives a step re-creation and a late follower.
     const doneKey = (r: number): string => doneClaimKey(team, doorId, r);
-    const stepStarted = Date.now();
+    const stepStarted = clock();
     /** 246 instrumentation: the door step lifecycle, with the failure branch named. */
     const doorStep = (phase: "start" | "done" | "failed", why: string, at?: Pose): void => {
       const s1 = session.world.self();
       const pl = s1 ? session.world.placeOf(s1)?.id ?? "?" : "?";
-      log(`DOORSTEP seat=${s1?.id ?? "?"} rank=${rank} door=${doorId} named=${named ?? "-"} side=${here !== undefined && standPlace === here ? "near" : "far"} phase=${phase} why=${why} at=${at ? `${at.x.toFixed(2)},${at.z.toFixed(2)}` : "-"} place=${pl} dt=${((Date.now() - stepStarted) / 1000).toFixed(2)}`);
+      log(`DOORSTEP seat=${s1?.id ?? "?"} rank=${rank} door=${doorId} named=${named ?? "-"} side=${here !== undefined && standPlace === here ? "near" : "far"} phase=${phase} why=${why} at=${at ? `${at.x.toFixed(2)},${at.z.toFixed(2)}` : "-"} place=${pl} dt=${((clock() - stepStarted) / 1000).toFixed(2)}`);
     };
     if (isLeader) session.claims.acquire(claimKey, D.team.doorClaimTtlMs);
     let owned = false;
@@ -2214,7 +2238,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind: "goToDoor",
       arg: arg,
       moving: true,
-      started: Date.now(),
+      started: clock(),
       onDone() {
         sticky = `door:${doorId}`;
         // 287: record the crossing for the next rank (the TTL covers a slow walk).
@@ -2327,14 +2351,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     if (!body) return undefined;
     const stand = chooseStand(doorId, undefined, pose);
     const face = stand ?? { x: body.position[0], y: pose.y, z: body.position[2] };
-    const use: UseState = { started: Date.now(), sent: false, second: false, secondAt: 0 };
+    const use: UseState = { started: clock(), sent: false, second: false, secondAt: 0 };
     let armed = false;
     return {
       id,
       kind: "unlock",
       arg: doorId,
       moving: false,
-      started: Date.now(),
+      started: clock(),
       tick(current, _tick, now) {
         const self = session.world.self();
         const near = !!self && Math.hypot(self.x - face.x, self.z - face.z) <= 0.35;
@@ -2377,7 +2401,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind: "pickup",
       arg: pickupId,
       moving: true,
-      started: Date.now(),
+      started: clock(),
       onDone() {
         collected.add(pickupId);
         sticky = `pickup:${pickupId}`;
@@ -2518,7 +2542,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         : undefined;
       if (shut) {
         const near = shut.from === herePlace ? shut.enter : shut.exit;
-        const started = Date.now();
+        const started = clock();
         const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
           view: navView(session, omit),
           cache,
@@ -2526,7 +2550,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         });
         if (toDoor.ok) {
           const doorId = shut.portal.door ?? shut.portal.id;
-          log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=route ms=${Date.now() - started}`);
+          log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=route ms=${clock() - started}`);
           const points = toDoor.points.map(triple);
           return {
             points,
@@ -2547,7 +2571,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         // of the first shut-unlocked door on it, press it, then re-plan once.
         const here = placeAt(graph, pose.x, pose.y, pose.z).id;
         const goalPlace = placeAt(graph, goal.x, goal.y, goal.z).id;
-        const started = Date.now();
+        const started = clock();
         const route = planRoute(graph, pose, goalPlace, gate);
         const step = route.ok
           ? route.steps.find((row) => row.portal.kind === "door" && gate(row.portal) !== "open")
@@ -2561,7 +2585,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           });
           if (toDoor.ok) {
             const doorId = step.portal.door ?? step.portal.id;
-            log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=no-portal ms=${Date.now() - started}`);
+            log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=no-portal ms=${clock() - started}`);
             const points = toDoor.points.map(triple);
             return {
               points,
@@ -2600,11 +2624,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind,
       arg,
       moving: true,
-      started: Date.now(),
+      started: clock(),
       tick(current, nowTick) {
         if (phase === "press" && doorId) {
-          use ??= { started: Date.now(), sent: false, second: false, secondAt: 0 };
-          const status = pressDoor(session, doorId, use, current, Date.now(), send, D.movement.useWaitMs, false);
+          use ??= { started: clock(), sent: false, second: false, secondAt: 0 };
+          const status = pressDoor(session, doorId, use, current, clock(), send, D.movement.useWaitMs, false);
           if (status === "failed") return "failed";
           if (status === "done") phase = "retry";
           return "running";
@@ -2667,7 +2691,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         // A brain replan supersedes this fight; the throw unwinds the attack.
         if (stopped) throw new Error("returnFire stopped");
       },
-      timeoutMs: Math.max(2_000, deadline - Date.now()),
+      timeoutMs: Math.max(2_000, deadline - clock()),
     })
       .then((code) => {
         // 199: no executor flag; `threatDown` comes from the health frame only.
@@ -2684,7 +2708,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       kind: "returnFire",
       arg,
       moving: false,
-      started: Date.now(),
+      started: clock(),
       tick() {
         return outcome;
       },
@@ -2762,8 +2786,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   };
 
   try {
-  while (Date.now() < deadline) {
-    const loopStart = Date.now();
+  while (clock() < deadline) {
+    const loopStart = clock();
     if (!session.world.self() || !ensureGround() || !ctx) {
       await sleepRest(loopStart);
       continue;
@@ -2791,7 +2815,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // a drop again and must refresh `underFire` (F6 in the hunt review).
     if (typeof hpNow === "number" && hpNow !== hpClock.hp) {
       hpClock = hpNow < hpClock.hp
-        ? { hp: hpNow, at: Date.now() }
+        ? { hp: hpNow, at: clock() }
         : { hp: hpNow, at: hpClock.at };
     }
     const placeNow = here();
@@ -2805,14 +2829,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const parts = watchParts(session, opts.enemies);
     let reason = "";
     if (!plan) reason = pending || "initial";
-    else if (Date.now() - planAt >= D.plan.replanMs) reason = "safety";
+    else if (clock() - planAt >= D.plan.replanMs) reason = "safety";
     else if (parts.doors !== watchDoors) reason = "door";
     else if (parts.pickups !== watchPickups && !activePickup) reason = "pickup";
-    else if (parts.threat !== watchThreat && Date.now() - threatReplanAt >= 1_000) reason = "threat";
+    else if (parts.threat !== watchThreat && clock() - threatReplanAt >= 1_000) reason = "threat";
 
     // 198: a started cover walk is held >=300 ms so a moving shooter cannot
     // flap cover <-> fire between replans.
-    if (reason && exec && exec.id.startsWith("takeCover:") && Date.now() - exec.started < 300) reason = "";
+    if (reason && exec && exec.id.startsWith("takeCover:") && clock() - exec.started < 300) reason = "";
     // 213: a door step owns its door. While it walks to the stand, a door state
     // flip is not a replan cause; otherwise every flip re-issues the step and
     // the bot exits and re-enters the hall (the 15:31 loop).
@@ -2846,7 +2870,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (!groundedCtx) return 2;
       // A macrotask between replans so the timeout and the socket can run.
       await delay(0);
-      if (Date.now() >= deadline) return 3;
+      if (clock() >= deadline) return 3;
       if (reason !== "initial") log(`replan ${reason} t=${secs()}s`);
       // The cold cap follows the state change: `safety` is the only periodic
       // same-state refresh, so it stays on the warm budget. `threat` is a
@@ -2864,14 +2888,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         return 2;
       }
       const vocab: VocabularyInput = {
-        clock: hpClock, now: Date.now(), target: missionTarget(), enemies: opts.enemies, ctx: groundedCtx, policy: opts.policy, onNote: log,
+        clock: hpClock, now: clock(), target: missionTarget(), enemies: opts.enemies, ctx: groundedCtx, policy: opts.policy, onNote: log,
       };
       const excludedGoal = demotedGoal;
       demotedGoal = undefined;
       const ladder = combatGoalsFor(session, state, goal, vocab).filter((g) => g.id !== excludedGoal);
       const combat = combatActionsFor(session, vocab);
       log(`plan ladder target=${missionTarget() ?? "-"} combat=${combat.length} goals=${ladder.map((g) => `${g.id}@${g.priority(state)}`).join(",")}`);
-      const planDeadline = Math.min(deadline, Date.now() + budgetMs);
+      const planDeadline = Math.min(deadline, clock() + budgetMs);
       // One route-bound closure per goal (the 160/185 contract): re-creating
       // `estimateSeconds` inside the heuristic made every state a fresh "start"
       // and paid the classify/route compile per evaluation (merged 188).
@@ -2883,13 +2907,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           minCost: groundedCtx.minActionS,
           heuristic: heuristicFor(g, estimate, combat, groundedCtx),
           deadlineMs: planDeadline,
-          now: () => Date.now(),
+          now: () => clock(),
           ...(opts.maxExpand !== undefined ? { maxExpand: opts.maxExpand } : {}),
           ...(opts.maxEvaluations !== undefined ? { maxEvaluations: opts.maxEvaluations } : {}),
         };
       };
       log("plan start");
-      const planStarted = Date.now();
+      const planStarted = clock();
       plan = chooseCombatGoal(state, ladder, actions, groundedCtx, planOpts, (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
       // A periodic replan gets 250 ms; if that is not enough for a state that
       // exists, retry once at the cold budget before declaring `unsatisfiable`
@@ -2897,18 +2921,18 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (!plan && reason === "safety") {
         plan = chooseCombatGoal(state, ladder, actions, groundedCtx, (g) => ({
           ...planOpts(g),
-          deadlineMs: Math.min(deadline, Date.now() + D.plan.coldPlanBudgetMs),
+          deadlineMs: Math.min(deadline, clock() + D.plan.coldPlanBudgetMs),
         }), (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
       }
       // 246: a crossing is not immediately re-planned in reverse. If the plan's
       // first step is the door we just came through, drop it and re-plan once;
       // if the door is the only route, give up with code 2 instead of flipping.
-      if (crossingGuard(plan?.steps[0], lastDoorDone, Date.now())) {
+      if (crossingGuard(plan?.steps[0], lastDoorDone, clock())) {
         const first = plan!.steps[0]!;
-        log(`door re-issue suppressed id=${first} since=${((Date.now() - lastDoorDone!.at) / 1000).toFixed(1)}s place=${here() ?? "-"}`);
+        log(`door re-issue suppressed id=${first} since=${((clock() - lastDoorDone!.at) / 1000).toFixed(1)}s place=${here() ?? "-"}`);
         const withoutDoor = actions.filter((act) => act.id !== first);
         plan = chooseCombatGoal(state, ladder, withoutDoor, groundedCtx, planOpts, (g) => actionsForGoal(g, withoutDoor, combat, withoutDoor, goal.id));
-        if (!plan || crossingGuard(plan.steps[0], lastDoorDone, Date.now())) {
+        if (!plan || crossingGuard(plan.steps[0], lastDoorDone, clock())) {
           log(`door: give up after crossing id=${lastDoorDone!.id} at=${lastDoorDone!.place}`);
           return 2;
         }
@@ -2931,15 +2955,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
       }
       if (plan) planGoalId = attemptedGoal;
-      const planMs = Date.now() - planStarted;
+      const planMs = clock() - planStarted;
       log(`plan done ${planMs}ms steps=${plan?.steps.length ?? 0} expanded=${plan?.expanded ?? 0}`);
       exec = undefined;
       stuckCount = 0;
       watchDoors = parts.doors;
       watchPickups = parts.pickups;
       watchThreat = parts.threat;
-      if (reason === "threat") threatReplanAt = Date.now();
-      planAt = Date.now();
+      if (reason === "threat") threatReplanAt = clock();
+      planAt = clock();
       pending = "";
       lastReason = reason;
       if (!plan) {
@@ -2990,18 +3014,18 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       log(`start ${id} t=${secs()}s reason=${lastReason}`);
       lastReason = "plan";
     }
-    const result = exec.tick(pose, tick, Date.now());
+    const result = exec.tick(pose, tick, clock());
     tick += 1;
     if (result === "done") {
       if (exec.kind === "goToDoor") {
         // 259: the door step ends at the NEAR stand; it is not a crossing.
-        pendingDoor = { id: exec.arg.split(":")[0] ?? "", at: Date.now(), place: here() ?? "-" };
+        pendingDoor = { id: exec.arg.split(":")[0] ?? "", at: clock(), place: here() ?? "-" };
         log(`GUARD crossing arm side=near place=${pendingDoor.place}`);
       } else if (exec.kind === "goTo") {
         const arm = crossingArm(pendingDoor, here());
         if (arm !== undefined) {
           // 259: the crossing is the goTo that changes the place; arm here only.
-          lastDoorDone = { ...arm, at: Date.now(), place: here() ?? "-" };
+          lastDoorDone = { ...arm, at: clock(), place: here() ?? "-" };
           pendingDoor = undefined;
           log(`GUARD crossing arm side=far place=${lastDoorDone.place}`);
         }

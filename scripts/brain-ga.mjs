@@ -47,6 +47,8 @@ const STAMP = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 const NDJSON = `${LOG_DIR}/brain-ga-${STAMP}.ndjson`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The host clock the command host runs on (291's `now` hook); the GA default is wall time. */
+const clock = () => Date.now();
 const fitnessOf = (row) => row.kills - 0.5 * row.deaths;
 const hashOf = (brain) => createHash("sha256").update(canonicalJson(brain)).digest("hex");
 
@@ -265,6 +267,7 @@ async function match(brain, label, seconds, preloadCrate) {
     }
     const cmd = createCommandHost({
       session,
+      now: clock,
       log: (line) => {
         lines.push({ t: Date.now(), line });
         console.error(`${label} ${line}`);

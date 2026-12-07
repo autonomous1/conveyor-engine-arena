@@ -19,7 +19,9 @@
 //   so a locked place's crate is `route=inf` and ranks behind every reachable
 //   one (test: availableProps_ranks_a_locked_places_crate_last); the k-th team
 //   seat gets the k-th outdoor crate (test: teamAssignedCrate_gives_each_seat_its_kth_crate);
-//   `rearm` is the reload cycle, not a `hasAmmo` plan.
+//   `rearm` is the reload cycle, not a `hasAmmo` plan; the host's timers and
+//   deadlines read the injected clock (`options.now`, default `Date.now`), never
+//   the wall clock directly (the engine's sleeps stay wall-clock).
 import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
 import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
@@ -119,6 +121,12 @@ export type DispatchOptions = { onLine?: (line: string) => void; claim?: "goal" 
  */
 export type CreateCommandHostOptions = {
   session: BotSession;
+  /**
+   * The clock for the command host's deadlines/timers. Default Date.now.
+   * @why 291: the GA's controllable clock reaches the handlers through the host;
+   *      omitting it is the wall clock (byte-equivalent for the CLI/live seat).
+   */
+  now?: () => number;
   log: (line: string) => void;
   /** The resolved doctrine; absent = the brain file's (else DEFAULT_DOCTRINE). */
   doctrine?: BrainDoctrine;
@@ -435,6 +443,7 @@ export function teamAssignedCrate(world: BotSession["world"], avail: ReadonlySet
  */
 export function createCommandHost(options: CreateCommandHostOptions): CommandHost {
   const session = options.session;
+  const clock = options.now ?? Date.now;
   const log = options.log;
   // One brain per host: an explicit doctrine/policy (the CLI), else the file.
   const brainFile = resolveBrain(undefined, log);
@@ -444,9 +453,9 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   /** The moved bodies call `record(...)`; the host's sink is `log`. */
   const record = log;
   const world = session.world;
-  const startedAt = Date.now();
-  const secs = (): number => Math.round((Date.now() - startedAt) / 100) / 10;
-  const taskElapsed = (start: number): string => ((Date.now() - start) / 1000).toFixed(1);
+  const startedAt = clock();
+  const secs = (): number => Math.round((clock() - startedAt) / 100) / 10;
+  const taskElapsed = (start: number): string => ((clock() - start) / 1000).toFixed(1);
   let selfId = world.self()?.id ?? 0;
   let players = new Set<number>(world.playerIds());
   let busy: { id: string; name: string } | undefined;
@@ -500,12 +509,12 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  *      and the handler maps it to `aborted`.
  */
 const walkWithRecovery = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = Date.now() + ms;
+  const deadline = clock() + ms;
   let lastX = Number.NaN;
   let lastZ = Number.NaN;
-  let lastProgress = Date.now();
+  let lastProgress = clock();
   let attempts = 0;
-  while (Date.now() < deadline) {
+  while (clock() < deadline) {
     if (abortRequested) return false;
     const me = world.self();
     if (!me) return false;
@@ -516,28 +525,28 @@ const walkWithRecovery = async (target: { x: number; z: number }, ms: number, la
       return true;
     }
     if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-      if (Date.now() - lastProgress > 1500) {
+      if (clock() - lastProgress > 1500) {
         attempts += 1;
         record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
         if (attempts > 6) return false;
         const yaw = Math.atan2(target.x - me.x, target.z - me.z);
         const side = attempts % 2 === 1 ? 1 : -1;
         const sidePoint = { x: me.x + Math.cos(yaw) * side * 2.2, z: me.z - Math.sin(yaw) * side * 2.2 };
-        const until = Date.now() + 700;
-        while (Date.now() < until) {
+        const until = clock() + 700;
+        while (clock() < until) {
           const p2 = world.self();
           if (!p2) break;
           session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
           await sleep(50);
         }
         lastX = Number.NaN;
-        lastProgress = Date.now();
+        lastProgress = clock();
         continue;
       }
     } else {
       lastX = me.x;
       lastZ = me.z;
-      lastProgress = Date.now();
+      lastProgress = clock();
     }
     session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
     await sleep(50);
@@ -815,21 +824,21 @@ const reloadHandler = async (a: Record<string, unknown>, opts?: DispatchOptions)
 };
 
 const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
-  const startedAt = Date.now();
+  const startedAt = clock();
   const minutes = a.minutes === undefined ? doctrine.executors.hunt.minutes : Number(a.minutes);
   if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 10) return { ok: false, code: 1, why: "bad-args" };
   const weapon = a.weapon === undefined ? "laser" : String(a.weapon);
   if (weapon === "grenade") return { ok: false, code: 1, why: "unsupported-weapon" };
   if (weapon !== "laser") return { ok: false, code: 1, why: "bad-args" };
   if ((world.weapon() ?? "") === "") return { ok: false, code: 1, why: "not-armed" };
-  const deadline = Date.now() + minutes * 60_000;
+  const deadline = clock() + minutes * 60_000;
   let kills = 0;
   let shots = 0;
   let reloads = 0;
   let heals = 0;
   let sawTarget = false;
   record(`HUNT start minutes=${minutes} weapon=laser ammo=${world.ammo()} hp=${world.healthOf(selfId)?.hp ?? null}`);
-  while (Date.now() < deadline) {
+  while (clock() < deadline) {
     if (world.healthOf(selfId)?.dead === true) {
       record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
       return { ok: false, code: 1, why: "died" };
@@ -844,10 +853,10 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
       // action owns placeOfPickup and beginPickup executes. No crate loop, no
       // per-crate blacklist, no world.placeOf place. A failure is a fact, not
       // an abort: the hunt continues (the next cycle retries).
-      const healStarted = Date.now();
+      const healStarted = clock();
       record(`HEAL start hp=${world.health()?.hp ?? "?"}`);
       const healCode = await runBrain(session, policyOrder(policy, "heal"), {
-        timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - Date.now())),
+        timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
         doctrine,
         policy,
         claim: opts?.claim, operatorId: opts?.operatorId,
@@ -855,7 +864,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
         log: (line) => record(`  heal ${line}`),
         error: (line) => record(`  heal ERROR ${line}`),
       });
-      record(`HEAL result code=${healCode} hp=${world.health()?.hp ?? "?"} ms=${Date.now() - healStarted}`);
+      record(`HEAL result code=${healCode} hp=${world.health()?.hp ?? "?"} ms=${clock() - healStarted}`);
       await sleep(400);
     }
     if (world.ammo() <= 0) {
@@ -881,7 +890,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
     // `hpPressured` and the visible threat decide the next action. The claim
     // stays off (free-for-all: two seats may chase the same pawn).
     const code = await runBrain(session, policyOrder(policy, "assault", { target: tgt.id }), {
-      timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - Date.now())),
+      timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
       doctrine,
       policy,
       claim: false,
@@ -911,7 +920,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
 };
 
 const patrolHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
-  const startedAt = Date.now();
+  const startedAt = clock();
   const raw = Array.isArray(a.places) ? a.places : [];
   if (raw.length < 2 || raw.some((p) => typeof p !== "string" || (p as string).trim().length === 0)) {
     return { ok: false, code: 1, why: "bad-args" };
@@ -1066,8 +1075,8 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
   const ROUTE = opts.route;
   const RUN_MS = Math.min(opts.seconds * 1000, TASK_TIMEOUT_MS);
   const SAMPLER_MS = 50;
-  const t0 = Date.now();
-  const secs = (): number => Math.round((Date.now() - t0) / 100) / 10;
+  const t0 = clock();
+  const secs = (): number => Math.round((clock() - t0) / 100) / 10;
   const localLines: string[] = [];
   const rows: Array<Record<string, unknown>> = [];
   let noSend = 0;
@@ -1142,7 +1151,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
   type Sample = { t: number; x: number; z: number };
   const history = new Map<number, Sample[]>();
   const poseOf = (id: number) => world.others().find((p) => p.id === id);
-  const isNpc = (id: number): boolean => !players.has(id) && id !== selfId && world.healthOf(id)?.dead !== true && (badTargets.get(id) ?? 0) <= Date.now();
+  const isNpc = (id: number): boolean => !players.has(id) && id !== selfId && world.healthOf(id)?.dead !== true && (badTargets.get(id) ?? 0) <= clock();
   const selectTarget = (): number | undefined => {
     const me = world.self();
     if (!me) return undefined;
@@ -1159,7 +1168,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
     const p = poseOf(targetId);
     if (!p) return;
     const list = history.get(targetId) ?? [];
-    list.push({ t: Date.now(), x: p.x, z: p.z });
+    list.push({ t: clock(), x: p.x, z: p.z });
     while (list.length > 20) list.shift();
     history.set(targetId, list);
   };
@@ -1222,12 +1231,12 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
 
   // --- movement: the projectile's wishTo walker (1.2 m side-step, 4 tries) --
   const walkWithRecovery = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-    const deadline = Date.now() + ms;
+    const deadline = clock() + ms;
     let lastX = Number.NaN;
     let lastZ = Number.NaN;
-    let lastProgress = Date.now();
+    let lastProgress = clock();
     let attempts = 0;
-    while (Date.now() < deadline) {
+    while (clock() < deadline) {
       if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
       const me = world.self();
       if (!me) return false;
@@ -1238,28 +1247,28 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
         return true;
       }
       if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-        if (Date.now() - lastProgress > 1500) {
+        if (clock() - lastProgress > 1500) {
           attempts += 1;
           record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
           if (attempts > 4) return false;
           const yaw = Math.atan2(target.x - me.x, target.z - me.z);
           const side = attempts % 2 === 1 ? 1 : -1;
           const sidePoint = { x: me.x + Math.cos(yaw) * side * 1.2, z: me.z - Math.sin(yaw) * side * 1.2 };
-          const until = Date.now() + 700;
-          while (Date.now() < until) {
+          const until = clock() + 700;
+          while (clock() < until) {
             const p2 = world.self();
             if (!p2) break;
             session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
             await sleep(50);
           }
           lastX = Number.NaN;
-          lastProgress = Date.now();
+          lastProgress = clock();
           continue;
         }
       } else {
         lastX = me.x;
         lastZ = me.z;
-        lastProgress = Date.now();
+        lastProgress = clock();
       }
       session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
       await sleep(50);
@@ -1280,7 +1289,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
         stuckStart = null;
         return;
       }
-      const now = Date.now();
+      const now = clock();
       const dt = prev ? (now - prev.t) / 1000 : 0;
       const dx = prev ? me.x - prev.x : 0;
       const dz = prev ? me.z - prev.z : 0;
@@ -1392,7 +1401,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
   }
   async function reachBand(band: number, deadline: number): Promise<number> {
     const tried = new Set<number>();
-    for (let attempt = 0; attempt < 4 && Date.now() < deadline; attempt += 1) {
+    for (let attempt = 0; attempt < 4 && clock() < deadline; attempt += 1) {
       if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
       const me = world.self();
       const tg = targetId === undefined ? undefined : poseOf(targetId);
@@ -1402,7 +1411,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       const cand = pickLosPoint(band, tried);
       if (!cand) {
         record(`  no LOS point at band=${band} for target ${targetId}; blacklisting it`);
-        badTargets.set(targetId!, Date.now() + 20_000);
+        badTargets.set(targetId!, clock() + 20_000);
         targetId = undefined;
         return Infinity;
       }
@@ -1411,13 +1420,13 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
         const here = world.placeOf(me)?.id ?? "?";
         if (here !== place) {
           const fromC = trace.length;
-          const startedC = Date.now();
+          const startedC = clock();
           bandNow = band;
           standNow = `place:${place}`;
           record(`  move band=${band}: place ${here} -> ${place} for point ${cand.x.toFixed(2)},${cand.z.toFixed(2)}`);
-          const okPlace = await walkPlace(place, Math.min(15_000, Math.max(1000, deadline - Date.now())), `place${band}`);
+          const okPlace = await walkPlace(place, Math.min(15_000, Math.max(1000, deadline - clock())), `place${band}`);
           const statsC = spanStats(fromC);
-          attempts.push({ t: secs(), band, offset: cand.offset, point: `${cand.x.toFixed(2)},${cand.z.toFixed(2)}`, place, los: true, pathOk: null, pathReason: null, code: okPlace ? 0 : 2, reason: okPlace ? null : "place-route-failed", fallback: "place", ...statsC, bandReached: null, timeToBand: null, dt: (Date.now() - startedC) / 1000 });
+          attempts.push({ t: secs(), band, offset: cand.offset, point: `${cand.x.toFixed(2)},${cand.z.toFixed(2)}`, place, los: true, pathOk: null, pathReason: null, code: okPlace ? 0 : 2, reason: okPlace ? null : "place-route-failed", fallback: "place", ...statsC, bandReached: null, timeToBand: null, dt: (clock() - startedC) / 1000 });
           if (!okPlace) tried.add(cand.offset);
           continue;
         }
@@ -1437,21 +1446,21 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
         }
       }
       const from = trace.length;
-      const started = Date.now();
+      const started = clock();
       bandNow = band;
       standNow = `${cand.x.toFixed(2)},${cand.z.toFixed(2)}`;
       record(`  move band=${band}: target=${targetId} d=${d.toFixed(2)} to (${cand.x.toFixed(2)},${cand.z.toFixed(2)}) los=${hasLosNow()}${pathOk === null ? "" : ` path=${pathOk ? 1 : 0}`}`);
       sampleTarget();
       lastNoPlan = null;
       planNow = "wish";
-      const ok = await walkWithRecovery(cand, Math.min(8000, Math.max(1000, deadline - Date.now())), `band${band}`);
+      const ok = await walkWithRecovery(cand, Math.min(8000, Math.max(1000, deadline - clock())), `band${band}`);
       const end = world.self();
       const endT = targetId === undefined ? undefined : poseOf(targetId);
       let fallback = "none";
       if (!ok && FALLBACK === "straight") {
         fallback = "straight";
-        const until = Date.now() + 2000;
-        while (Date.now() < until) {
+        const until = clock() + 2000;
+        while (clock() < until) {
           if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
           const m2 = world.self();
           if (!m2) break;
@@ -1466,7 +1475,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       const reached = endD !== null && Math.abs(endD - band) <= 1.2 && hasLosNow() ? endD : null;
       const reason = noPlanReason() ? noPlanReason()!.replace(/^no plan:\s*/, "") : ok ? null : "walk-failed";
       record(`  band move ${ok ? "done" : "failed"} d=${endD === null ? "?" : endD.toFixed(2)} los=${hasLosNow()} fallback=${fallback} slide=${stats.slide.toFixed(1)}s stuck=${stats.stuck.toFixed(1)}s`);
-      attempts.push({ t: secs(), band, offset: cand.offset, point: `${cand.x.toFixed(2)},${cand.z.toFixed(2)}`, place, los: true, pathOk, pathReason, code: ok ? 0 : reason === "walk-failed" ? 3 : 2, reason, fallback, ...stats, bandReached: reached, timeToBand: reached === null ? null : (Date.now() - started) / 1000, dt: (Date.now() - started) / 1000 });
+      attempts.push({ t: secs(), band, offset: cand.offset, point: `${cand.x.toFixed(2)},${cand.z.toFixed(2)}`, place, los: true, pathOk, pathReason, code: ok ? 0 : reason === "walk-failed" ? 3 : 2, reason, fallback, ...stats, bandReached: reached, timeToBand: reached === null ? null : (clock() - started) / 1000, dt: (clock() - started) / 1000 });
       if (!ok && FALLBACK !== "straight") tried.add(cand.offset);
     }
     const m = world.self();
@@ -1476,8 +1485,8 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
 
   // --- one throw ------------------------------------------------------------
   async function track(ms = 700): Promise<void> {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
+    const end = clock() + ms;
+    while (clock() < end) {
       if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
       sampleTarget();
       await sleep(50);
@@ -1486,13 +1495,13 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
 
   async function throwOne(band: number, model: "flat" | "ballistic" | "ballistic+lead"): Promise<void> {
     if (targetId === undefined) return;
-    const respawnBy = Date.now() + 10_000;
+    const respawnBy = clock() + 10_000;
     for (;;) {
       if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
       const me = world.self();
       const hp = me ? world.healthOf(me.id) : undefined;
       if (me && hp?.dead !== true && (hp?.hp ?? 1) > 0) break;
-      if (Date.now() >= respawnBy) {
+      if (clock() >= respawnBy) {
         record("DEAD no respawn within 10 s; closing");
         finish({ ok: false, code: 3, why: "dead" });
       }
@@ -1513,7 +1522,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       const current = aim;
       if (!current) break;
       record(`SKIP los=false band=${band} model=${model} d=${current.d.toFixed(2)}; re-positioning (#${attempt + 1})`);
-      await reachBand(band, Date.now() + 10_000);
+      await reachBand(band, clock() + 10_000);
       aim = aimAt(targetId, lead);
       if (!aim || aim.outOfRange) break;
       const eye = eyeNow();
@@ -1524,7 +1533,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       record(`NO-FIRE band=${band} model=${model}: no line of sight to the predicted point`);
       rows.push({ t: secs(), band, model, targetId, fired: false, los: false });
       if (targetId !== undefined) {
-        badTargets.set(targetId, Date.now() + 20_000);
+        badTargets.set(targetId, clock() + 20_000);
         targetId = undefined;
       }
       return;
@@ -1565,7 +1574,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       if (noSend >= 2) finish({ ok: false, code: 3, why: "no-send" });
       return;
     }
-    const start = Date.now();
+    const start = clock();
     const landedIdsBefore = new Set(world.landed().map((g) => g.id));
     const knownIds = new Set(world.grenades().map((g) => g.id));
     let hp600: number | null = null;
@@ -1578,9 +1587,9 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
     let after: PawnRow[] | null = null;
     let flightUpdates = 0;
     let lastPose: string | null = null;
-    while (Date.now() - start < 4_500) {
+    while (clock() - start < 4_500) {
       if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
-      const now = Date.now();
+      const now = clock();
       if (stop === null) {
         const fresh = world.landed().find((g) => !landedIdsBefore.has(g.id));
         if (fresh) {
@@ -1719,20 +1728,20 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       try {
         const end = t0 + RUN_MS;
         const controlBand = BANDS[BANDS.length - 1] ?? 20;
-        for (let i = 0; i < 2 && Date.now() < end; i += 1) {
+        for (let i = 0; i < 2 && clock() < end; i += 1) {
           if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
           if (targetId === undefined) targetId = selectTarget();
           if (targetId === undefined) {
             record("no outside non-player target");
             break;
           }
-          await reachBand(controlBand, Math.min(end, Date.now() + 20_000));
+          await reachBand(controlBand, Math.min(end, clock() + 20_000));
           await throwOne(controlBand, "flat");
           await sleep(1100);
         }
         for (const band of BANDS) {
           for (const model of ["ballistic", "ballistic+lead"] as const) {
-            for (let i = 0; i < THROWS && Date.now() < end; i += 1) {
+            for (let i = 0; i < THROWS && clock() < end; i += 1) {
               if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
               if (targetId === undefined) targetId = selectTarget();
               if (targetId === undefined) {
@@ -1740,7 +1749,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
                 await sleep(500);
                 break;
               }
-              const d = await reachBand(band, Math.min(end, Date.now() + 20_000));
+              const d = await reachBand(band, Math.min(end, clock() + 20_000));
               record(`positioned band=${band} d=${d.toFixed(2)} target=${targetId}`);
               await throwOne(band, model);
               sampleTarget();
@@ -1885,14 +1894,14 @@ const surviveHandler = async (_a: Record<string, unknown>, opts?: DispatchOption
 const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult> => {
   const minutes = Math.max(0.1, Math.min(10, Number(a.minutes ?? doctrine.executors.defend.minutes)));
   const radius = Math.max(4, Math.min(60, Number(a.radius ?? doctrine.executors.defend.radiusM)));
-  const deadline = Date.now() + minutes * 60_000;
+  const deadline = clock() + minutes * 60_000;
   const me0 = world.self();
   if (!me0) return { ok: false, code: 1, why: "lost-self" };
   const hold = { x: me0.x, y: me0.y, z: me0.z };
   let attacks = 0;
   let kills = 0;
   record(`DEFEND start hp=${world.health()?.hp ?? "?"} pos=${hold.x.toFixed(2)},${hold.z.toFixed(2)} radius=${radius} minutes=${minutes}`);
-  while (Date.now() < deadline) {
+  while (clock() < deadline) {
     abortTick();
     const self = world.self();
     if (!self) return { ok: false, code: 1, why: "lost-self" };
@@ -1914,7 +1923,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
       attacks += 1;
       record(`DEFEND acquire id=${nearest.pawn.id} d=${nearest.d.toFixed(1)}`);
       const code = await runAttack(session, nearest.pawn.id, {
-        timeoutMs: Math.min(60_000, Math.max(5_000, deadline - Date.now())),
+        timeoutMs: Math.min(60_000, Math.max(5_000, deadline - clock())),
         doctrine,
         policy,
         onTick: abortTick,
@@ -1933,7 +1942,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
     }
     // Nothing in the ring: hold the exact spot (drift back if a chase moved us).
     const drift = Math.hypot(self.x - hold.x, self.z - hold.z);
-    if (drift > doctrine.executors.defend.holdDriftM) await standAtPoint({ x: hold.x, z: hold.z }, Math.min(doctrine.executors.defend.reStandMaxMs, Math.max(2_000, deadline - Date.now())), "defend hold");
+    if (drift > doctrine.executors.defend.holdDriftM) await standAtPoint({ x: hold.x, z: hold.z }, Math.min(doctrine.executors.defend.reStandMaxMs, Math.max(2_000, deadline - clock())), "defend hold");
     else await sleep(250);
   }
   record(`DEFEND end attacks=${attacks} kills=${kills} hp=${world.health()?.hp ?? "?"}`);
