@@ -697,6 +697,33 @@ type Placement = { id: string; kind?: string; minX: number; maxX: number; minZ: 
 // Task 156/202: the hunt's mid-run cycle (the 108 driver's heal/reload). It
 // re-scans the ammo crates on every failure (the arm/getkey pattern): a fresh
 // `runMission` per attempt also gives the retry `reason=initial` and the cold
+// 284: the team's k-th seat (sorted pawn ids) owns the k-th outdoor ammo crate
+// in the shared team-centroid order. Every seat computes the same list from the
+// same snapshot, so the first picks are distinct; a gone crate falls through the
+// normal re-scan. The centroid is the team's average pose, not the seat's.
+const teamAssignedCrate = (avail: ReadonlySet<string>): string | undefined => {
+  const me = world.self();
+  const team = me ? world.teamOf?.(me.id) : undefined;
+  if (!me || !team) return undefined;
+  const ids = [...world.playerIds()].filter((id) => world.teamOf?.(id) === team).sort((a, b) => a - b);
+  const k = ids.indexOf(me.id);
+  if (k < 0) return undefined;
+  const mates = [me, ...world.others()].filter((pawn) => ids.includes(pawn.id));
+  const cx = mates.reduce((sum, pawn) => sum + pawn.x, 0) / Math.max(1, mates.length);
+  const cz = mates.reduce((sum, pawn) => sum + pawn.z, 0) / Math.max(1, mates.length);
+  const outdoor = (world.pickupPlacements() as readonly PropRow[])
+    .filter((p) => p.kind === "ammo" && avail.has(p.id))
+    .map((p) => {
+      const x = (p.minX + p.maxX) / 2;
+      const z = (p.minZ + p.maxZ) / 2;
+      const place = world.placeOf({ x, y: (p.minY ?? 0) + 0.2, z })?.id;
+      return { id: p.id, place, d: Math.hypot(x - cx, z - cz) };
+    })
+    .filter((row) => row.place === "outside")
+    .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
+  return outdoor.length > 0 ? outdoor[k % outdoor.length]?.id : undefined;
+};
+
 // budget, so a transient mid-mission `threat` no-plan does not end the hunt.
 const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId?: number): Promise<{ ok: boolean; code: number; why?: string; ammo: number; crate?: string }> => {
   const firstScan = availableProps("ammo");
@@ -704,11 +731,16 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
   const tried = new Set<string>();
   const attempts: Array<{ crate: string; why: string }> = [];
   let lastCode = 1;
+  const assigned = claim === "advisory" ? teamAssignedCrate(new Set(world.pickups())) : undefined;
+  if (assigned) record(`ASSIGN seat=${world.self()?.id ?? "?"} crate=${assigned}`);
   for (let i = 0; i < doctrine.executors.reload.attempts; i += 1) {
     const fresh = availableProps("ammo");
-    const ranked = pin
-      ? [...fresh.filter((row) => row.item.id === pin), ...fresh.filter((row) => row.item.id !== pin)]
+    const base = assigned && !tried.has(assigned)
+      ? [...fresh.filter((row) => row.item.id === assigned), ...fresh.filter((row) => row.item.id !== assigned)]
       : fresh;
+    const ranked = pin
+      ? [...base.filter((row) => row.item.id === pin), ...base.filter((row) => row.item.id !== pin)]
+      : base;
     const chosen = nextReloadCandidate(ranked, tried);
     if (!chosen) break;
     tried.add(chosen.item.id);

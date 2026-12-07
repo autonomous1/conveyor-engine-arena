@@ -634,11 +634,14 @@ export function queueGate(
   const seen = prevSeen || owner === prevId;
   const gone = owner === undefined || owner !== prevId;
   if (seen && gone) return { pass: true, prevSeen: seen, gateWait };
+  // 285: the 12 s branches HOLD instead of passing. A follower must never cross
+  // out of rank on the timeout; if the previous rank never claims, the order
+  // fails loudly (the mission timeout) rather than silently out of order.
   if (!seen && gone && gateWait !== 0 && now - gateWait >= 12_000) {
-    return { pass: true, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
+    return { pass: false, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
   }
   const waited = gateWait === 0 ? now : gateWait;
-  if (now - waited >= 12_000) return { pass: true, prevSeen: seen, gateWait: waited, timeout: "prev-not-released" };
+  if (now - waited >= 12_000) return { pass: false, prevSeen: seen, gateWait: waited, timeout: "prev-not-released" };
   return { pass: false, prevSeen: seen, gateWait: waited };
 }
 
@@ -864,6 +867,47 @@ function interceptPoint(
 }
 
 /**
+ * Trim a planned polyline at the last point whose capsule clears every box and
+ * shut door leaf by the 281 walk margin.
+ * @why 283: the pursuit intercept / retreat point can sit on or beyond a face, so
+ *      the follower is commanded across it (the 281 after's `pursue` slam had
+ *      `wish=0.07,1.00 dot=1.00`); the grid's cell margin cannot stop the goal.
+ *      Keep the last clear point and let the attack re-plan from there.
+ * @post The first point is always kept; when even it is blocked the original list
+ *       comes back and `clear=0` is logged (the de-wedge case is `beginDoor`'s).
+ * @internal Exported for test/bot-brain-team.test.ts.
+ */
+export function clampClearEnd(session: BotSession, points: readonly Triple[], trace?: (line: string) => void): Triple[] {
+  if (points.length <= 1) return [...points];
+  const radius = session.world.pawnRadius + WALK_CLEARANCE;
+  const height = session.world.pawnHeight;
+  const boxes = [
+    ...session.world.aabbs.map((b) => ({ minX: b.minX, maxX: b.maxX, minY: b.minY ?? 0, maxY: b.maxY ?? 0, minZ: b.minZ, maxZ: b.maxZ })),
+    ...shutDoorBoxes(session),
+  ];
+  const clear = (p: Triple): boolean => {
+    for (const box of boxes) {
+      if (box.maxY <= p[1] + 0.05 || box.minY >= p[1] + height) continue;
+      if (capsuleOverlapsAabb(p[0], p[1], p[2], radius, height, box)) return false;
+    }
+    return true;
+  };
+  const me = session.world.self();
+  const seat = me?.id ?? "?";
+  if (!clear(points[0]!)) {
+    trace?.(`CLAMP seat=${seat} n=${points.length}->${points.length} at=${points[0]![0].toFixed(2)},${points[0]![2].toFixed(2)} clear=0`);
+    return [...points];
+  }
+  let kept = points.length;
+  while (kept > 1 && !clear(points[kept - 1]!)) kept -= 1;
+  if (kept < points.length) {
+    const end = points[kept - 1]!;
+    trace?.(`CLAMP seat=${seat} n=${points.length}->${kept} at=${end[0].toFixed(2)},${end[2].toFixed(2)} clear=1`);
+  }
+  return points.slice(0, kept);
+}
+
+/**
  * Plan a pursuit walk to the target's intercept point.
  * @post The intercept is ahead of the live target; the plan is 2D (the target's y is kept).
  * @why The polyline can detour around geometry the straight line cannot, and the
@@ -887,7 +931,7 @@ function planPursuit(
     regions: bakedRegions(session),
   });
   if (!plan.ok) return undefined;
-  const points = plan.points.map(triple);
+  const points = clampClearEnd(session, plan.points.map(triple), trace);
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, WALK_CLEARANCE), intercept };
 }
 
@@ -912,7 +956,7 @@ function planToPoint(
     regions: bakedRegions(session),
   });
   if (!plan.ok) return undefined;
-  const points = plan.points.map(triple);
+  const points = clampClearEnd(session, plan.points.map(triple), trace);
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, WALK_CLEARANCE) };
 }
 
@@ -1389,6 +1433,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let ctx: BotCtx | undefined;
   let placements: ReturnType<BotSession["world"]["pickupPlacements"]> = [];
   let grounded = "";
+  /** 284: the one door a team order exits by; chosen once from the team centroid. */
+  let teamDoorId: string | undefined;
   let plan: Plan | undefined;
   let exec: Running | undefined;
   let doorClaim: string | undefined;
@@ -1521,6 +1567,50 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const before = actions.length;
       actions = actions.filter((act) => !(act.id.startsWith("pickup:") && ammoIds.has(act.id.slice("pickup:".length))));
       if (before !== actions.length) log(`ground drop-ammo-pickups=${before - actions.length}`);
+    }
+    // 285: a team order exits as a team. Pick the one door nearest the team
+    // centroid from the FULL door union matched to the team hall — the mission
+    // grounding can lack goToDoor when the plan starts with a direct goTo (284's
+    // pin never fired for that reason). The seats see the same pawns, so they
+    // compute the same centroid and door independently.
+    if (teamDoorId === undefined && opts.claim === "advisory") {
+      const self0 = session.world.self();
+      const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
+      const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
+      if (self0 && team && hall) {
+        const ids = [...session.world.playerIds()]
+          .filter((id) => session.world.teamOf?.(id) === team && id !== opts.operatorId)
+          .sort((a, b) => a - b);
+        const mates = [self0, ...session.world.others()].filter((pawn) => ids.includes(pawn.id));
+        const cx = mates.reduce((sum, pawn) => sum + pawn.x, 0) / Math.max(1, mates.length);
+        const cz = mates.reduce((sum, pawn) => sum + pawn.z, 0) / Math.max(1, mates.length);
+        let best: string | undefined;
+        let bestD = Infinity;
+        for (const act of groundActions(graph, placements, undefined)) {
+          if (!act.id.startsWith("goToDoor:")) continue;
+          const [door, side] = act.id.slice("goToDoor:".length).split(":");
+          if (door === undefined || side !== hall) continue;
+          const portal = graph.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === door);
+          if (!portal) continue;
+          // `at.a`/`at.b` are [x,y,z] tuples (`ScenePortal.at: {a: Vec3; b: Vec3}`).
+          const d = Math.hypot((portal.at.a[0] + portal.at.b[0]) / 2 - cx, (portal.at.a[2] + portal.at.b[2]) / 2 - cz);
+          if (d < bestD) {
+            bestD = d;
+            best = door;
+          }
+        }
+        if (best) {
+          teamDoorId = best;
+          log(`TEAMDOOR team=${team} door=${best} hall=${hall} why=merged`);
+          log(`TEAMPLAN team=${team} door=${best} order=${ids.join(",")} crates=-`);
+        }
+      }
+    }
+    if (teamDoorId) {
+      const keep = (act: Action<BotCtx>): boolean =>
+        !act.id.startsWith("goToDoor:") || act.id.slice("goToDoor:".length).split(":")[0] === teamDoorId;
+      actions = actions.filter(keep);
+      missionActions = missionActions.filter(keep);
     }
     log(`ground actions=${actions.length} unlocked-doors=+${doorAdded} ms=${(performance.now() - groundStarted).toFixed(1)}`);
     ctx = createBotContext(graph, placements, {
@@ -2072,11 +2162,18 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           const gate = queueGate(rank, prevId, row0?.owner, prevSeen, gateWait, now);
           prevSeen = gate.prevSeen;
           gateWait = gate.gateWait;
-          if (gate.timeout !== undefined && !timeoutLogged) {
+          // 285: the previous rank's crossing is the release, not the 12 s
+          // clock. A follower that starts after the previous rank released never
+          // sees the claim, so the position (the prev pawn now outside the hall)
+          // is the signal; the timeout only logs the hold.
+          const prevPawn = prevId !== undefined ? session.world.others().find((pawn) => pawn.id === prevId) : undefined;
+          const prevOutside = prevPawn !== undefined && session.world.placeOf(prevPawn)?.id === "outside";
+          if (gate.timeout !== undefined && !timeoutLogged && !prevOutside) {
             timeoutLogged = true;
-            log(`QUEUE rank=${rank} defer-timeout=12.0s reason=${gate.timeout}`);
+            const hold = session.world.self();
+            log(`QUEUE hold seat=${hold?.id ?? "?"} rank=${rank} at=${hold ? `${hold.x.toFixed(1)},${hold.z.toFixed(1)}` : "?"} reason=${gate.timeout}`);
           }
-          if (!gate.pass) {
+          if (!gate.pass && !prevOutside) {
             const stepGate = follow.step(current, otherPawns(session), nowTick);
             send(stepGate.input);
             if (stepGate.status === "stuck") return "stuck";
@@ -2732,6 +2829,23 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (!plan || crossingGuard(plan.steps[0], lastDoorDone, Date.now())) {
           log(`door: give up after crossing id=${lastDoorDone!.id} at=${lastDoorDone!.place}`);
           return 2;
+        }
+      }
+      // 285: force the team door. When the plan starts with the direct exit
+      // walk, queue at the pinned door first; the goTo then crosses from that
+      // stand (the door executor owns the claim/queue). The rewrite only fires
+      // inside the hall, so a crossing is not re-stepped from outside.
+      if (plan && teamDoorId && opts.claim === "advisory") {
+        const first = plan.steps[0] ?? "";
+        const selfNow = session.world.self();
+        const hall = selfNow ? session.world.placeOf(selfNow)?.id : undefined;
+        const doorStep = hall !== undefined ? `goToDoor:${teamDoorId}:${hall}` : "";
+        // 285b: after the door step completes, `pendingDoor` names it; do not
+        // unshift it again or the pawn re-steps forever instead of crossing.
+        const doorAlreadyStepped = pendingDoor?.id === teamDoorId;
+        if (hall !== undefined && hall !== "outside" && first === "goTo:outside" && !doorAlreadyStepped && plan.steps[0] !== doorStep) {
+          plan.steps.unshift(doorStep);
+          log(`TEAMSTEP ${doorStep} before=${first}`);
         }
       }
       if (plan) planGoalId = attemptedGoal;
