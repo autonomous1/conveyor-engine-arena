@@ -4,20 +4,24 @@
 // ARCHITECTURE: The two JSON tiers of a brain file: the doctrine (executor timers,
 //   tolerances, handler defaults, predict snap/blend) and the policy (facts,
 //   action templates, the goal ladder, the verb orders), plus the pure evaluator,
-//   the grounding that expands a policy into the planner's actions/goals, and the
-//   role-map selection that maps role + risk to a brain file.
+//   the grounding that expands a policy into the planner's actions/goals, the
+//   `extends` resolver that merges a base + overlays into one brain, the
+//   canonical hash, and the role-map selection that maps role + risk to a file.
 // Wiring: cli.ts selects one file (--brain / --brain-role+--risk / the default)
 //   and passes the typed object into runMission; brain.ts reads the policy through
-//   its vocabulary seam; commands.ts uses the verb orders; predict.ts reads the
-//   doctrine's predict tier.
+//   its vocabulary seam and the doctrine through `D.<group>.<key>`; commands.ts
+//   uses the verb orders; predict.ts reads the doctrine's predict tier;
+//   scripts/brains.ts drives `resolve`/`check` over the same resolver.
 // Order: load before the session's first brain call; never at import time; the
-//   expressions are validated and compiled once per load.
+//   `extends` chain resolves first (base-first), then the merged object is
+//   validated once and hashed; the expressions are compiled once per load.
 // Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
-//   (test: doctrine_defaults_equal_the_constants); the evaluator never calls a
-//   function, loops, mutates, or names a TS symbol; a grounding expands fresh
-//   actions and never mutates a template; an unknown key or a bad type is a load
-//   error naming its JSON path; no process-global mutable doctrine or policy; one
-//   resolved brain travels with each session/run.
+//   (test: doctrine_defaults_equal_the_constants); the resolved brain carries no
+//   `extends` (test: resolve_extends_merges_base_then_overlay); the evaluator
+//   never calls a function, loops, mutates, or names a TS symbol; a grounding
+//   expands fresh actions and never mutates a template; an unknown key or a bad
+//   type is a load error naming its JSON path; no process-global mutable doctrine
+//   or policy; one resolved brain travels with each session/run.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -94,6 +98,9 @@ export type BrainDoctrine = {
  *      (177); coldPlanBudgetMs 4000 is a cap, not a delay (134/136/154).
  * @invariant Every key here equals the constant it replaced
  *            (test: doctrine_defaults_equal_the_constants).
+ * @why The 288 tier adds the walk clearance, the queue hold/arrival, the
+ *      standoff/straight/slide probes, the face settle, the claim TTLs and the
+ *      pre-P0 waits — each is the constant `brain.ts` carried.
  */
 export const DEFAULT_DOCTRINE: BrainDoctrine = {
   plan: { replanMs: 5_000, planBudgetMs: 600, threatPlanBudgetMs: 1_500, coldPlanBudgetMs: 4_000 },
@@ -317,17 +324,15 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   };
 }
 
-/**
- * Load and validate one brain file.
- * @post A JSON syntax error, a wrong `v`, an unknown key, a wrong-typed doctrine
- *       value or a `policy` key throws with the file and JSON paths.
- * @why The CLI resolves `--brain` once, before the session's first brain call; a
- *      malformed file must fail the run it was meant to tune.
- */
 /** One brain file's resolution: the typed brain, the `extends` chain and its hash. */
 export type BrainResolution = { brain: BrainFile; sources: string[]; hash: string };
 
-/** A resolved child brain, canonicalized (sorted keys) for the parity hash. */
+/**
+ * Canonical JSON: sorted object keys, no whitespace. The parity/GA identity of a
+ * resolved brain is this text, not the file set that produced it.
+ * @invariant Two resolutions that differ only in key order hash the same
+ *            (test: golden_snapshots_resolve_byte_equal).
+ */
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
@@ -401,7 +406,8 @@ function readBrainRaw(path: string): Record<string, unknown> {
     throw new Error(`brain ${path}: invalid JSON (${err instanceof Error ? err.message : String(err)})`);
   }
   const obj = section(parsed, "brain");
-  only(obj, ["v", "id", "role", "risk", "doctrine", "policy", "extends"], `brain ${path}`);
+  // `only` prefixes `brain `: the path is the file itself, not a JSON sub-path.
+  only(obj, ["v", "id", "role", "risk", "doctrine", "policy", "extends"], path);
   return obj;
 }
 
@@ -411,6 +417,8 @@ function readBrainRaw(path: string): Record<string, unknown> {
  * @pre `extends` names at most 5 ancestors; no cycles.
  * @post The resolved object has no `extends`; a missing ancestor or a cycle
  *       throws naming the chain; `sources` is base-first, the file last.
+ * @why Resolution happens at load (one code path, no build-order surprise); the
+ *      hash makes a GA score comparable only across identical resolved brains.
  */
 function resolveRaw(path: string, chain: readonly string[]): { raw: Record<string, unknown>; sources: string[] } {
   if (chain.length > 5) throw new Error(`brain ${path}: extends depth > 5 (${[...chain, path].join(" -> ")})`);
@@ -435,7 +443,13 @@ function resolveRaw(path: string, chain: readonly string[]): { raw: Record<strin
   return { raw: merged, sources };
 }
 
-/** Resolve one brain file to its typed brain, source chain and canonical hash. */
+/**
+ * Resolve one brain file to its typed brain, source chain and canonical hash.
+ * @post A wrong `v`, an unknown key, a wrong-typed doctrine value or a `policy`
+ *       key throws with the file, the ancestor chain and the JSON path.
+ * @invariant The resolved brain carries no `extends`
+ *            (test: resolve_extends_merges_base_then_overlay).
+ */
 export function resolveBrainFile(path: string): BrainResolution {
   const { raw: merged, sources } = resolveRaw(path, []);
   if (merged.v !== 1) throw new Error(`brain ${path}: v must be 1, got ${JSON.stringify(merged.v)}`);
@@ -461,6 +475,13 @@ export function resolveBrainFile(path: string): BrainResolution {
   return { brain, sources, hash };
 }
 
+/**
+ * Load and validate one brain file.
+ * @post A JSON syntax error, a wrong `v`, an unknown key, a wrong-typed doctrine
+ *       value or a `policy` key throws with the file and JSON paths.
+ * @why The CLI resolves `--brain` once, before the session's first brain call; a
+ *      malformed file must fail the run it was meant to tune.
+ */
 export function loadBrain(path: string, log?: (line: string) => void): BrainFile {
   const resolved = resolveBrainFile(path);
   const { brain } = resolved;
