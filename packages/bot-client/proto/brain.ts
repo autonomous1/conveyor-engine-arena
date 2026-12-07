@@ -1757,6 +1757,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let thread = walked.thread ? createDoorThread(walked.thread) : undefined;
     let threadEntered = false;
     let threadTicks = 0;
+    // 297: a press that never opens the door (no door frame) used to fail the
+    // step after one 1 s window. Re-send the use once before giving up; the
+    // retry is logged so a genuinely stuck door stays visible.
+    let pressTries = 0;
     const releaseDoor = (): void => {
       if (!doorClaim) return;
       log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released`);
@@ -1780,7 +1784,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (phase === "use" && walked.doorId && use) {
           this.moving = false;
           if (!use.sent) log(`DOOROPEN id=${walked.doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} reason=claim ms=0`);
-          return pressDoor(session, walked.doorId, use, current, now, send, D.movement.useWaitMs, false);
+          const status = pressDoor(session, walked.doorId, use, current, now, send, D.movement.useWaitMs, false);
+          if (status === "failed" && pressTries < 2) {
+            pressTries += 1;
+            log(`PRESS retry door=${walked.doorId} try=${pressTries}`);
+            use = { started: now, sent: false, second: false, secondAt: 0 };
+            return "running";
+          }
+          return status;
         }
         if (thread !== undefined) {
           const t = thread.tick({ x: current.x, z: current.z });
