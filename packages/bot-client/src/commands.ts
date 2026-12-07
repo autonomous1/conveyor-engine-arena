@@ -15,12 +15,18 @@
 //   why:"busy"` (test: dispatch_rejects_while_busy); every handler default
 //   (arm/reload attempts and mission ms, hunt/patrol/defend minutes, defend
 //   radius, stand/walk ms, projectile throws/offsets) comes from the doctrine,
-//   and a CLI order still overrides it.
+//   and a CLI order still overrides it; the prop rank prices the strict route,
+//   so a locked place's crate is `route=inf` and ranks behind every reachable
+//   one (test: availableProps_ranks_a_locked_places_crate_last); the k-th team
+//   seat gets the k-th outdoor crate (test: teamAssignedCrate_gives_each_seat_its_kth_crate);
+//   `rearm` is the reload cycle, not a `hasAmmo` plan.
 import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
 import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
-import type { Goal } from "../../../src/shared/bots/goap.js";
+import { createBotContext } from "../../../src/shared/bots/actions.js";
+import { buildWorldState } from "../../../src/shared/bots/state.js";
+import type { Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import { hasLineOfSight } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT, PITCH_LIMIT } from "../../../src/shared/look.js";
 import { GRENADE_BLAST_MIN_PERCENT, GRENADE_BLAST_RADIUS, GRENADE_GRAVITY, GRENADE_SPEED, type GrenadePose } from "../../../src/shared/grenade.js";
@@ -314,6 +320,113 @@ export function reloadVerdict(
   return last ? { why: last.why, crate: last.crate } : { why: "gone" };
 }
 
+type PropRow = { id: string; kind?: string; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
+
+/**
+ * One ranked crate row: the live place, the strict route cost to it and the
+ * selector's rank (same place, then same floor, then route, then XZ).
+ */
+export type Prop = { item: PropRow; place: string; d: number; route: number; samePlace: boolean; rank: number };
+
+/**
+ * Available props of one kind, nearest-reachable first.
+ * @why The arena moved the spawns inside with four weapons and four keys; the old
+ *      handlers pinned one id and one pad. One selector ranks every candidate by
+ *      same-place, then same-floor, then the strict route, then XZ distance; the
+ *      caller retrieves the first that works and falls through to the next.
+ *      `reload` uses it too.
+ * @why 282: raw XZ distance ranked a locked room's crate first (its route is
+ *      Infinity until the leaf is open) and handed four team-mates the same first
+ *      crate, so three failed `gone`. The route cost makes the order reachable;
+ *      with no scene graph it falls back to the old XZ order.
+ * @post The returned order is plain rank order (the 282 rotation is not ported:
+ *       the 284 assignment supersedes it and the 282 report rejected the tie-break).
+ * @invariant A locked place's crate ranks behind every reachable crate
+ *            (test: availableProps_ranks_a_locked_places_crate_last).
+ * @invariant No scene graph falls back to the XZ order
+ *            (test: availableProps_falls_back_to_the_xz_order_without_a_graph).
+ */
+export function availableProps(
+  world: BotSession["world"],
+  kind: "weapon" | "key" | "ammo",
+  record: (line: string) => void,
+): Prop[] {
+  const avail = new Set(world.pickups());
+  const me = world.self();
+  const here = me ? world.placeOf(me)?.id : undefined;
+  // One route state per scan (282): the live door facts decide which places the
+  // strict route can reach, so a locked room ranks behind every reachable crate.
+  // Rebuilt each call, so a freshly opened door is seen.
+  const graph = world.sceneGraph();
+  let ctx: ReturnType<typeof createBotContext> | undefined;
+  let state: WorldState | undefined;
+  if (graph && here !== undefined) {
+    ctx = createBotContext(graph, world.pickupPlacements());
+    state = buildWorldState({ at: here, pickups: [...avail], doors: world.doors(), heldKeys: [...world.keys()] });
+  }
+  const rows = (world.pickupPlacements() as readonly PropRow[])
+    .filter((p) => p.kind === kind && avail.has(p.id))
+    .map((p) => {
+      const x = (p.minX + p.maxX) / 2;
+      const z = (p.minZ + p.maxZ) / 2;
+      const place = world.placeOf({ x, y: (p.minY ?? 0) + 0.2, z })?.id ?? "outside";
+      const d = me ? Math.hypot(x - me.x, z - me.z) : 0;
+      const samePlace = here !== undefined && here === place;
+      const sameFloor = me ? Math.abs((p.minY ?? 0) - me.y) <= 1.5 : true;
+      const route = ctx && state && here !== undefined ? ctx.routeCost(here, place, state) : Number.POSITIVE_INFINITY;
+      const rank = (samePlace ? 0 : 1000) + (sameFloor ? 0 : 500) + (Number.isFinite(route) ? route : 1e6 + d) + d * 1e-3;
+      return { item: p, place, d, route, samePlace, rank };
+    })
+    .sort((a, b) => a.rank - b.rank || (a.item.id < b.item.id ? -1 : 1));
+  const logged = new Set<string>();
+  for (const r of rows.slice(0, 12)) {
+    logged.add(r.item.id);
+    record(`rank crate=${r.item.id} place=${r.place} route=${Number.isFinite(r.route) ? r.route.toFixed(1) : "inf"} samePlace=${r.samePlace ? 1 : 0} d=${r.d.toFixed(1)}`);
+  }
+  // The locked-room crates are the evidence for the route gate; log the first few.
+  for (const r of rows) {
+    if (Number.isFinite(r.route) || logged.has(r.item.id) || logged.size >= 15) continue;
+    logged.add(r.item.id);
+    record(`rank crate=${r.item.id} place=${r.place} route=inf samePlace=${r.samePlace ? 1 : 0} d=${r.d.toFixed(1)}`);
+  }
+  record(`${kind}: candidates=[${rows.map((r) => `${r.item.id}@${r.place}@d=${r.d.toFixed(1)}`).join(" ") || "-"}]`);
+  return rows;
+}
+
+/**
+ * The team's k-th seat (sorted pawn ids) owns the k-th outdoor ammo crate in the
+ * shared team-centroid order.
+ * @why 284: every seat computes the same list from the same snapshot, so the
+ *      first picks are distinct; a gone crate falls through the normal re-scan.
+ *      The centroid is the team's average pose, not the seat's.
+ * @post `undefined` when the seat has no team or the scan has no outdoor crate.
+ * @internal Exported for test/bot-rearm.test.ts.
+ * @invariant The k-th team seat gets the k-th outdoor crate
+ *            (test: teamAssignedCrate_gives_each_seat_its_kth_crate).
+ */
+export function teamAssignedCrate(world: BotSession["world"], avail: ReadonlySet<string>): string | undefined {
+  const me = world.self();
+  const team = me ? world.teamOf?.(me.id) : undefined;
+  if (!me || !team) return undefined;
+  const ids = [...world.playerIds()].filter((id) => world.teamOf?.(id) === team).sort((a, b) => a - b);
+  const k = ids.indexOf(me.id);
+  if (k < 0) return undefined;
+  const mates = [me, ...world.others()].filter((pawn) => ids.includes(pawn.id));
+  const cx = mates.reduce((sum, pawn) => sum + pawn.x, 0) / Math.max(1, mates.length);
+  const cz = mates.reduce((sum, pawn) => sum + pawn.z, 0) / Math.max(1, mates.length);
+  const outdoor = (world.pickupPlacements() as readonly PropRow[])
+    .filter((p) => p.kind === "ammo" && avail.has(p.id))
+    .map((p) => {
+      const x = (p.minX + p.maxX) / 2;
+      const z = (p.minZ + p.maxZ) / 2;
+      const place = world.placeOf({ x, y: (p.minY ?? 0) + 0.2, z })?.id;
+      return { id: p.id, place, d: Math.hypot(x - cx, z - cz) };
+    })
+    .filter((row) => row.place === "outside")
+    .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1));
+  return outdoor.length > 0 ? outdoor[k % outdoor.length]?.id : undefined;
+}
+
 /**
  * Create the command host for one connected session.
  * @pre The session is connected and owns a pawn.
@@ -461,36 +574,6 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
   }
 };
 
-type PropRow = { id: string; kind?: string; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
-type Prop = { item: PropRow; place: string; d: number; rank: number };
-
-/**
- * Available props of one kind, nearest-reachable first.
- * @why The arena moved the spawns inside with four weapons and four keys; the old
- *      handlers pinned one id and one pad. One selector ranks every candidate by
- *      same-place, then same-floor, then XZ distance; the caller retrieves the
- *      first that works and falls through to the next. `reload` uses it too.
- */
-const availableProps = (kind: "weapon" | "key" | "ammo"): Prop[] => {
-  const avail = new Set(world.pickups());
-  const me = world.self();
-  const here = me ? world.placeOf(me)?.id : undefined;
-  const rows = (world.pickupPlacements() as readonly PropRow[])
-    .filter((p) => p.kind === kind && avail.has(p.id))
-    .map((p) => {
-      const x = (p.minX + p.maxX) / 2;
-      const z = (p.minZ + p.maxZ) / 2;
-      const place = world.placeOf({ x, y: (p.minY ?? 0) + 0.2, z })?.id ?? "outside";
-      const d = me ? Math.hypot(x - me.x, z - me.z) : 0;
-      const samePlace = here !== undefined && here === place;
-      const sameFloor = me ? Math.abs((p.minY ?? 0) - me.y) <= 1.5 : true;
-      return { item: p, place, d, rank: (samePlace ? 0 : 1000) + (sameFloor ? 0 : 500) + d };
-    })
-    .sort((a, b) => a.rank - b.rank || (a.item.id < b.item.id ? -1 : 1));
-  record(`${kind}: candidates=[${rows.map((r) => `${r.item.id}@${r.place}@d=${r.d.toFixed(1)}`).join(" ") || "-"}]`);
-  return rows;
-};
-
 const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   if ((world.weapon() ?? "") !== "") return { ok: true, code: 0, note: "already-armed" };
   const failures: string[] = [];
@@ -498,7 +581,7 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
   // Re-scan each attempt: a concurrent seat may take a prop between the scan
   // and the plan, and the stale snapshot then fails every remaining candidate.
   for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
-    const candidate = availableProps("weapon").find((row) => !tried.has(row.item.id));
+    const candidate = availableProps(world, "weapon", record).find((row) => !tried.has(row.item.id));
     if (!candidate) break;
     tried.add(candidate.item.id);
     record(`arm: try ${candidate.item.id}@${candidate.place} d=${candidate.d.toFixed(1)}`);
@@ -658,16 +741,23 @@ type Placement = { id: string; kind?: string; minX: number; maxX: number; minZ: 
 // `runMission` per attempt also gives the retry `reason=initial` and the cold
 // budget, so a transient mid-mission `threat` no-plan does not end the hunt.
 const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId?: number): Promise<{ ok: boolean; code: number; why?: string; ammo: number; crate?: string }> => {
-  const firstScan = availableProps("ammo");
+  const firstScan = availableProps(world, "ammo", record);
   if (firstScan.length === 0) return { ok: false, code: 1, why: "no-crate", ammo: world.ammo() };
   const tried = new Set<string>();
   const attempts: Array<{ crate: string; why: string }> = [];
   let lastCode = 1;
+  // 284: a team reload starts on the seat's assigned crate; a gone crate falls
+  // through to the normal rank on the next attempt.
+  const assigned = claim === "advisory" ? teamAssignedCrate(world, new Set(world.pickups())) : undefined;
+  if (assigned) record(`ASSIGN seat=${world.self()?.id ?? "?"} crate=${assigned}`);
   for (let i = 0; i < doctrine.executors.reload.attempts; i += 1) {
-    const fresh = availableProps("ammo");
-    const ranked = pin
-      ? [...fresh.filter((row) => row.item.id === pin), ...fresh.filter((row) => row.item.id !== pin)]
+    const fresh = availableProps(world, "ammo", record);
+    const base = assigned && !tried.has(assigned)
+      ? [...fresh.filter((row) => row.item.id === assigned), ...fresh.filter((row) => row.item.id !== assigned)]
       : fresh;
+    const ranked = pin
+      ? [...base.filter((row) => row.item.id === pin), ...base.filter((row) => row.item.id !== pin)]
+      : base;
     const chosen = nextReloadCandidate(ranked, tried);
     if (!chosen) break;
     tried.add(chosen.item.id);
@@ -913,7 +1003,7 @@ const getkeyHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions
   const tried = new Set<string>();
   for (let attempt = 0; attempt < 8; attempt += 1) {
     if (world.keys().length > 0) return { ok: true, code: 0 };
-    const candidate = availableProps("key").find((row) => !tried.has(row.item.id));
+    const candidate = availableProps(world, "key", record).find((row) => !tried.has(row.item.id));
     if (!candidate) break;
     tried.add(candidate.item.id);
     const mission = parseMission(`retrieve:${candidate.item.id}@${candidate.place}`);
@@ -1770,8 +1860,15 @@ const retreatHandler = async (a: Record<string, unknown>, opts?: DispatchOptions
   return runMissionTask(`reach:${place}`, "retreat", opts?.claim, opts?.operatorId);
 };
 
-const rearmHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> =>
-  runGoalTask("rearm", { id: "rearm", want: { hasAmmo: true }, priority: () => 100 }, opts?.claim, opts?.operatorId);
+// Task 279: `rearm` is the 202 reload cycle (nearest available ammo crate,
+// re-scanned per attempt), not the `hasAmmo` mission whose flat `pickup:` cost
+// ties every outdoor crate at one place and tie-breaks to the lowest id.
+const rearmHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
+  if (world.ammo() > 0) return { ok: true, code: 0, note: "already-loaded", data: { ammo: world.ammo() } };
+  const r = await reloadCycle(undefined, opts?.claim, opts?.operatorId);
+  if (r.ok) return { ok: true, code: 0, data: { ammo: r.ammo, crate: r.crate } };
+  return { ok: false, code: r.code, why: r.why ?? "no-crate" };
+};
 
 const surviveHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> =>
   runGoalTask("survive", { id: "survive", want: { hpHigh: true }, priority: () => 100 }, opts?.claim, opts?.operatorId);

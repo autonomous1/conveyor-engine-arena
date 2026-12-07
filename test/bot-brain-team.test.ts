@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildGrid } from "../src/shared/nav/grid.ts";
 import {
+  clampClearEnd,
   createDoorThread,
   crossingArm,
   crossingGuard,
@@ -51,13 +52,49 @@ test("queueGate_defers_until_the_previous_rank_releases", () => {
   assert.equal(after.timeout, undefined);
 });
 
-test("queueGate_times_out_at_12s", () => {
+test("queueGate_holds_instead_of_passing_at_12s", () => {
+  // 285: the 12 s clock is a hold, not a crossing. A follower that never saw the
+  // previous rank claim (or release) keeps waiting; the rank claim is the release.
   const neverClaimed = queueGate(1, 7, undefined, false, 1_000, 13_000);
-  assert.equal(neverClaimed.pass, true);
+  assert.equal(neverClaimed.pass, false);
   assert.equal(neverClaimed.timeout, "prev-never-claimed");
   const notReleased = queueGate(1, 7, 7, true, 1_000, 13_000);
-  assert.equal(notReleased.pass, true);
+  assert.equal(notReleased.pass, false);
   assert.equal(notReleased.timeout, "prev-not-released");
+});
+
+/** A session for the clamp: static boxes, no doors, a named self, no graph. */
+function clampSession(boxes: readonly Box[], radius = 0.45, height = 1.8): BotSession {
+  return {
+    world: {
+      aabbs: boxes,
+      pawnRadius: radius,
+      pawnHeight: height,
+      doors: () => [],
+      doorBody: () => undefined,
+      self: () => ({ id: 9, x: 0, y: 0, z: 0 }),
+    },
+  } as unknown as BotSession;
+}
+
+// An L wall: the last point sits inside the 281 margin of the x=0.95 face.
+const L_WALL: Box[] = [{ minX: 0.95, maxX: 2, minY: 0, maxY: 2, minZ: -1, maxZ: 1 }];
+
+test("clampClearEnd_trims_the_end_at_a_wall", () => {
+  const lines: string[] = [];
+  const kept = clampClearEnd(clampSession(L_WALL), [[0, 0, 0], [0.4, 0, 0], [0.9, 0, 0]], (line) => lines.push(line));
+  assert.equal(kept.length, 2, JSON.stringify(kept));
+  assert.deepEqual(kept[1], [0.4, 0, 0]);
+  assert.deepEqual(lines, ["CLAMP seat=9 n=3->2 at=0.40,0.00 clear=1"]);
+});
+
+test("clampClearEnd_keeps_the_original_when_the_first_point_is_blocked", () => {
+  const lines: string[] = [];
+  const points: Array<[number, number, number]> = [[0.9, 0, 0], [0.95, 0, 0], [1.2, 0, 0]];
+  const kept = clampClearEnd(clampSession(L_WALL), points, (line) => lines.push(line));
+  assert.equal(kept.length, 3);
+  assert.deepEqual(kept, points);
+  assert.deepEqual(lines, ["CLAMP seat=9 n=3->3 at=0.90,0.00 clear=0"]);
 });
 
 test("failedGiveUp_is_true_on_the_second_identical_signature", () => {

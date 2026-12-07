@@ -2,8 +2,8 @@
  * 20 Hz executor. A GOAP plan becomes a route, a grid path, and world-space inputs.
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
-// ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, and pickup state machine.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world.
+// ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door.
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
@@ -19,11 +19,16 @@
 //   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
 //   action set and `max(estimate, combatHeuristic)`; a goal whose first step
 //   failed twice is demoted for the next plan;
-//   a follower defers to the previous rank via the host claim table (12 s
-//   fallback); the step-up walks the door normal to the stand; a failed
+//   a follower defers to the previous rank via the host claim table (the 12 s
+//   clock only names the hold — a follower never crosses out of rank); the step-up
+//   walks the door normal to the stand; a failed
 //   signature gives up after two; a finished crossing is not reversed within
 //   10 s; the direct-steering attack paths slide along a wall (cornered →
-//   straight); the walk leg grid is 0.1 on a door route and 0.25 otherwise;
+//   straight → hold); every non-moving attack branch sends a zero wish (the
+//   host holds the last input frame); the pursuit/retreat goal is clamped to its
+//   last clear point (the first point is always kept); a team order exits one
+//   door (the pinned `teamDoorId`, matched to its hall); the walk leg grid is
+//   0.1 on a door route and 0.25 otherwise;
 //   the crossing guard arms on the far-side place change, not the near-stand
 //   door-step done; a pickup replan is held during a door/outside step; the
 //   queue timeout logs once; a door whose stand is past a short landing uses a
@@ -97,6 +102,16 @@ export const APPROACH_GRID_CELL = 0.1;
  *      measured p50 6 / p95 39 / max 83 ms (256).
  */
 export const WALK_GRID_CELL = 0.25;
+/**
+ * Extra walk-grid radius on the attack's point walks (`planPursuit`/`planToPoint`).
+ * @why 281: the resolved pose sits at `pawnRadius` (`dist 0.392–0.408`), so a
+ *      zero-margin grid lets the follower's chord graze the face; 6 cm keeps a
+ *      clear cell off it without narrowing the 1.073 m door leaf.
+ * @internal Exported for test/bot-grid-cell.test.ts.
+ * @invariant The walk margin is 6 cm and the default 0 keeps every other grid
+ *            (test: walk_clearance_widens_the_grid_radius).
+ */
+export const WALK_CLEARANCE = 0.06;
 /** The minimum free door strip a point passage may claim. */
 const GRAPH_WAIT_MS = 1_500;
 const USE_WAIT_MS = 1_000;
@@ -605,14 +620,19 @@ export function slideYaw(session: BotSession, at: { x: number; y: number; z: num
 
 /**
  * The rank gate for the door claim: rank 0 passes; rank r passes once it has
- * seen rank r−1 own and then release the key, or after a 12 s timeout.
+ * seen rank r−1 own and then release the key. The 12 s branches HOLD.
  * @internal Exported for test/bot-brain-team.test.ts.
  * @post The two 12 s branches are distinct (`prev-never-claimed` and
  *       `prev-not-released`); the returned state carries the seen/wait progress.
+ *       A timeout returns `pass:false` and only names the reason for the log.
  * @why The host claim table is cross-process; a position test misfires when the
- *      previous rank walks near the door early (245).
+ *      previous rank walks near the door early (245). 285: a follower must never
+ *      cross out of rank on the clock — if the previous rank never claims, the
+ *      ordered mission times out loudly rather than the queue silently inverting.
  * @invariant A follower defers to the previous rank via the host claim table
  *            (test: queueGate_defers_until_the_previous_rank_releases).
+ * @invariant A follower never crosses on the 12 s clock
+ *            (test: queueGate_holds_instead_of_passing_at_12s).
  */
 export function queueGate(
   rank: number,
@@ -627,10 +647,10 @@ export function queueGate(
   const gone = owner === undefined || owner !== prevId;
   if (seen && gone) return { pass: true, prevSeen: seen, gateWait };
   if (!seen && gone && gateWait !== 0 && now - gateWait >= 12_000) {
-    return { pass: true, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
+    return { pass: false, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
   }
   const waited = gateWait === 0 ? now : gateWait;
-  if (now - waited >= 12_000) return { pass: true, prevSeen: seen, gateWait: waited, timeout: "prev-not-released" };
+  if (now - waited >= 12_000) return { pass: false, prevSeen: seen, gateWait: waited, timeout: "prev-not-released" };
   return { pass: false, prevSeen: seen, gateWait: waited };
 }
 
@@ -856,6 +876,51 @@ function interceptPoint(
 }
 
 /**
+ * Trim a planned polyline at the last point whose capsule clears every box and
+ * shut door leaf by the 281 walk margin.
+ * @why 283: the pursuit intercept / retreat point can sit on or beyond a face, so
+ *      the follower is commanded across it (the 281 after's `pursue` slam had
+ *      `wish=0.07,1.00 dot=1.00`); the grid's cell margin cannot stop the goal.
+ *      Keep the last clear point and let the attack re-plan from there.
+ * @post The first point is always kept; when even it is blocked the original list
+ *       comes back and `clear=0` is logged (the de-wedge case is `beginDoor`'s).
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @invariant The clamp keeps the first point and trims only the end
+ *            (test: clampClearEnd_trims_the_end_at_a_wall).
+ * @invariant A blocked first point returns the original list
+ *            (test: clampClearEnd_keeps_the_original_when_the_first_point_is_blocked).
+ */
+export function clampClearEnd(session: BotSession, points: readonly Triple[], trace?: (line: string) => void): Triple[] {
+  if (points.length <= 1) return [...points];
+  const radius = session.world.pawnRadius + WALK_CLEARANCE;
+  const height = session.world.pawnHeight;
+  const boxes = [
+    ...session.world.aabbs.map((b) => ({ minX: b.minX, maxX: b.maxX, minY: b.minY ?? 0, maxY: b.maxY ?? 0, minZ: b.minZ, maxZ: b.maxZ })),
+    ...shutDoorBoxes(session),
+  ];
+  const clear = (p: Triple): boolean => {
+    for (const box of boxes) {
+      if (box.maxY <= p[1] + 0.05 || box.minY >= p[1] + height) continue;
+      if (capsuleOverlapsAabb(p[0], p[1], p[2], radius, height, box)) return false;
+    }
+    return true;
+  };
+  const me = session.world.self();
+  const seat = me?.id ?? "?";
+  if (!clear(points[0]!)) {
+    trace?.(`CLAMP seat=${seat} n=${points.length}->${points.length} at=${points[0]![0].toFixed(2)},${points[0]![2].toFixed(2)} clear=0`);
+    return [...points];
+  }
+  let kept = points.length;
+  while (kept > 1 && !clear(points[kept - 1]!)) kept -= 1;
+  if (kept < points.length) {
+    const end = points[kept - 1]!;
+    trace?.(`CLAMP seat=${seat} n=${points.length}->${kept} at=${end[0].toFixed(2)},${end[2].toFixed(2)} clear=1`);
+  }
+  return points.slice(0, kept);
+}
+
+/**
  * Plan a pursuit walk to the target's intercept point.
  * @post The intercept is ahead of the live target; the plan is 2D (the target's y is kept).
  * @why The polyline can detour around geometry the straight line cannot, and the
@@ -879,8 +944,8 @@ function planPursuit(
     regions: bakedRegions(session),
   });
   if (!plan.ok) return undefined;
-  const points = plan.points.map(triple);
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace), intercept };
+  const points = clampClearEnd(session, plan.points.map(triple), trace);
+  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, WALK_CLEARANCE), intercept };
 }
 
 /**
@@ -904,8 +969,8 @@ function planToPoint(
     regions: bakedRegions(session),
   });
   if (!plan.ok) return undefined;
-  const points = plan.points.map(triple);
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace) };
+  const points = clampClearEnd(session, plan.points.map(triple), trace);
+  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, WALK_CLEARANCE) };
 }
 
 /**
@@ -1093,6 +1158,8 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let approached = false;
   let nextFire = 0;
   let nextStandoffLog = 0;
+  /** 280: the 500 ms throttle on the cornered-straight hold log. */
+  let nextStraightHoldLog = 0;
   let facing = false;
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
   let coverHold: { x: number; z: number; broken: boolean | undefined } | undefined;
@@ -1156,6 +1223,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           const slide = slideYaw(session, me, yaw, 1.0);
           session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
         } else {
+          // 280: the hold is a non-moving phase; the host keeps the last input
+          // frame, so a silent branch keeps the previous walk pressing.
+          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
           const broken = !hasLineOfSightDag(dag, eye, targetPoint);
           if (broken !== hold.broken) {
             hold.broken = broken;
@@ -1206,6 +1276,14 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         if (slide !== yaw) {
           if (lastAttackPhase !== "straight-slide") log(`attack: straight slide at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${yaw.toFixed(2)}->${slide.toFixed(2)}`);
           session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
+        } else if (wallAhead(session, me, yaw, 1.2)) {
+          // 280: cornered — every slide is blocked, so holding beats pressing
+          // the face. Re-plans continue each tick until a route appears.
+          if (now >= nextStraightHoldLog) {
+            nextStraightHoldLog = now + 500;
+            log(`attack: straight hold at=${me.x.toFixed(2)},${me.z.toFixed(2)}`);
+          }
+          session.input.sendInput({ moveX: 0, moveZ: 0, yaw });
         } else {
           session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
         }
@@ -1230,21 +1308,47 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       if (range < D.attack.fireMinM) {
         attackLine("standoff", 1, range, los);
-        session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
+        // 280: the back-off is a movement wish; a wall behind the pawn used to
+        // keep pressing. Probe it, slide along the wall, or hold when cornered.
+        const back = aimYaw + Math.PI;
+        const blocked = wallAhead(session, me, back, 1.0);
+        let side = 0;
+        if (blocked) {
+          for (const cand of [0.6, -0.6, 1.2, -1.2, 1.8, -1.8]) {
+            if (!wallAhead(session, me, back + cand, 1.0)) {
+              side = cand;
+              break;
+            }
+          }
+        }
+        if (!blocked) {
+          session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
+        } else if (side !== 0) {
+          session.input.sendInput({ ...moveIntent(back + side, 1, 0), yaw: aimYaw });
+        } else {
+          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        }
         if (now >= nextStandoffLog) {
           nextStandoffLog = now + STANDOFF_LOG_MS;
           log(`attack: standoff range=${range.toFixed(1)}`);
+          if (blocked) log(`attack: standoff wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${back.toFixed(2)}${side !== 0 ? ` slide=${(back + side).toFixed(2)}` : " hold"}`);
         }
-      } else if (now >= nextFire) {
-        attackLine("fire", 1, range, los);
-        const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
-          && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
-        if (player) {
-          log(`attack: friendly_blocked id=${player.id}`);
-        } else {
-          nextFire = now + 250;
-          session.input.fire(aimYaw, pitch);
-          log(`attack: fire range=${range.toFixed(1)} los=${los ? "yes" : "no"} yaw=${aimYaw.toFixed(2)}`);
+      } else {
+        // 280: a fire frame carries no movement, and the host keeps applying the
+        // last input, so the previous pursue/standoff wish would keep walking the
+        // pawn into the wall while it fires. Zero it for the whole fire band.
+        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        if (now >= nextFire) {
+          attackLine("fire", 1, range, los);
+          const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
+            && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
+          if (player) {
+            log(`attack: friendly_blocked id=${player.id}`);
+          } else {
+            nextFire = now + 250;
+            session.input.fire(aimYaw, pitch);
+            log(`attack: fire range=${range.toFixed(1)} los=${los ? "yes" : "no"} yaw=${aimYaw.toFixed(2)}`);
+          }
         }
       }
     }
@@ -1343,6 +1447,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let ctx: BotCtx | undefined;
   let placements: ReturnType<BotSession["world"]["pickupPlacements"]> = [];
   let grounded = "";
+  /** 284/285: the one door a team order exits by; chosen once from the team centroid. */
+  let teamDoorId: string | undefined;
   let plan: Plan | undefined;
   let exec: Running | undefined;
   let doorClaim: string | undefined;
@@ -1475,6 +1581,50 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const before = actions.length;
       actions = actions.filter((act) => !(act.id.startsWith("pickup:") && ammoIds.has(act.id.slice("pickup:".length))));
       if (before !== actions.length) log(`ground drop-ammo-pickups=${before - actions.length}`);
+    }
+    // 285: a team order exits as a team. Pick the one door nearest the team
+    // centroid from the FULL door union matched to the team hall — the mission
+    // grounding can lack goToDoor when the plan starts with a direct goTo (284's
+    // pin never fired for that reason). The seats see the same pawns, so they
+    // compute the same centroid and door independently.
+    if (teamDoorId === undefined && opts.claim === "advisory") {
+      const self0 = session.world.self();
+      const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
+      const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
+      if (self0 && team && hall) {
+        const ids = [...session.world.playerIds()]
+          .filter((id) => session.world.teamOf?.(id) === team && id !== opts.operatorId)
+          .sort((a, b) => a - b);
+        const mates = [self0, ...session.world.others()].filter((pawn) => ids.includes(pawn.id));
+        const cx = mates.reduce((sum, pawn) => sum + pawn.x, 0) / Math.max(1, mates.length);
+        const cz = mates.reduce((sum, pawn) => sum + pawn.z, 0) / Math.max(1, mates.length);
+        let best: string | undefined;
+        let bestD = Infinity;
+        for (const act of groundActions(graph, placements, undefined)) {
+          if (!act.id.startsWith("goToDoor:")) continue;
+          const [door, side] = act.id.slice("goToDoor:".length).split(":");
+          if (door === undefined || side !== hall) continue;
+          const portal = graph.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === door);
+          if (!portal) continue;
+          // `at.a`/`at.b` are [x,y,z] tuples (`ScenePortal.at: {a: Vec3; b: Vec3}`).
+          const d = Math.hypot((portal.at.a[0] + portal.at.b[0]) / 2 - cx, (portal.at.a[2] + portal.at.b[2]) / 2 - cz);
+          if (d < bestD) {
+            bestD = d;
+            best = door;
+          }
+        }
+        if (best) {
+          teamDoorId = best;
+          log(`TEAMDOOR team=${team} door=${best} hall=${hall} why=merged`);
+          log(`TEAMPLAN team=${team} door=${best} order=${ids.join(",")} crates=-`);
+        }
+      }
+    }
+    if (teamDoorId) {
+      const keep = (act: Action<BotCtx>): boolean =>
+        !act.id.startsWith("goToDoor:") || act.id.slice("goToDoor:".length).split(":")[0] === teamDoorId;
+      actions = actions.filter(keep);
+      missionActions = missionActions.filter(keep);
     }
     log(`ground actions=${actions.length} unlocked-doors=+${doorAdded} ms=${(performance.now() - groundStarted).toFixed(1)}`);
     ctx = createBotContext(graph, placements, {
@@ -2026,9 +2176,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           const gate = queueGate(rank, prevId, row0?.owner, prevSeen, gateWait, now);
           prevSeen = gate.prevSeen;
           gateWait = gate.gateWait;
+          // 285: the previous rank's release is the only crossing; the 12 s clock
+          // only names the hold. The claim-based release is the next bot task
+          // (the 285 positional check reset on step re-creation, so it is not
+          // ported); until then a follower whose previous rank never claims waits
+          // for the mission timeout instead of silently crossing out of rank.
           if (gate.timeout !== undefined && !timeoutLogged) {
             timeoutLogged = true;
-            log(`QUEUE rank=${rank} defer-timeout=12.0s reason=${gate.timeout}`);
+            const hold = session.world.self();
+            log(`QUEUE hold seat=${hold?.id ?? "?"} rank=${rank} at=${hold ? `${hold.x.toFixed(1)},${hold.z.toFixed(1)}` : "?"} reason=${gate.timeout}`);
           }
           if (!gate.pass) {
             const stepGate = follow.step(current, otherPawns(session), nowTick);
@@ -2688,6 +2844,23 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           return 2;
         }
       }
+      // 285: force the team door. When the plan starts with the direct exit
+      // walk, queue at the pinned door first; the goTo then crosses from that
+      // stand (the door executor owns the claim/queue). The rewrite only fires
+      // inside the hall, so a crossing is not re-stepped from outside.
+      if (plan && teamDoorId && opts.claim === "advisory") {
+        const first = plan.steps[0] ?? "";
+        const selfNow = session.world.self();
+        const hall = selfNow ? session.world.placeOf(selfNow)?.id : undefined;
+        const doorStep = hall !== undefined ? `goToDoor:${teamDoorId}:${hall}` : "";
+        // 285b: after the door step completes, `pendingDoor` names it; do not
+        // unshift it again or the pawn re-steps forever instead of crossing.
+        const doorAlreadyStepped = pendingDoor?.id === teamDoorId;
+        if (hall !== undefined && hall !== "outside" && first === "goTo:outside" && !doorAlreadyStepped && plan.steps[0] !== doorStep) {
+          plan.steps.unshift(doorStep);
+          log(`TEAMSTEP ${doorStep} before=${first}`);
+        }
+      }
       if (plan) planGoalId = attemptedGoal;
       const planMs = Date.now() - planStarted;
       log(`plan done ${planMs}ms steps=${plan?.steps.length ?? 0} expanded=${plan?.expanded ?? 0}`);
@@ -3050,7 +3223,17 @@ function cabCentre(polygon: ReadonlyArray<readonly [number, number]>, y: number)
   return { x: x / polygon.length, y, z: z / polygon.length };
 }
 
-function gridFor(
+/**
+ * Build the walk grid for one planned polyline.
+ * @post `radius = pawnRadius + clearance`; a zero clearance reproduces the
+ *       pre-281 grid exactly and the trace names the margin.
+ * @internal Exported for test/bot-grid-cell.test.ts.
+ * @why 281: the pursuit/point walks pay the 6 cm margin; the door/pickup
+ *      approaches stay at 0 so the narrow leaf strip is not narrowed.
+ * @invariant The grid radius carries the walk clearance and the trace names it
+ *            (test: walk_clearance_widens_the_grid_radius).
+ */
+export function gridFor(
   session: BotSession,
   graph: SceneGraph,
   points: readonly Triple[],
@@ -3058,6 +3241,7 @@ function gridFor(
   baseY: number,
   trace?: (line: string) => void,
   cell: number = APPROACH_GRID_CELL,
+  clearance = 0,
 ): Grid {
   let minX = Infinity;
   let maxX = -Infinity;
@@ -3085,11 +3269,11 @@ function gridFor(
   const started = Date.now();
   const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
     cell,
-    radius: view.pawnRadius,
+    radius: view.pawnRadius + clearance,
     height: view.pawnHeight,
     baseY,
   });
-  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started}`);
+  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started} margin=${clearance}`);
   return grid;
 }
 

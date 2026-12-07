@@ -10,8 +10,18 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function session() {
-  const world = createBotWorld({ aabbs: [], doors: [], playerSpawns: [] });
+type Box = { id: string; source: string; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
+
+/** Four boxes ring the pawn at (0,0): inner faces at ±1 m, so every yaw is blocked. */
+const RING: Box[] = [
+  { id: "n", source: "n", minX: -2, maxX: 2, minY: 0, maxY: 2, minZ: 1, maxZ: 2 },
+  { id: "s", source: "s", minX: -2, maxX: 2, minY: 0, maxY: 2, minZ: -2, maxZ: -1 },
+  { id: "e", source: "e", minX: 1, maxX: 2, minY: 0, maxY: 2, minZ: -2, maxZ: 2 },
+  { id: "w", source: "w", minX: -2, maxX: -1, minY: 0, maxY: 2, minZ: -2, maxZ: 2 },
+];
+
+function session(aabbs: readonly Box[] = []) {
+  const world = createBotWorld({ aabbs: [...aabbs], doors: [], playerSpawns: [] });
   world.noteOwned(1);
   world.applySnapshot({
     spawns: [
@@ -22,11 +32,11 @@ function session() {
   const fired: Array<{ yaw: number; pitch: number }> = [];
   const sent: Array<{ moveX: number; moveZ: number; yaw: number }> = [];
   /** Inputs and shots in discharge order, for the "face precedes fire" check. */
-  const events: Array<{ kind: "input" | "fire"; yaw: number }> = [];
+  const events: Array<{ kind: "input" | "fire"; yaw: number; moveX?: number; moveZ?: number }> = [];
   const input = {
     sendInput(command: { moveX: number; moveZ: number; yaw: number }) {
       sent.push(command);
-      events.push({ kind: "input", yaw: command.yaw });
+      events.push({ kind: "input", yaw: command.yaw, moveX: command.moveX, moveZ: command.moveZ });
       // The host turns the body to the input's yaw; the stub does the same so a
       // face step settles and the next tick can fire.
       const half = command.yaw / 2;
@@ -252,8 +262,73 @@ test("attack_steps_back_inside_the_band", { timeout: 10_000 }, async () => {
   assert.ok(sent.some((command) => command.moveX < 0), `no back-step\n${JSON.stringify(sent)}`);
 });
 
-test("attack_retreats_below_25_hp", { timeout: 10_000 }, async () => {
-  const { session: fake, fired, sent } = retreatSession({ move: true, targetX: 14 });
+test("attack_fire_band_sends_a_zero_wish", { timeout: 10_000 }, async () => {
+  // 280: the host applies the held wish every tick; a fire frame carries no
+  // movement, so the whole 12–18 m band must send a zero wish or the previous
+  // pursue/standoff walk keeps pressing into the face while it fires.
+  const s = session();
+  s.world.applyLoadout({ weapon: "alien-weapon-1", ammo: 30 });
+  const logs: string[] = [];
+  await runAttack(s.session, 7, { timeoutMs: 700, log: (line) => logs.push(line) });
+  const shot = s.events.findIndex((event) => event.kind === "fire");
+  assert.ok(shot >= 0, `no fire\n${logs.join("\n")}`);
+  const yaw = s.events[shot]!.yaw;
+  const zeroed = s.events.slice(shot + 1).some(
+    (event) => event.kind === "input" && event.moveX === 0 && event.moveZ === 0 && Math.abs(event.yaw - yaw) < 1e-9,
+  );
+  assert.ok(zeroed, `the fire band left its last wish running\n${logs.join("\n")}`);
+});
+
+test("attack_standoff_slides_along_a_wall_behind_the_pawn", { timeout: 10_000 }, async () => {
+  // 280: a wall 1 m behind the back-off probe; a slide along it is the middle
+  // branch — neither the plain back-step nor the hold.
+  const wall: Box = { id: "w", source: "w", minX: -2, maxX: -1, minY: 0, maxY: 2, minZ: -1, maxZ: 1 };
+  const s = session([wall]);
+  s.world.applyLoadout({ weapon: "alien-weapon-1", ammo: 30 });
+  s.world.applySnapshot({
+    spawns: [{ entity: 7, view: { position: { x: 5, y: 0, z: 0 }, rotation: { y: 0, w: 1 } } }],
+  });
+  const logs: string[] = [];
+  await runAttack(s.session, 7, { timeoutMs: 600, log: (line) => logs.push(line) });
+  const wallLine = logs.find((line) => line.includes("attack: standoff wall"));
+  assert.ok(wallLine, logs.join("\n"));
+  assert.match(wallLine!, / slide=/);
+  assert.ok(s.sent.some((command) => command.moveX < -0.1 && command.moveZ > 0.1), `no wall slide\n${JSON.stringify(s.sent)}`);
+});
+
+test("attack_standoff_holds_when_cornered", { timeout: 10_000 }, async () => {
+  // 280: every back-off candidate is blocked; the only safe branch is a hold.
+  const s = session(RING);
+  s.world.applyLoadout({ weapon: "alien-weapon-1", ammo: 30 });
+  s.world.applySnapshot({
+    spawns: [{ entity: 7, view: { position: { x: 5, y: 0, z: 0 }, rotation: { y: 0, w: 1 } } }],
+  });
+  const logs: string[] = [];
+  await runAttack(s.session, 7, { timeoutMs: 600, log: (line) => logs.push(line) });
+  const wallLine = logs.find((line) => line.includes("attack: standoff wall"));
+  assert.ok(wallLine, logs.join("\n"));
+  assert.match(wallLine!, / hold$/);
+  const last = s.sent[s.sent.length - 1]!;
+  assert.equal(last.moveX, 0);
+  assert.equal(last.moveZ, 0);
+});
+
+test("attack_straight_holds_when_cornered", { timeout: 10_000 }, async () => {
+  // 280: no plan, every slide blocked, a wall 1.2 m ahead — hold, do not press.
+  const s = session(RING);
+  s.world.applyLoadout({ weapon: "alien-weapon-1", ammo: 30 });
+  s.world.applySnapshot({
+    spawns: [{ entity: 7, view: { position: { x: 25, y: 0, z: 0 }, rotation: { y: 0, w: 1 } } }],
+  });
+  const logs: string[] = [];
+  await runAttack(s.session, 7, { timeoutMs: 500, log: (line) => logs.push(line) });
+  assert.ok(logs.some((line) => line.includes("attack: straight hold")), logs.join("\n"));
+  const last = s.sent[s.sent.length - 1]!;
+  assert.equal(last.moveX, 0);
+  assert.equal(last.moveZ, 0);
+});
+
+test("attack_retreats_below_25_hp", { timeout: 10_000 }, async () => {  const { session: fake, fired, sent } = retreatSession({ move: true, targetX: 14 });
   const logs: string[] = [];
   const code = await runAttack(fake, 7, { timeoutMs: 2000, log: (line) => logs.push(line) });
   assert.equal(code, 2);
