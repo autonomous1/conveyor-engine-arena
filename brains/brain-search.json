@@ -1,0 +1,246 @@
+{
+  "v": 1,
+  "weights": {
+    "win": 10,
+    "kd": 1,
+    "kpm": 0.5,
+    "hp": 2,
+    "stuck": 0.2,
+    "noPlan": 0.5,
+    "doorFails": 1
+  },
+  "lambda": 0.5,
+  "population": 4,
+  "sigma": 0.25,
+  "generations": 10,
+  "genes": [
+    {
+      "path": "policy.params.fireS",
+      "min": 1,
+      "max": 20,
+      "step": 0.5
+    },
+    {
+      "path": "policy.params.minM",
+      "min": 0.1,
+      "max": 5,
+      "step": 0.1
+    },
+    {
+      "path": "policy.params.walkMps",
+      "min": 1,
+      "max": 10,
+      "step": 0.5
+    },
+    {
+      "path": "policy.params.hpWounded",
+      "min": 10,
+      "max": 90,
+      "step": 5
+    },
+    {
+      "path": "policy.params.hpCritical",
+      "min": 5,
+      "max": 60,
+      "step": 5
+    },
+    {
+      "path": "doctrine.attack.retreatHp",
+      "min": 5,
+      "max": 80,
+      "step": 1
+    },
+    {
+      "path": "doctrine.attack.fireMinM",
+      "min": 4,
+      "max": 30,
+      "step": 1
+    },
+    {
+      "path": "doctrine.attack.fireMaxM",
+      "min": 8,
+      "max": 50,
+      "step": 1
+    },
+    {
+      "path": "doctrine.attack.coverReachM",
+      "min": 0.2,
+      "max": 3,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.attack.retreatThreats",
+      "min": 1,
+      "max": 8,
+      "step": 1
+    },
+    {
+      "path": "doctrine.attack.retreatThreatM",
+      "min": 3,
+      "max": 20,
+      "step": 1
+    },
+    {
+      "path": "doctrine.attack.retreatEscapeM",
+      "min": 6,
+      "max": 40,
+      "step": 1
+    },
+    {
+      "path": "doctrine.attack.retreatMaxMs",
+      "min": 1000,
+      "max": 20000,
+      "step": 500
+    },
+    {
+      "path": "doctrine.attack.standoffProbeM",
+      "min": 0.5,
+      "max": 3,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.attack.straightProbeM",
+      "min": 0.5,
+      "max": 3,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.attack.faceRad",
+      "min": 0.01,
+      "max": 0.5,
+      "step": 0.01
+    },
+    {
+      "path": "doctrine.attack.faceSettleMs",
+      "min": 50,
+      "max": 600,
+      "step": 10
+    },
+    {
+      "path": "doctrine.movement.standToleranceM",
+      "min": 0.1,
+      "max": 1.5,
+      "step": 0.05
+    },
+    {
+      "path": "doctrine.movement.arrivalM",
+      "min": 0.2,
+      "max": 2,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.movement.teamSpreadM",
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.movement.teamQueueM",
+      "min": 0,
+      "max": 5,
+      "step": 0.5
+    },
+    {
+      "path": "doctrine.movement.queueHoldMs",
+      "min": 2000,
+      "max": 30000,
+      "step": 500
+    },
+    {
+      "path": "doctrine.movement.queueArrivalM",
+      "min": 0.2,
+      "max": 4,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.movement.walkClearanceM",
+      "min": 0,
+      "max": 0.4,
+      "step": 0.01
+    },
+    {
+      "path": "doctrine.movement.pickupWaitMs",
+      "min": 500,
+      "max": 10000,
+      "step": 250
+    },
+    {
+      "path": "doctrine.movement.graphWaitMs",
+      "min": 300,
+      "max": 5000,
+      "step": 100
+    },
+    {
+      "path": "doctrine.movement.useWaitMs",
+      "min": 300,
+      "max": 5000,
+      "step": 100
+    },
+    {
+      "path": "doctrine.plan.replanMs",
+      "min": 500,
+      "max": 20000,
+      "step": 500
+    },
+    {
+      "path": "doctrine.plan.planBudgetMs",
+      "min": 100,
+      "max": 2000,
+      "step": 50
+    },
+    {
+      "path": "doctrine.plan.coldPlanBudgetMs",
+      "min": 500,
+      "max": 10000,
+      "step": 250
+    },
+    {
+      "path": "doctrine.pursuit.replanMs",
+      "min": 50,
+      "max": 1000,
+      "step": 25
+    },
+    {
+      "path": "doctrine.pursuit.driftM",
+      "min": 0.2,
+      "max": 5,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.pursuit.windowMs",
+      "min": 100,
+      "max": 2000,
+      "step": 50
+    },
+    {
+      "path": "doctrine.pursuit.leadM",
+      "min": 0,
+      "max": 20,
+      "step": 0.5
+    },
+    {
+      "path": "doctrine.executors.defend.radiusM",
+      "min": 5,
+      "max": 60,
+      "step": 1
+    },
+    {
+      "path": "doctrine.executors.defend.holdDriftM",
+      "min": 0.2,
+      "max": 10,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.executors.arm.attempts",
+      "min": 1,
+      "max": 20,
+      "step": 1
+    },
+    {
+      "path": "doctrine.executors.reload.attempts",
+      "min": 1,
+      "max": 20,
+      "step": 1
+    }
+  ]
+}

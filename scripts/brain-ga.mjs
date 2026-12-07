@@ -38,8 +38,9 @@ import { createArenaHost } from "../src/server/arena-host.ts";
 import { connectBot } from "../packages/bot-client/src/connection.ts";
 import { createCommandHost } from "../packages/bot-client/src/commands.ts";
 import { loadBrain, canonicalJson } from "../packages/bot-client/src/brain-json.ts";
-import { GENE_PATHS, setGene } from "../packages/bot-client/src/brain-genome.ts";
-import { CAMPAIGN_WEIGHTS, ROBUST_LAMBDA, rankCampaign, rankingTable, successiveHalving } from "./ga-score.mjs";
+import { GENE_PATHS, GENE_SPECS, getGene, setGene } from "../packages/bot-client/src/brain-genome.ts";
+import { CAMPAIGN_WEIGHTS, ROBUST_LAMBDA, rankCampaign, rankingTable, robustScore, rowFitness, successiveHalving } from "./ga-score.mjs";
+import { runSearch } from "./ga-search.mjs";
 
 const LOG_DIR = "plan/dsh-tasks/logs";
 const ENGINE_SEED = 20_260_917; // `splitMix(20260917)` in src/server/game.ts (fixed; F7)
@@ -364,6 +365,7 @@ async function main() {
   const PRELOAD_CRATE = arg("crate");
   const SEEDS_RAW = arg("seeds");
   const HALVING = argv.includes("--halving");
+  const CAMPAIGN = argv.includes("--campaign");
   const mode = SCREEN ? "screen" : "match";
 
   if (SEED_RAW === undefined || SEED_RAW === "") {
@@ -430,6 +432,80 @@ async function main() {
         console.log(`GA dry-run genome=${variant.id} gene=${gene.path} value=${value}`);
       }
     }
+    process.exit(0);
+  }
+
+  // ---- the G2 search: a (μ+λ) ES over the bounded gene set ----------------
+  if (CAMPAIGN) {
+    const cfg = JSON.parse(readFileSync("brains/brain-search.json", "utf8"));
+    const genes = cfg.genes;
+    const GENERATIONS = Number(arg("generations") ?? cfg.generations ?? 10);
+    const POPULATION = Number(arg("population") ?? cfg.population ?? 4);
+    const SIGMA = Number(arg("sigma") ?? cfg.sigma ?? 0.25);
+    const CONFIRM_RAW = arg("confirm");
+    const CONFIRM = CONFIRM_RAW === undefined
+      ? [SEED + 100, SEED + 101]
+      : CONFIRM_RAW.split(",").map((part) => Number(part.trim())).filter((value) => Number.isFinite(value));
+    const startGenome = {};
+    for (const gene of GENE_SPECS) startGenome[gene.path] = getGene(BASE, gene.path);
+    const applyGenome = (genome) => {
+      let brain = BASE;
+      for (const gene of GENE_SPECS) {
+        const value = genome[gene.path];
+        if (value !== undefined) brain = setGene(brain, gene.path, value);
+      }
+      return brain;
+    };
+    const evalSeeds = async (genome, seeds, tag) => {
+      const brain = applyGenome(genome);
+      const rows = [];
+      for (const seed of seeds) {
+        const r = await match(brain, `${tag}-${seed}`, SECONDS, PRELOAD_CRATE, seed);
+        rows.push(buildMatchRow({
+          brain: brain.id,
+          resolvedHash: hashOf(brain),
+          genome: { ...genome },
+          seed,
+          durationS: SECONDS,
+          mode,
+          opponents: "npc-hunt",
+          matchId: `${STAMP}-${tag}-${seed}`,
+          self: r.self,
+          result: r,
+          telemetry: r.telemetry,
+          counters: r.counters,
+          huntStart: r.huntStart,
+        }));
+      }
+      return rows;
+    };
+    const scoreRows = (rows) => {
+      const fits = rows.filter((row) => row.invalid === null).map((row) => rowFitness(row));
+      const robust = robustScore(fits);
+      return robust === null ? Number.NEGATIVE_INFINITY : robust;
+    };
+    console.log(`GA campaign-search generations=${GENERATIONS} population=${POPULATION} sigma=${SIGMA} seeds=${SEEDS.join(",")} genes=${genes.length} confirm=${CONFIRM.join(",")}`);
+    const result = await runSearch({
+      genes,
+      start: startGenome,
+      population: POPULATION,
+      generations: GENERATIONS,
+      sigma: SIGMA,
+      rngSeed: SEED,
+      evaluate: async (genome) => scoreRows(await evalSeeds(genome, SEEDS, "search")),
+      onGeneration: (row) => console.log(`GA gen=${row.generation} best=${row.best.toFixed(2)} mean=${row.mean === null ? "-" : row.mean.toFixed(2)} sigma=${row.sigma.toFixed(3)} evals=${row.evaluations}`),
+    });
+    for (const [cell, row] of [...result.archive].sort()) console.log(`GA archive cell=${cell} score=${row.score.toFixed(2)}`);
+    const championRows = await evalSeeds(result.incumbent.genome, CONFIRM, "confirm-champion");
+    const baseRows = await evalSeeds(startGenome, CONFIRM, "confirm-base");
+    const ranked = rankCampaign([
+      ...baseRows.map((row) => ({ ...row, genome: {} })),
+      ...championRows.map((row) => ({ ...row, genome: { champion: 1 } })),
+    ]);
+    console.log(`GA confirm seeds=${CONFIRM.join(",")}`);
+    console.log(rankingTable(ranked));
+    const champion = ranked.find((row) => row.candidate === "champion=1");
+    console.log(`GA confirm champion_robust=${champion?.robust?.toFixed(2) ?? "-"} delta=${champion?.delta?.toFixed(2) ?? "-"} ci=[${champion?.ci.lo?.toFixed(2) ?? "-"}, ${champion?.ci.hi?.toFixed(2) ?? "-"}] promote=${champion?.promote ?? false}`);
     process.exit(0);
   }
 

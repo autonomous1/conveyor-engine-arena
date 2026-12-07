@@ -4,6 +4,7 @@ import { loadBrain } from "../packages/bot-client/src/brain-json.ts";
 import { GENE_PATHS, getGene, setGene } from "../packages/bot-client/src/brain-genome.ts";
 
 const brain = loadBrain("brains/soldier-default.json");
+// G2 widened the whitelist to the bounded set; the five P3 paths stay members.
 const PATHS = [
   "policy.params.fireS",
   "doctrine.attack.retreatHp",
@@ -13,7 +14,8 @@ const PATHS = [
 ] as const;
 
 test("genome_paths_are_numeric_and_immutable", () => {
-  assert.deepEqual([...GENE_PATHS], [...PATHS]);
+  assert.ok(GENE_PATHS.length >= 20 && GENE_PATHS.length <= 40, `genes ${GENE_PATHS.length}`);
+  for (const path of PATHS) assert.ok(GENE_PATHS.includes(path), path);
   for (const path of GENE_PATHS) assert.equal(typeof getGene(brain, path), "number", path);
 
   // setGene returns a new brain; the loaded brain is shared, so it never mutates.

@@ -8,8 +8,8 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (13 files, 8925 lines)
-  brain-genome.ts 80L 3x — The GA genome: the numeric brain leaves a sweep may address.
+packages/bot-client/src/ (13 files, 8972 lines)
+  brain-genome.ts 127L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1321L 36x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
   brain.ts 3650L 47x — 20 Hz executor.
   cli.ts 288L 1x — `ce-bot` — connect and idle, or run a mission.
@@ -158,18 +158,22 @@ src/util/ (4 files, 785 lines)
 
 ## Modules
 
-### packages/bot-client/src/brain-genome.ts (80)
+### packages/bot-client/src/brain-genome.ts (127)
 The GA genome: the numeric brain leaves a sweep may address.
 imports: packages/bot-client/src/brain-json.ts
-- `GENE_PATHS` const :21 `= … as const` — The five genes the P3 prototype swept (its §3 genome map).
-- `isWhitelisted` fn (local) :29 `(path: string): boolean`
-- `traverse` fn (local) :31 `(brain: BrainFile, path: string): { leaf: string; value: unknown }`
+- `GeneSpec` type :23 `= { path: string; min: number; max: number; step: number }` — One gene: the JSON path and the bounds the search samples inside.
+  `@why` The P3 prototype's five hand-picked genes are the seed of this list; a gene is a deliberate entry here (and in `brains/brain-search.json`), never any numeric path an operator happens to find. Expression shapes are v2.
+- `GENE_SPECS` const :26 `: readonly GeneSpec[]` — The bounded gene set (G2): 38 numeric leaves across the doctrine and the policy params.
+- `GENE_PATHS` const :68 `= … as readonly string[]` — The paths only (the legacy surface); the bounds live in {@link GENE_SPECS}.
+- `SPEC_BY_PATH` const (local) :70 `= new Map(…)`
+- `isWhitelisted` fn (local) :72 `(path: string): boolean`
+- `traverse` fn (local) :74 `(brain: BrainFile, path: string): { leaf: string; value: unknown }`
   calls: `isWhitelisted`
-- `getGene` fn :55 `(brain: BrainFile, path: string): number` — Read one gene from a loaded brain.
+- `getGene` fn :98 `(brain: BrainFile, path: string): number` — Read one gene from a loaded brain.
   `@invariant` getGene never mutates the brain (test: genome_paths_are_numeric_and_immutable).
   `@post` The numeric leaf at the whitelisted path; an unknown path or a non-numeric leaf throws with its JSON path.
   calls: `traverse`
-- `setGene` fn :70 `(brain: BrainFile, path: string, value: number): BrainFile` — Set one gene and return a new brain.
+- `setGene` fn :113 `(brain: BrainFile, path: string, value: number): BrainFile` — Set one gene and return a new brain.
   `@invariant` The input brain is never mutated (test: genome_paths_are_numeric_and_immutable).
   `@post` The input is unchanged; the returned clone carries the new number, and the value is a finite number (a string/boolean is refused with its path).
   calls: `traverse`
@@ -4780,8 +4784,10 @@ used by: src/util/bake-map-page.ts
 `gateKey` src/shared/bots/actions.ts:721 fn
 `gateSignature` src/shared/nav/route.ts:145 fn
 `gauss` src/shared/bots/aim.ts:123 fn
-`GENE_PATHS` packages/bot-client/src/brain-genome.ts:21 const
-`getGene` packages/bot-client/src/brain-genome.ts:55 fn
+`GENE_PATHS` packages/bot-client/src/brain-genome.ts:68 const
+`GENE_SPECS` packages/bot-client/src/brain-genome.ts:26 const
+`GeneSpec` packages/bot-client/src/brain-genome.ts:23 type
+`getGene` packages/bot-client/src/brain-genome.ts:98 fn
 `global` src/util/bake-map-page.ts:12 namespace
 `GOAL_DISTANCE` src/shared/nav/follow.ts:40 const
 `GOAL_SCALE` src/shared/nav/follow.ts:41 const
@@ -4962,7 +4968,7 @@ used by: src/util/bake-map-page.ts
 `ISSUER` src/server/auth/tokens.ts:56 const
 `isTeleportFrame` src/server/arena-host.ts:882 fn
 `isWelcomeText` src/server/arena-host.ts:914 fn
-`isWhitelisted` packages/bot-client/src/brain-genome.ts:29 fn
+`isWhitelisted` packages/bot-client/src/brain-genome.ts:72 fn
 `joinBase` src/server/game-files-fetch.ts:129 fn
 `joseCode` src/server/auth/tokens.ts:267 fn
 `jsonObject` src/server/game-manifest.ts:963 fn
@@ -5810,7 +5816,7 @@ used by: src/util/bake-map-page.ts
 `sep` src/client/node-stub.ts:45 const
 `served` src/util/bake-map.ts:57 const
 `sessionStore` src/client/auth-key.ts:139 fn
-`setGene` packages/bot-client/src/brain-genome.ts:70 fn
+`setGene` packages/bot-client/src/brain-genome.ts:113 fn
 `setParam` src/client/audio.ts:146 fn
 `setPawnOpacity` src/client/presentation.ts:63 fn
 `setSeatAlive` src/server/seats.ts:9 fn
@@ -5897,6 +5903,7 @@ used by: src/util/bake-map-page.ts
 `spawnHitsBox` src/server/game-manifest.ts:112 fn
 `spawnList` src/server/game-manifest.ts:997 fn
 `SpawnPick` src/shared/health.ts:236 type
+`SPEC_BY_PATH` packages/bot-client/src/brain-genome.ts:70 const
 `specForCrossing` src/shared/nav/grid.ts:164 fn
 `specForPlace` src/shared/nav/grid.ts:154 fn
 `spectateHello` src/server/arena-host.ts:777 fn
@@ -6031,7 +6038,7 @@ used by: src/util/bake-map-page.ts
 `traceHitscanDag` src/shared/hitscan.ts:306 fn
 `traceIndexed` src/shared/hitscan.ts:224 fn
 `Track` src/shared/bots/sense.ts:327 type
-`traverse` packages/bot-client/src/brain-genome.ts:31 fn
+`traverse` packages/bot-client/src/brain-genome.ts:74 fn
 `triarea2` src/shared/nav/funnel.ts:27 fn
 `TRIGGER_OFF` src/shared/gamepad-map.ts:30 const
 `TRIGGER_ON` src/shared/gamepad-map.ts:29 const

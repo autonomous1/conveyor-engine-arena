@@ -1,32 +1,75 @@
 /**
  * The GA genome: the numeric brain leaves a sweep may address.
  */
-// ARCHITECTURE: The addressable numeric genes over a loaded brain: a whitelist of
-//   JSON paths (doctrine and policy parameters) plus a pure get/set.
-// Wiring: scripts/brain-ga.mjs reads GENE_PATHS and applies setGene to a loaded
-//   brain; production never writes a gene (only the sweep does).
-// Order: validate the path against the whitelist and the loaded brain before a
-//   set; the result is a new brain, so a session's brain is never mutated.
+// ARCHITECTURE: The addressable numeric genes over a loaded brain: a bounded
+//   whitelist of JSON paths (doctrine and policy parameters) plus a pure get/set.
+// Wiring: scripts/brain-ga.mjs / scripts/ga-search.mjs read GENE_SPECS and apply
+//   setGene to a loaded brain; `brains/brain-search.json` mirrors the same list
+//   for the campaign; production never writes a gene (only the search does).
+// Order: validate the path and the bounds against the loaded brain before a set;
+//   the result is a new brain, so a session's brain is never mutated.
 // Invariants: setGene returns a new deep-cloned brain and never mutates the
 //   input; only numeric leaves are addressable (expression shapes are v2); an
-//   unknown path or a non-numeric value is an error naming its JSON path
-//   (test: genome_paths_are_numeric_and_immutable).
+//   unknown path, a non-numeric value or an out-of-bounds value is an error
+//   naming its JSON path (test: genome_paths_are_numeric_and_immutable).
 import type { BrainFile } from "./brain-json.js";
 
 /**
- * The five genes the P3 prototype swept (its §3 genome map). The whitelist is
- * deliberately closed: a new tunable is a deliberate edit here, not any numeric
- * path an operator happens to find.
+ * One gene: the JSON path and the bounds the search samples inside.
+ * @why The P3 prototype's five hand-picked genes are the seed of this list; a
+ *      gene is a deliberate entry here (and in `brains/brain-search.json`), never
+ *      any numeric path an operator happens to find. Expression shapes are v2.
  */
-export const GENE_PATHS = [
-  "policy.params.fireS",
-  "doctrine.attack.retreatHp",
-  "doctrine.executors.defend.radiusM",
-  "doctrine.plan.replanMs",
-  "doctrine.attack.fireMinM",
-] as const;
+export type GeneSpec = { path: string; min: number; max: number; step: number };
 
-const isWhitelisted = (path: string): boolean => (GENE_PATHS as readonly string[]).includes(path);
+/** The bounded gene set (G2): 38 numeric leaves across the doctrine and the policy params. */
+export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
+  { path: "policy.params.fireS", min: 1, max: 20, step: 0.5 },
+  { path: "policy.params.minM", min: 0.1, max: 5, step: 0.1 },
+  { path: "policy.params.walkMps", min: 1, max: 10, step: 0.5 },
+  { path: "policy.params.hpWounded", min: 10, max: 90, step: 5 },
+  { path: "policy.params.hpCritical", min: 5, max: 60, step: 5 },
+  { path: "doctrine.attack.retreatHp", min: 5, max: 80, step: 1 },
+  { path: "doctrine.attack.fireMinM", min: 4, max: 30, step: 1 },
+  { path: "doctrine.attack.fireMaxM", min: 8, max: 50, step: 1 },
+  { path: "doctrine.attack.coverReachM", min: 0.2, max: 3, step: 0.1 },
+  { path: "doctrine.attack.retreatThreats", min: 1, max: 8, step: 1 },
+  { path: "doctrine.attack.retreatThreatM", min: 3, max: 20, step: 1 },
+  { path: "doctrine.attack.retreatEscapeM", min: 6, max: 40, step: 1 },
+  { path: "doctrine.attack.retreatMaxMs", min: 1_000, max: 20_000, step: 500 },
+  { path: "doctrine.attack.standoffProbeM", min: 0.5, max: 3, step: 0.1 },
+  { path: "doctrine.attack.straightProbeM", min: 0.5, max: 3, step: 0.1 },
+  { path: "doctrine.attack.faceRad", min: 0.01, max: 0.5, step: 0.01 },
+  { path: "doctrine.attack.faceSettleMs", min: 50, max: 600, step: 10 },
+  { path: "doctrine.movement.standToleranceM", min: 0.1, max: 1.5, step: 0.05 },
+  { path: "doctrine.movement.arrivalM", min: 0.2, max: 2, step: 0.1 },
+  { path: "doctrine.movement.teamSpreadM", min: 0, max: 4, step: 0.1 },
+  { path: "doctrine.movement.teamQueueM", min: 0, max: 5, step: 0.5 },
+  { path: "doctrine.movement.queueHoldMs", min: 2_000, max: 30_000, step: 500 },
+  { path: "doctrine.movement.queueArrivalM", min: 0.2, max: 4, step: 0.1 },
+  { path: "doctrine.movement.walkClearanceM", min: 0, max: 0.4, step: 0.01 },
+  { path: "doctrine.movement.pickupWaitMs", min: 500, max: 10_000, step: 250 },
+  { path: "doctrine.movement.graphWaitMs", min: 300, max: 5_000, step: 100 },
+  { path: "doctrine.movement.useWaitMs", min: 300, max: 5_000, step: 100 },
+  { path: "doctrine.plan.replanMs", min: 500, max: 20_000, step: 500 },
+  { path: "doctrine.plan.planBudgetMs", min: 100, max: 2_000, step: 50 },
+  { path: "doctrine.plan.coldPlanBudgetMs", min: 500, max: 10_000, step: 250 },
+  { path: "doctrine.pursuit.replanMs", min: 50, max: 1_000, step: 25 },
+  { path: "doctrine.pursuit.driftM", min: 0.2, max: 5, step: 0.1 },
+  { path: "doctrine.pursuit.windowMs", min: 100, max: 2_000, step: 50 },
+  { path: "doctrine.pursuit.leadM", min: 0, max: 20, step: 0.5 },
+  { path: "doctrine.executors.defend.radiusM", min: 5, max: 60, step: 1 },
+  { path: "doctrine.executors.defend.holdDriftM", min: 0.2, max: 10, step: 0.1 },
+  { path: "doctrine.executors.arm.attempts", min: 1, max: 20, step: 1 },
+  { path: "doctrine.executors.reload.attempts", min: 1, max: 20, step: 1 },
+]);
+
+/** The paths only (the legacy surface); the bounds live in {@link GENE_SPECS}. */
+export const GENE_PATHS = GENE_SPECS.map((gene) => gene.path) as readonly string[];
+
+const SPEC_BY_PATH = new Map(GENE_SPECS.map((gene) => [gene.path, gene]));
+
+const isWhitelisted = (path: string): boolean => SPEC_BY_PATH.has(path);
 
 function traverse(brain: BrainFile, path: string): { leaf: string; value: unknown } {
   if (/^policy\.(facts|goals|actions)(\.|$)/.test(path)) {
@@ -70,6 +113,10 @@ export function getGene(brain: BrainFile, path: string): number {
 export function setGene(brain: BrainFile, path: string, value: number): BrainFile {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new Error(`genome ${path}: value must be a finite number, got ${JSON.stringify(value)}`);
+  }
+  const spec = SPEC_BY_PATH.get(path);
+  if (spec !== undefined && (value < spec.min || value > spec.max)) {
+    throw new Error(`genome ${path}: value ${value} out of bounds [${spec.min}, ${spec.max}]`);
   }
   const { leaf } = traverse(brain, path);
   const next = structuredClone(brain);
