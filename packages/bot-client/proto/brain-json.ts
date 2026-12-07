@@ -44,6 +44,11 @@ export type BrainDoctrine = {
     retreatThreatM: number;
     retreatEscapeM: number;
     retreatMaxMs: number;
+    standoffProbeM: number;
+    straightProbeM: number;
+    slideOffsetsRad: number[];
+    faceRad: number;
+    faceSettleMs: number;
   };
   movement: {
     standToleranceM: number;
@@ -53,7 +58,17 @@ export type BrainDoctrine = {
     arrivalM: number;
     teamSpreadM: number;
     teamQueueM: number;
+    walkClearanceM: number;
+    queueHoldMs: number;
+    queueArrivalM: number;
+    teamSpreadA: number;
+    pickupWaitMs: number;
+    graphWaitMs: number;
+    useWaitMs: number;
+    rideSummonMs: number;
+    rideWaitMs: number;
   };
+  team: { doorClaimTtlMs: number; doneClaimTtlMs: number };
   executors: {
     arm: { attempts: number; missionMs: number };
     reload: { attempts: number; missionMs: number };
@@ -90,6 +105,11 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     retreatThreatM: 8,
     retreatEscapeM: 18,
     retreatMaxMs: 6_000,
+    standoffProbeM: 1,
+    straightProbeM: 1.2,
+    slideOffsetsRad: [0.6, -0.6, 1.2, -1.2, 1.8, -1.8],
+    faceRad: 0.05,
+    faceSettleMs: 150,
   },
   movement: {
     standToleranceM: 0.35,
@@ -99,7 +119,17 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     arrivalM: 0.6,
     teamSpreadM: 1.2,
     teamQueueM: 2,
+    walkClearanceM: 0.06,
+    queueHoldMs: 12_000,
+    queueArrivalM: 1,
+    teamSpreadA: 0,
+    pickupWaitMs: 2_000,
+    graphWaitMs: 1_500,
+    useWaitMs: 1_000,
+    rideSummonMs: 30_000,
+    rideWaitMs: 60_000,
   },
+  team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },
@@ -169,15 +199,17 @@ function nums(raw: Record<string, unknown>, key: string, path: string, fallback:
  */
 function mergeDoctrine(raw: unknown): BrainDoctrine {
   const doc = section(raw, "doctrine");
-  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict"], "doctrine");
+  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team"], "doctrine");
   const plan = section(doc.plan, "doctrine.plan");
   only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs"], "doctrine.plan");
   const pursuit = section(doc.pursuit, "doctrine.pursuit");
   only(pursuit, ["replanMs", "driftM", "windowMs", "leadM"], "doctrine.pursuit");
   const attack = section(doc.attack, "doctrine.attack");
-  only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs"], "doctrine.attack");
+  only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs", "standoffProbeM", "straightProbeM", "slideOffsetsRad", "faceRad", "faceSettleMs"], "doctrine.attack");
   const movement = section(doc.movement, "doctrine.movement");
-  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM"], "doctrine.movement");
+  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM", "walkClearanceM", "queueHoldMs", "queueArrivalM", "teamSpreadA", "pickupWaitMs", "graphWaitMs", "useWaitMs", "rideSummonMs", "rideWaitMs"], "doctrine.movement");
+  const teamDoc = section(doc.team, "doctrine.team");
+  only(teamDoc, ["doorClaimTtlMs", "doneClaimTtlMs"], "doctrine.team");
   const exec = section(doc.executors, "doctrine.executors");
   only(exec, ["arm", "reload", "hunt", "defend", "patrol", "stand", "walk", "projectile"], "doctrine.executors");
   const arm = section(exec.arm, "doctrine.executors.arm");
@@ -221,6 +253,11 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       retreatThreatM: num(attack, "retreatThreatM", "doctrine.attack", D.attack.retreatThreatM),
       retreatEscapeM: num(attack, "retreatEscapeM", "doctrine.attack", D.attack.retreatEscapeM),
       retreatMaxMs: num(attack, "retreatMaxMs", "doctrine.attack", D.attack.retreatMaxMs),
+      standoffProbeM: num(attack, "standoffProbeM", "doctrine.attack", D.attack.standoffProbeM),
+      straightProbeM: num(attack, "straightProbeM", "doctrine.attack", D.attack.straightProbeM),
+      slideOffsetsRad: nums(attack, "slideOffsetsRad", "doctrine.attack", D.attack.slideOffsetsRad),
+      faceRad: num(attack, "faceRad", "doctrine.attack", D.attack.faceRad),
+      faceSettleMs: num(attack, "faceSettleMs", "doctrine.attack", D.attack.faceSettleMs),
     },
     movement: {
       standToleranceM: num(movement, "standToleranceM", "doctrine.movement", D.movement.standToleranceM),
@@ -230,6 +267,19 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       arrivalM: num(movement, "arrivalM", "doctrine.movement", D.movement.arrivalM),
       teamSpreadM: num(movement, "teamSpreadM", "doctrine.movement", D.movement.teamSpreadM),
       teamQueueM: num(movement, "teamQueueM", "doctrine.movement", D.movement.teamQueueM),
+      walkClearanceM: num(movement, "walkClearanceM", "doctrine.movement", D.movement.walkClearanceM),
+      queueHoldMs: num(movement, "queueHoldMs", "doctrine.movement", D.movement.queueHoldMs),
+      queueArrivalM: num(movement, "queueArrivalM", "doctrine.movement", D.movement.queueArrivalM),
+      teamSpreadA: num(movement, "teamSpreadA", "doctrine.movement", D.movement.teamSpreadA),
+      pickupWaitMs: num(movement, "pickupWaitMs", "doctrine.movement", D.movement.pickupWaitMs),
+      graphWaitMs: num(movement, "graphWaitMs", "doctrine.movement", D.movement.graphWaitMs),
+      useWaitMs: num(movement, "useWaitMs", "doctrine.movement", D.movement.useWaitMs),
+      rideSummonMs: num(movement, "rideSummonMs", "doctrine.movement", D.movement.rideSummonMs),
+      rideWaitMs: num(movement, "rideWaitMs", "doctrine.movement", D.movement.rideWaitMs),
+    },
+    team: {
+      doorClaimTtlMs: num(teamDoc, "doorClaimTtlMs", "doctrine.team", D.team.doorClaimTtlMs),
+      doneClaimTtlMs: num(teamDoc, "doneClaimTtlMs", "doctrine.team", D.team.doneClaimTtlMs),
     },
     executors: {
       arm: {

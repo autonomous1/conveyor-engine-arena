@@ -24,7 +24,19 @@
       "retreatThreats": 2,
       "retreatThreatM": 8,
       "retreatEscapeM": 18,
-      "retreatMaxMs": 6000
+      "retreatMaxMs": 6000,
+      "standoffProbeM": 1,
+      "straightProbeM": 1.2,
+      "slideOffsetsRad": [
+        0.6,
+        -0.6,
+        1.2,
+        -1.2,
+        1.8,
+        -1.8
+      ],
+      "faceRad": 0.05,
+      "faceSettleMs": 150
     },
     "movement": {
       "standToleranceM": 0.35,
@@ -33,7 +45,16 @@
       "rideNearM": 0.6,
       "arrivalM": 0.6,
       "teamSpreadM": 1.2,
-      "teamQueueM": 2
+      "teamQueueM": 2,
+      "walkClearanceM": 0.06,
+      "queueHoldMs": 12000,
+      "queueArrivalM": 1,
+      "teamSpreadA": 0,
+      "pickupWaitMs": 2000,
+      "graphWaitMs": 1500,
+      "useWaitMs": 1000,
+      "rideSummonMs": 30000,
+      "rideWaitMs": 60000
     },
     "executors": {
       "arm": {
@@ -82,6 +103,10 @@
     "predict": {
       "snapM": 1,
       "blend": 0.2
+    },
+    "team": {
+      "doorClaimTtlMs": 30000,
+      "doneClaimTtlMs": 60000
     }
   },
   "policy": {
