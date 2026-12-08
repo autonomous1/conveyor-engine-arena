@@ -865,13 +865,22 @@ function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number;
   return boxes;
 }
 
-/** The compiled door wins: a shut leaf gates its portal, locked beats closed. */
+/**
+ * The compiled door wins: a shut leaf gates its portal, locked beats closed.
+ * 307: the portal's `door` is the door-SET base id (`…-22`, a locked row); the
+ * crossing leaf is `…-22-0`. Reading only the base made every closed-door plan
+ * refuse `door-locked` on an arena whose leaves are all unlocked (307-match7).
+ */
 function doorGate(session: BotSession): (portal: ScenePortal) => Gate {
   return (portal) => {
     if (portal.kind !== "door") return "open";
-    const id = portal.door ?? portal.id;
-    const door = session.world.door(id);
-    if (!door) return portal.locked === true ? "locked" : "closed-unlocked";
+    const base = portal.door ?? portal.id;
+    const door = session.world.door(base) ?? session.world.door(`${base}-0`);
+    if (!door) {
+      // No door row at all: the leaf governs when the world knows one.
+      if (session.world.door(`${base}-0`) !== undefined) return "closed-unlocked";
+      return portal.locked === true ? "locked" : "closed-unlocked";
+    }
     if (door.open) return "open";
     if (door.locked) return "locked";
     return "closed-unlocked";
@@ -1009,6 +1018,33 @@ function planToPoint(
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance) };
+}
+
+/**
+ * 307: the pursuit's no-progress rule on the pawn's PATH/NET ratio. A corner
+ * oscillation walks several metres (path) while going nowhere (net), whatever its
+ * amplitude — a 6 m-amplitude slide still nets <0.5 of its path; a real approach
+ * (however curved) nets most of its path. `samples` is the (x, z, at) window.
+ * @post True once the window spans `windowMs`, the path exceeded `minPathM`, and the
+ *       net displacement stayed under `ratio` of the path.
+ */
+export function pursuitStalled(
+  samples: readonly { x: number; z: number; at: number }[],
+  now: number,
+  windowMs: number,
+  minPathM: number,
+  ratio: number,
+): boolean {
+  if (samples.length < 2) return false;
+  const first = samples[0]!;
+  if (now - first.at < windowMs) return false;
+  let path = 0;
+  for (let k = 1; k < samples.length; k += 1) {
+    path += Math.hypot(samples[k]!.x - samples[k - 1]!.x, samples[k]!.z - samples[k - 1]!.z);
+  }
+  const last = samples[samples.length - 1]!;
+  const net = Math.hypot(last.x - first.x, last.z - first.z);
+  return path > minPathM && net < ratio * path;
 }
 
 /**
@@ -1204,6 +1240,8 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   const seen: Array<{ x: number; z: number; at: number }> = [];
   let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
+  // 307: the path/net window — 6 s, >3 m walked, <1.5 m net means a corner slide.
+  const progressSamples: Array<{ x: number; z: number; at: number }> = [];
   log("attack: acquire");
   while (clock() < deadline) {
     opts.onTick?.();
@@ -1330,6 +1368,25 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         }
       }
       if (!approached) { approached = true; log("attack: approach"); }
+      // 307: while closing, a seat that slides on a wall corner never shrinks the
+      // range. One 1 s window under 0.3 m net displacement is not enough (a jamb
+      // nudge); two in a row abort the attack as no-progress so the hunt switches.
+      // Every tick of this branch is a pursue — by range (> fireMaxM) or by no
+      // LOS at close range (307-match: the wedge was a 10 m no-LOS pursue, so a
+      // range gate would have missed it). Progress = the best range improving;
+      // position displacement is useless here (the corner slide moves at ~1 m/s).
+      progressSamples.push({ x: me.x, z: me.z, at: now });
+      while (progressSamples.length > 2 && now - progressSamples[0]!.at > 6_000) progressSamples.shift();
+      if (pursuitStalled(progressSamples, now, 6_000, 3, 0.5)) {
+        const first = progressSamples[0]!;
+        const last = progressSamples[progressSamples.length - 1]!;
+        let path = 0;
+        for (let k = 1; k < progressSamples.length; k += 1) {
+          path += Math.hypot(progressSamples[k]!.x - progressSamples[k - 1]!.x, progressSamples[k]!.z - progressSamples[k - 1]!.z);
+        }
+        log(`attack: pursue noprogress at=${last.x.toFixed(2)},${last.z.toFixed(2)} path=${path.toFixed(1)} net=${Math.hypot(last.x - first.x, last.z - first.z).toFixed(1)} win=6.0`);
+        return 2;
+      }
     } else {
       const aimYaw = Math.atan2(dx, dz);
       const pitch = Math.atan2(targetPoint.y - eye.y, range);
@@ -2098,7 +2155,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // `goToDoor:<door>:<place>` names the side; the door is the part before it.
     // 213: the named place is the stand side — never the nearest/current side.
     const cut = arg.indexOf(":");
-    const doorId = cut < 0 ? arg : arg.slice(0, cut);
+    const baseId = cut < 0 ? arg : arg.slice(0, cut);
+    // 307: the step may name the door-SET base (`…-22`); the crossings and the
+    // body rows use the leaf (`…-22-0`). Resolve the leaf when the base has no body.
+    const doorId = session.world.doorBody(baseId) !== undefined
+      ? baseId
+      : session.world.doorBody(`${baseId}-0`) !== undefined ? `${baseId}-0` : baseId;
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
     let stand = chooseStand(doorId, named, pose);
     if (!stand) return undefined;

@@ -7,9 +7,9 @@
   "foes": ["b"],
   "objective": { "kind": "eliminate" },
   "members": [
-    { "seat": 1, "name": "alpha-1", "model": "combat-bot-green", "brain": { "path": "brains/soldier-default.json" } },
-    { "seat": 2, "name": "alpha-2", "model": "combat-bot-green", "brain": { "path": "brains/soldier-default.json" } },
-    { "seat": 3, "name": "alpha-3", "model": "combat-bot-green", "brain": { "path": "brains/soldier-default.json" } },
-    { "seat": 4, "name": "alpha-4", "model": "combat-bot-green", "brain": { "role": "soldier", "risk": "medium" } }
+    { "seat": 1, "name": "alpha-1", "model": "combat-bot-green", "brain": { "path": "brains/team-a.json" } },
+    { "seat": 2, "name": "alpha-2", "model": "combat-bot-green", "brain": { "path": "brains/team-a.json" } },
+    { "seat": 3, "name": "alpha-3", "model": "combat-bot-green", "brain": { "path": "brains/team-a.json" } },
+    { "seat": 4, "name": "alpha-4", "model": "combat-bot-green", "brain": { "path": "brains/team-a.json" } }
   ]
 }

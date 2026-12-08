@@ -1254,7 +1254,7 @@ function parseShellLine(line: string, world: BotSession["world"], skipCombat = f
     case "reload":
       return { kind: "dispatch", name: "reload", args: tokens[1] ? { crate: tokens[1] } : {} };
     case "hunt":
-      return { kind: "dispatch", name: "hunt", args: { minutes: tokens[1] ? Number(tokens[1]) : 2, weapon: "laser" } };
+      return { kind: "dispatch", name: "hunt", args: { minutes: tokens[1] ? Number(tokens[1]) : 2, weapon: "laser", ...(tokens[2] === "foes" ? { foes: true } : {}) } };
     case "brain": {
       // 294: `brain <path> [--force]` uploads a resolved brain into the seat.
       const path = tokens.slice(1).filter((t) => t !== "--force").join(" ").trim();
@@ -1604,10 +1604,29 @@ async function main(): Promise<void> {
         while ((!world.self() || !world.sceneGraph()) && Date.now() - joinAt < 15_000) await sleep(50);
         const me = world.self();
         if (!me || !world.sceneGraph()) throw new Error("no self or scene graph");
+        // 306: the team brain follows the ROSTER team, not the file order. With the
+        // 3 a-pads + 4 b-pads arena and 4+4 files, seat 4 is roster b while the file
+        // gives it team a's member (and brain); swap to the roster team's brain.
+        let hostBrain = memberBrain;
+        if (MATCH_TEAMS.length > 0) {
+          const rosterTeam = (world as { teamOf?: (id: number) => string | undefined }).teamOf?.(me.id);
+          const rosterFile = MATCH_TEAMS.find((team) => team.id === rosterTeam);
+          const fileTeam = MATCH_MEMBER_TEAMS[i - 1];
+          if (rosterFile !== undefined && rosterFile !== fileTeam) {
+            const alt = rosterFile.members[0];
+            if (alt !== undefined) hostBrain = resolveMemberBrain(alt);
+            record(`SHELL brain-by-roster seat=${i} self=${me.id} file=${fileTeam?.id ?? "?"} roster=${rosterTeam ?? "?"} brain=${alt?.brain.path ?? `role:${String(alt?.brain.role)}`}`);
+          }
+        }
+        if (hostBrain !== undefined) {
+          // 306 evidence: the seat's actual doctrine (createCommandHost logs the
+          // default brain's identity, not the explicit doctrine it was given).
+          record(`SHELL brain seat=${i} fireMinM=${hostBrain.doctrine.attack.fireMinM} fireMaxM=${hostBrain.doctrine.attack.fireMaxM} retreatHp=${hostBrain.doctrine.attack.retreatHp} retreatThreats=${hostBrain.doctrine.attack.retreatThreats}`);
+        }
         const cmdHost = selectedSurface!.createCommandHost({
           session,
-          ...(memberBrain ? { doctrine: memberBrain.doctrine } : {}),
-          ...(memberBrain?.policy ? { policy: memberBrain.policy } : {}),
+          ...(hostBrain ? { doctrine: hostBrain.doctrine } : {}),
+          ...(hostBrain?.policy ? { policy: hostBrain.policy } : {}),
           log: (line) => {
             recordFile(`  shell[${i}] ${line}`);
             const m = /attack: ([a-z-]+)/.exec(line);
@@ -1878,12 +1897,39 @@ async function main(): Promise<void> {
         // 304: per-seat arm→reload pairs, staggered, so a seat's reload is issued as
         // soon as its own arm ends (the earlier two-global-phases order waited for
         // every arm behind the door queue before any reload was dispatched).
+        // 307: each seat walks to its staging slot as soon as its own arm+reload
+        // finishes — the team-wide barrier left the lead idling in a hall corner
+        // for ~39 s while the slowest seat armed (307-match6), and the door only
+        // opened after that.
+        const LINEUP: Record<string, { x: number; z: number }> = {
+          a: { x: -18.16, z: 1.46 },
+          b: { x: 21.45, z: 2.52 },
+        };
+        record(`MATCH lineup a=${LINEUP.a!.x.toFixed(2)},${LINEUP.a!.z.toFixed(2)} b=${LINEUP.b!.x.toFixed(2)},${LINEUP.b!.z.toFixed(2)}`);
+        const slots = new Map<number, { x: number; z: number }>();
+        const slotFor = (seat: Seat): { x: number; z: number } => {
+          const team = teamOfSeat(seat.index);
+          const mates = [...seats.values()].filter((row) => teamOfSeat(row.index) === team);
+          const indexInTeam = mates.findIndex((row) => row.index === seat.index);
+          const line = LINEUP[team.id] ?? { x: 0.9, z: 0.9 };
+          return { x: line.x, z: line.z + (indexInTeam - (mates.length - 1) / 2) * 1.6 };
+        };
         const prologue: Promise<void>[] = [];
         for (const seat of [...seats.values()].sort((l, r) => l.index - r.index)) {
           const pair = (async (): Promise<void> => {
-            await dispatchTo(seat, "arm", `match arm seat=${seat.index}`);
+            // 307: the match prologue is a team order — advisory claims acquire
+            // without waiting on the shared goal claim (seven seats queued on it
+            // for 100 s and still ended weaponless, 307-match8).
+            await dispatchTo(seat, "arm", `match arm seat=${seat.index}`, { claim: "advisory" });
             await sleep(200);
-            await dispatchTo(seat, "reload", `match reload seat=${seat.index}`);
+            await dispatchTo(seat, "reload", `match reload seat=${seat.index}`, { claim: "advisory" });
+            // 307: staging is per seat — the lead leaves the hall at once and
+            // opens the door on its way, instead of idling for the slowest arm.
+            const slot = slotFor(seat);
+            slots.set(seat.index, slot);
+            // 307: the staging walk is a free-for-all — the rank queue serialized
+            // the hall exit (`order=… rank=…`, ~40 s for three seats).
+            dispatchTo(seat, `goto-at ${slot.x.toFixed(2)},0,${slot.z.toFixed(2)}`, `match march seat=${seat.index} slot=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`, { claim: false });
           })();
           prologue.push(pair);
           await sleep(400);
@@ -1917,154 +1963,40 @@ async function main(): Promise<void> {
         const b0 = outsidePlace?.bounds;
         const center = b0 ? { x: (b0.minX + b0.maxX) / 2, z: (b0.minZ + b0.maxZ) / 2 } : { x: 0, z: 0 };
         record(`MATCH center x=${center.x.toFixed(1)} z=${center.z.toFixed(1)} bounds=${b0 ? "outside" : "fallback"}`);
-        /** The team's MAJORITY hall. A seat that strays during the prologue must not
-         * hand the team the other building's door (305-brawl2) — and a split team
-         * cannot cross one door at all (305-brawl4: `halls=2 SPLIT`, followers stuck). */
-        const teamHall = (team: TeamFile): string | undefined => {
-          const places = seatedNow
-            .filter((seat) => teamOfSeat(seat.index) === team)
-            .map((seat) => placeOfSeat(seat))
-            .filter((place) => place.includes("hall"));
-          if (places.length === 0) return undefined;
-          const counts = new Map<string, number>();
-          for (const place of places) counts.set(place, (counts.get(place) ?? 0) + 1);
-          return [...counts.entries()].sort((l, r) => r[1] - l[1] || (l[0] < r[0] ? -1 : 1))[0]![0];
-        };
-        // 305: walk the strays to the team's hall before the formation so the
-        // crossing has one door, one lead and every member behind it.
-        for (const team of [ta, tb]) {
-          const hall = teamHall(team);
-          if (hall === undefined) continue;
-          const members = seatedNow.filter((seat) => teamOfSeat(seat.index) === team);
-          const strays = members.filter((seat) => {
-            const place = placeOfSeat(seat);
-            return place.includes("hall") && place !== hall;
-          });
-          if (strays.length === 0) continue;
-          record(`MATCH rally team=${team.id} hall=${hall} strays=${strays.map((seat) => seat.index).join(",")}`);
-          for (const seat of strays) dispatchTo(seat, `goto ${hall}`, `match rally seat=${seat.index}`, { claim: "advisory" });
-          const until = Date.now() + 120_000;
-          while (Date.now() < until && strays.some((seat) => placeOfSeat(seat) !== hall)) await sleep(500);
-          record(`MATCH rally-done team=${team.id} in-hall=${members.filter((seat) => placeOfSeat(seat) === hall).length}/${members.length}`);
-        }
-        /** The team's hall door: the portal between its hall and outside, with the inside point. */
-        const teamDoor = (team: TeamFile): { door: string; inside: [number, number, number]; hall: string } | undefined => {
-          if (!graph0) return undefined;
-          const hall = teamHall(team);
-          if (hall === undefined) return undefined;
-          const portal = graph0.portals.find((row) => row.kind === "door" && (row.a === hall || row.b === hall));
-          if (!portal) return undefined;
-          const at = portal.a === hall ? portal.at.a : portal.at.b;
-          // The portal's `door` is the door-set base id; the crossings use a leaf
-          // (`…-0`). Pick the leaf's state, never the base's (304-slot read the
-          // base as locked while every crossing used `…-22-0`).
-          const base = portal.door ?? portal.id;
-          const doors = seatedNow.find((seat) => teamOfSeat(seat.index) === team)?.world.doors() ?? [];
-          const leaf = doors.find((row) => row.id === `${base}-0`) ?? doors.find((row) => row.id.startsWith(`${base}-`)) ?? doors.find((row) => row.id === base);
-          return { door: leaf?.id ?? base, inside: [at[0], at[1], at[2]], hall };
-        };
-        for (const team of [ta, tb]) {
-          const info = teamDoor(team);
-          if (!info) {
-            record(`MATCH form team=${team.id} why=no-door`);
-            continue;
-          }
-          const teamPlaces = seatedNow
-            .filter((seat) => teamOfSeat(seat.index) === team)
-            .map((seat) => placeOfSeat(seat))
-            .filter((place) => place.includes("hall"));
-          // The lead is a member IN the chosen hall (the stray seat must not lead).
-          const lead = seatedNow.find((seat) => teamOfSeat(seat.index) === team && placeOfSeat(seat) === info.hall)
-            ?? seatedNow.find((seat) => teamOfSeat(seat.index) === team);
-          if (!lead) {
-            record(`MATCH form team=${team.id} why=no-lead`);
-            continue;
-          }
-          const door = lead.world.door(info.door);
-          const state = door === undefined ? "?" : door.open ? "open" : door.locked ? "locked" : "closed";
-          const halls = new Set(teamPlaces);
-          record(`MATCH form team=${team.id} door=${info.door} state=${state} lead=${lead.index} inside=${info.inside.map((n) => n.toFixed(1)).join(",")} halls=${halls.size}${halls.size > 1 ? " SPLIT" : ""}`);
-          if (state === "open") {
-            // The lead stands at the door and closes it, so the crossing must press.
-            dispatchTo(lead, `stand ${info.inside[0].toFixed(2)},${info.inside[1].toFixed(2)},${info.inside[2].toFixed(2)}`, `match close seat=${lead.index}`, { claim: "advisory" });
-            await sleep(2500);
-            record(`MATCH form-close team=${team.id} sent=${lead.session.input.use()}`);
-            haltSeat(lead);
-            await sleep(300);
-          } else {
-            record(`MATCH form-close team=${team.id} sent=0 (state=${state})`);
-          }
-          // The line-up + the crossing: the 285 queue holds the ranks; the lead's
-          // door step presses the closed door (the 297 retry).
-          for (const seat of seatedNow.filter((row) => teamOfSeat(row.index) === team)) {
-            dispatchTo(seat, "goto outside", `match cross seat=${seat.index}`, { claim: "advisory" });
-            await sleep(100);
-          }
-        }
-        // The exit with recovery: a stuck team is stopped and re-ordered — the
-        // operator's "team b stop, team b goto" — because the match has no shell.
-        const exitStart = Date.now();
-        let outsideN = 0;
-        let exitTries = 0;
-        while (Date.now() - exitStart < 180_000) {
-          outsideN = seatedNow.filter((seat) => !placeOfSeat(seat).includes("hall")).length;
-          if (outsideN === seatedNow.length) break;
-          if (exitTries < 3 && Date.now() - exitStart > (exitTries + 1) * 30_000) {
-            exitTries += 1;
-            for (const seat of seatedNow) haltSeat(seat);
-            await sleep(300);
-            const retry = seatedNow.filter((seat) => placeOfSeat(seat).includes("hall") || seat.cmdHost.busy === true);
-            record(`MATCH exit-retry=${exitTries} inside=${seatedNow.filter((seat) => placeOfSeat(seat).includes("hall")).length} retry=${retry.map((seat) => seat.index).join(",") || "-"}`);
-            for (const seat of retry) {
-              dispatchTo(seat, "goto outside", `match retry seat=${seat.index}`, { claim: "advisory" });
-              await sleep(100);
-            }
-          }
-          await sleep(500);
-        }
-        record(`MATCH exit-done=${outsideN}/${seatedNow.length} ms=${Date.now() - exitStart} retries=${exitTries}`);
-        // 305: the explicit line-up points (the operator). The centre is
-        // cluttered — the `centerpiece` prop sits at 1.29,3.30, right where a
-        // bounds-centre slot line fell — so each team marches to its own fixed
-        // line: a at -4.57,2.82, b at 8.56,2.87, members spread along z.
-        const LINEUP: Record<string, { x: number; z: number }> = {
-          a: { x: -4.57, z: 2.82 },
-          b: { x: 8.56, z: 2.87 },
-        };
-        record(`MATCH lineup a=${LINEUP.a!.x.toFixed(2)},${LINEUP.a!.z.toFixed(2)} b=${LINEUP.b!.x.toFixed(2)},${LINEUP.b!.z.toFixed(2)}`);
-        const slots = new Map<number, { x: number; z: number }>();
-        for (const seat of seatedNow) {
-          const team = teamOfSeat(seat.index);
-          const mates = seatedNow.filter((row) => teamOfSeat(row.index) === team);
-          const indexInTeam = mates.findIndex((row) => row.index === seat.index);
-          const line = LINEUP[team.id] ?? { x: center.x, z: center.z };
-          const offset = (indexInTeam - (mates.length - 1) / 2) * 1.6;
-          const slot = { x: line.x, z: line.z + offset };
-          slots.set(seat.index, slot);
-          dispatchTo(seat, `goto-at ${slot.x.toFixed(2)},0,${slot.z.toFixed(2)}`, `match march seat=${seat.index} slot=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`, { claim: "advisory" });
-          await sleep(100);
-        }
+        // 307: no door formation. The lead-closes / rank-queue / press crossing is
+        // what failed to assemble (307-match4/5: team b spent minutes on the exit
+        // retries, team a stuck behind its lead). Each seat now walks from wherever
+        // the prologue left it straight to its staging slot; the plan handles its
+        // own door and the march's arrival check is the assembly.
+        record(`MATCH assemble seats=${seatedNow.length} direct=1`);
         record(`MATCH slots ${[...slots.entries()].map(([i, s]) => `${i}:${s.x.toFixed(2)},${s.z.toFixed(2)}`).join(" ")}`);
         const marchStart = Date.now();
         // 305: the host keeps the last walk input after a mission ends (280), so a
         // seat that arrives drifts off its slot — the line-up dissolved and
         // `march-done` read 0/7 while every `goto-at` had returned ok. Halt a seat
         // the moment it is within 1.5 m of its slot; the line then holds.
-        const arrived = new Set<number>();
-        while (Date.now() - marchStart < 120_000) {
+        const arrived = new Map<number, number>();
+        // A seat that cannot reach its slot must not cost the whole march window:
+        // 45 s in, the rest of the squad hunts from wherever it stands.
+        while (Date.now() - marchStart < 90_000) {
           for (const seat of seatedNow) {
             if (arrived.has(seat.index)) continue;
             const me = seat.world.self();
             const slot = slots.get(seat.index);
             if (me !== undefined && slot !== undefined && Math.hypot(me.x - slot.x, me.z - slot.z) <= 1.5) {
-              arrived.add(seat.index);
+              arrived.set(seat.index, Date.now() - started);
               haltSeat(seat);
+              record(`MATCH hold seat=${seat.index} t=${((Date.now() - started) / 1000).toFixed(1)}`);
             }
           }
           if (arrived.size === seatedNow.length) break;
           await sleep(250);
         }
         record(`MATCH march-done=${arrived.size}/${seatedNow.length} ms=${Date.now() - marchStart}`);
+        // 306: the line-up metric — match start to the LAST seat on its slot (not
+        // to the end of a wait that a straggler stretched).
+        const lastArrival = arrived.size > 0 ? Math.max(...arrived.values()) : Date.now() - started;
+        record(`MATCH line-up ms=${lastArrival} seats=${arrived.size}/${seatedNow.length}`);
         // 304: the march's gotoAt missions are still running at the poll's threshold;
         // halt the seats so the hunt dispatch is not refused `busy` (the run at
         // 304-form dispatched into busy seats and no hunt ever started).
@@ -2072,7 +2004,10 @@ async function main(): Promise<void> {
         await sleep(300);
         record(`MATCH halt-done busy=${seatedNow.filter((seat) => seat.cmdHost.busy).length}/${seatedNow.length}`);
         const minutes = Math.max(0.5, Math.min(10, Number(args.get("match-min") ?? 2)));
-        const capMs = minutes * 60_000;
+        // 306: `--match-until destroy` runs the hunt until one team is wiped (every
+        // member has died once — the host revives), not just the timer.
+        const untilDestroy = (args.get("match-until") ?? "timer") === "destroy";
+        const capMs = (untilDestroy ? Math.max(minutes, 5) : minutes) * 60_000;
         // 305: the host revives a dead pawn, so an end-of-match health read
         // under-counts the match (the brawl killed 13/15/11 and the timer row
         // still said killed=0). Latch every death the hunt poll sees.
@@ -2084,7 +2019,9 @@ async function main(): Promise<void> {
           }
         };
         const huntStart = Date.now();
-        const hunts = [...seats.values()].map((seat) => dispatchTo(seat, `hunt ${minutes}`, `match hunt seat=${seat.index}`));
+        // A match hunt is foes-only: the wander NPCs are scenery, not prey.
+        const huntMinutes = Math.round(capMs / 60_000);
+        const hunts = [...seats.values()].map((seat) => dispatchTo(seat, `hunt ${huntMinutes} foes`, `match hunt seat=${seat.index}`));
         let winner: string | undefined;
         let reason = "timer";
         while (Date.now() - huntStart < capMs + 5_000) {
@@ -2096,11 +2033,29 @@ async function main(): Promise<void> {
             reason = "elimination";
             break;
           }
+          if (untilDestroy) {
+            const wiped = (team: TeamFile): boolean => {
+              const members = [...seats.values()].filter((seat) => teamOfSeat(seat.index) === team);
+              return members.length > 0 && members.every((seat) => deadSeats.has(seat.index));
+            };
+            if (wiped(ta) || wiped(tb)) {
+              const lost = wiped(ta) ? ta : tb;
+              winner = lost === ta ? tb.id : ta.id;
+              reason = "elimination";
+              const lostSeats = [...seats.values()].filter((seat) => teamOfSeat(seat.index) === lost).map((seat) => seat.index);
+              record(`MATCH wipe team=${lost.id} deaths=${lostSeats.join(",")}`);
+              break;
+            }
+          }
           await sleep(500);
         }
         sampleDeaths();
         for (const seat of seats.values()) haltSeat(seat);
-        await Promise.allSettled(hunts);
+        // A halt only queues a `stop` behind the running hunt (one dispatch at a
+        // time), so awaiting the hunts after a wipe hangs up to their full window
+        // (306-aggr2: wipe at 157 s, still waiting at 286 s). Give the halt a
+        // short grace, then finish; the session close ends the hunts.
+        await Promise.race([Promise.allSettled(hunts), sleep(5_000)]);
         const rows = [ta, tb].map((team) => {
           const members = [...seats.values()].filter((seat) => teamOfSeat(seat.index) === team);
           const killed = members.filter((seat) => deadSeats.has(seat.index)).length;

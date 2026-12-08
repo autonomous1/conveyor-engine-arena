@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "extends": "base.json",
+  "id": "team-b",
+  "role": "soldier",
+  "risk": "high",
+  "doctrine": {
+    "plan": {
+      "replanMs": 3500,
+      "threatPlanBudgetMs": 1200
+    },
+    "pursuit": {
+      "leadM": 7,
+      "driftM": 0.8
+    },
+    "attack": {
+      "fireMinM": 4,
+      "fireMaxM": 18,
+      "retreatHp": 20,
+      "retreatThreats": 2,
+      "retreatThreatM": 7,
+      "retreatEscapeM": 14,
+      "retreatMaxMs": 3000,
+      "faceSettleMs": 100,
+      "coverReachM": 0.8
+    },
+    "movement": {
+      "teamQueueM": 1.6,
+      "teamSpreadM": 0.9
+    }
+  }
+}

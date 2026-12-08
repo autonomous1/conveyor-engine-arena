@@ -659,8 +659,18 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
   const tried = new Set<string>();
   // Re-scan each attempt: a concurrent seat may take a prop between the scan
   // and the plan, and the stale snapshot then fails every remaining candidate.
+  // 307: keep the prologue in the seat's OWN place. A weapon crate in the other
+  // building walks the seat out (307-match4: arm 57 s, then the wrong hall, then
+  // the assembly failed) — the local crate wins whenever the hall has one.
+  const armHere = world.self() === undefined ? "" : world.placeOf(world.self()!)?.id ?? "";
   for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
-    const candidate = availableProps(world, "weapon", record).find((row) => !tried.has(row.item.id));
+    const armPool = availableProps(world, "weapon", record);
+    const armLocal = armHere === "" ? [] : armPool.filter((row) => row.place === armHere);
+    // 307: local-first, but never let a spent local pool starve the seat — when
+    // every local candidate was already tried, fall back to the whole pool
+    // (307-match8: seat 6 tried five hall crates, then broke instead of leaving).
+    const candidate = armLocal.find((row) => !tried.has(row.item.id))
+      ?? armPool.find((row) => !tried.has(row.item.id));
     if (!candidate) break;
     tried.add(candidate.item.id);
     record(`arm: try ${candidate.item.id}@${candidate.place} d=${candidate.d.toFixed(1)}`);
@@ -831,9 +841,15 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
   if (assigned) record(`ASSIGN seat=${world.self()?.id ?? "?"} crate=${assigned}`);
   for (let i = 0; i < doctrine.executors.reload.attempts; i += 1) {
     const fresh = availableProps(world, "ammo", record);
+    // 307: local-first for the reload too — a distant crate strands the seat
+    // (the 304 report's ~100 m `reload:cover-crate-2-1`).
+    const reloadHere = world.self() === undefined ? "" : world.placeOf(world.self()!)?.id ?? "";
+    const reloadLocal = reloadHere === "" ? [] : fresh.filter((row) => row.place === reloadHere);
+    // 307: local-first, but fall back once every local crate is tried.
+    const freshPool = reloadLocal.some((row) => !tried.has(row.item.id)) ? reloadLocal : fresh;
     const base = assigned && !tried.has(assigned)
-      ? [...fresh.filter((row) => row.item.id === assigned), ...fresh.filter((row) => row.item.id !== assigned)]
-      : fresh;
+      ? [...freshPool.filter((row) => row.item.id === assigned), ...freshPool.filter((row) => row.item.id !== assigned)]
+      : freshPool;
     const ranked = pin
       ? [...base.filter((row) => row.item.id === pin), ...base.filter((row) => row.item.id !== pin)]
       : base;
@@ -908,6 +924,17 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
   let heals = 0;
   let sawTarget = false;
   let huntTeamLogged = false;
+  // 306: the seek-and-destroy switch. A foe whose assault makes no progress for
+  // PROGRESS_MS (or cannot plan at all) is blacklisted for BLACKLIST_MS so the
+  // seat seeks the next live foe instead of grinding one unreachable pawn.
+  const BLACKLIST_MS = 20_000;
+  const PROGRESS_MS = 15_000;
+  const blacklist = new Map<number, number>();
+  const distToFoe = (id: number): number | undefined => {
+    const me = world.self();
+    const foe = world.others().find((row) => row.id === id);
+    return me === undefined || foe === undefined ? undefined : Math.hypot(foe.x - me.x, foe.z - me.z);
+  };
   record(`HUNT start minutes=${minutes} weapon=laser ammo=${world.ammo()} hp=${world.healthOf(selfId)?.hp ?? null}`);
   while (clock() < deadline) {
     if (world.healthOf(selfId)?.dead === true) {
@@ -966,39 +993,75 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
     // 302: a foe in weapon range is preferred over an NPC; a friend is never a candidate.
     // 302: a foe anywhere (the teams spawn in adjacent halls), not only outside.
     const foesNear = world.others()
-      .filter((p) => enemies?.has(p.id) === true && world.healthOf(p.id)?.dead !== true)
+      .filter((p) => enemies?.has(p.id) === true && world.healthOf(p.id)?.dead !== true && (blacklist.get(p.id) ?? 0) <= clock())
       .map((p) => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) }))
       .sort((u, v) => u.d - v.d);
+    // 305: a match hunt is foes-only (`hunt <min> foes`): the wander NPCs are
+    // scenery. With no foe in the fire band the seat still takes the nearest foe
+    // (the assault pursues it) instead of falling back to an NPC.
+    const foesOnly = a.foes === true;
     const foeTarget = foesNear.find((row) => row.d <= doctrine.attack.fireMaxM);
-    const nearest = foeTarget ?? npcs[0];
+    const nearest = foeTarget ?? (foesOnly ? foesNear[0] : npcs[0]);
     if (!nearest) { await sleep(1_000); continue; }
     const tgt = nearest.p;
     sawTarget = true;
     record(`HUNT target id=${tgt.id} d=${nearest.d.toFixed(1)} place=outside foe=${enemies?.has(tgt.id) === true ? 1 : 0}`);
     let outcome = "timeout";
     let targetShots = 0;
+    let code = 1;
+    let targetMs = 0;
+    let noPlan: string | undefined;
     // The hunt runs the GOAP ladder, not `runAttack` directly: `survive`,
     // `heal` and `defend` pre-empt `assault` at 60, so `underFire`,
     // `hpPressured` and the visible threat decide the next action. The claim
     // stays off (free-for-all: two seats may chase the same pawn).
-    const code = await runBrain(session, policyOrder(policy, "assault", { target: tgt.id }), {
-      timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
-      doctrine,
-      policy,
-      enemies,
-      claim: false,
-      onTick: abortTick,
-      log: (line) => {
-        record(`  hunt ${line}`);
-        // The ladder line is the evidence: goals=<id>@<priority> shows the facts.
-        if (/attack: fire/.test(line)) { shots += 1; targetShots += 1; }
-        if (/attack: dead/.test(line)) outcome = "dead";
-        else if (/attack: lost/.test(line)) outcome = "lost";
-        else if (/attack: no_ammo/.test(line)) outcome = "no_ammo";
-        else if (/attack: died/.test(line)) outcome = "died";
-      },
-      error: (line) => record(`  hunt ERROR ${line}`),
-    });
+    // 306: the assault runs in PROGRESS_MS slices; a slice that does not close on
+    // the foe by >1.5 m, or that cannot plan, switches the target.
+    const targetUntil = clock() + doctrine.executors.hunt.perTargetMs;
+    while (targetMs < doctrine.executors.hunt.perTargetMs && clock() < targetUntil && clock() < deadline) {
+      const before = distToFoe(tgt.id);
+      const sliceMs = Math.max(1_000, Math.min(PROGRESS_MS, targetUntil - clock(), deadline - clock()));
+      const sliceStart = clock();
+      noPlan = undefined;
+      code = await runBrain(session, policyOrder(policy, "assault", { target: tgt.id }), {
+        timeoutMs: sliceMs,
+        doctrine,
+        policy,
+        enemies,
+        claim: false,
+        onTick: abortTick,
+        log: (line) => {
+          record(`  hunt ${line}`);
+          // The ladder line is the evidence: goals=<id>@<priority> shows the facts.
+          if (/attack: fire/.test(line)) { shots += 1; targetShots += 1; }
+          if (/attack: dead/.test(line)) outcome = "dead";
+          else if (/attack: lost/.test(line)) outcome = "lost";
+          else if (/attack: no_ammo/.test(line)) outcome = "no_ammo";
+          else if (/attack: died/.test(line)) outcome = "died";
+          else if (/attack: pursue noprogress/.test(line)) outcome = "noprogress";
+          const m = /no plan: ([a-z-]+)/.exec(line);
+          if (m) noPlan = m[1]!;
+        },
+        error: (line) => record(`  hunt ERROR ${line}`),
+      });
+      targetMs += Math.max(1, clock() - sliceStart);
+      if (world.healthOf(tgt.id)?.dead === true) { outcome = "dead"; break; }
+      if (noPlan !== undefined) {
+        blacklist.set(tgt.id, clock() + BLACKLIST_MS);
+        record(`HUNT switch id=${tgt.id} why=no-plan:${noPlan}`);
+        break;
+      }
+      if (outcome === "noprogress") {
+        blacklist.set(tgt.id, clock() + BLACKLIST_MS);
+        record(`HUNT switch id=${tgt.id} why=no-progress (pursuit)`);
+        break;
+      }
+      const after = distToFoe(tgt.id);
+      if (before === undefined || after === undefined || after <= before - 1.5) continue;
+      blacklist.set(tgt.id, clock() + BLACKLIST_MS);
+      record(`HUNT switch id=${tgt.id} why=no-progress d=${before.toFixed(1)}->${after.toFixed(1)}`);
+      break;
+    }
     if (world.healthOf(tgt.id)?.dead === true) { kills += 1; outcome = "dead"; }
     record(`HUNT result id=${tgt.id} outcome=${outcome} shots=${targetShots} kills=${kills} code=${code}`);
     if (outcome === "died" || world.healthOf(selfId)?.dead === true) {
