@@ -917,6 +917,10 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
     }
     const me = world.self();
     if (!me) return { ok: false, code: 1, why: "lost-self" };
+    // 305: the heal branch below reads these, so they must be declared first (the
+    // TDZ bug that threw `Cannot access 'enemies' before initialization`).
+    const selfTeam = world.teamOf?.(me.id);
+    const enemies = enemiesFor(me.id, opts?.operatorId);
     // The 108 cycle: heal at <= 50 hp, reload at 0 ammo, then engage. A dry
     // hunt that cannot reload ends no-ammo; a failed heal does not end it.
     if ((world.health()?.hp ?? 0) <= 50) {
@@ -948,8 +952,6 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
         return { ok: false, code: 1, why: "no-ammo" };
       }
     }
-    const selfTeam = world.teamOf?.(me.id);
-    const enemies = enemiesFor(me.id, opts?.operatorId);
     if (!huntTeamLogged) {
       huntTeamLogged = true;
       const ids = [...world.playerIds()];

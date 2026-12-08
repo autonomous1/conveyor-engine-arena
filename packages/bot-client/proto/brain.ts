@@ -1015,16 +1015,21 @@ function planToPoint(
  * Shoot a named pawn until its health frame says dead, it disappears, the bot
  * runs out of ammo or dies, or the deadline passes.
  * @post Returns 0 on dead, 2 on refused/lost/no_ammo/died/no_dag/retreat, 3 on
- *       timeout; no shot whose eye-to-target corridor contains a player. The
- *       retreat plans one cover/away point and holds when none plans.
+ *       timeout; no shot whose eye-to-target corridor contains a friend or the
+ *       operator. The retreat plans one cover/away point and holds when none plans.
  */
 export async function runAttack(session: BotSession, targetId: number, opts: BrainOptions = {}): Promise<number> {
   const clock = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
   const self = session.world.self();
   if (!self) return 2;
-  if (targetId === self.id || session.world.playerIds().has(targetId)) {
-    log("attack: refused");
+  // 305: the no-fire set is the self and the operator only. The old
+  // `playerIds().has(targetId)` guard refused every roster pawn — the bot foes
+  // included — because the host's `players` frame is the whole roster, not the
+  // humans (304 finding). A friend is kept out by the enemies set / the
+  // `assault: not-a-hostile` guard, not by this backstop.
+  if (targetId === self.id || (opts.operatorId !== undefined && targetId === opts.operatorId)) {
+    log(`attack: refused why=${targetId === self.id ? "self" : "operator"}`);
     return 2;
   }
   if (!session.world.others().some((pawn) => pawn.id === targetId)) {
@@ -1374,10 +1379,22 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
         if (now >= nextFire) {
           attackLine("fire", 1, range, los);
-          const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
+          // 305: a foe is the legal target, not a corridor blocker. Block on the
+          // operator and the friends — a roster pawn that is not a declared
+          // hostile (with no enemies set, any roster pawn, the old behavior).
+          const selfTeam = session.world.teamOf(self.id);
+          const blocksShot = (pawn: { id: number }): boolean => {
+            if (pawn.id === self.id || pawn.id === targetId) return false;
+            if (opts.operatorId !== undefined && pawn.id === opts.operatorId) return true;
+            if (!session.world.playerIds().has(pawn.id)) return false;
+            if (selfTeam !== undefined && session.world.teamOf(pawn.id) === selfTeam) return true;
+            return opts.enemies === undefined ? true : !opts.enemies.has(pawn.id);
+          };
+          const blocker = session.world.others().find((pawn) => blocksShot(pawn)
             && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
-          if (player) {
-            log(`attack: friendly_blocked id=${player.id}`);
+          if (blocker) {
+            const why = blocker.id === opts.operatorId ? "operator" : selfTeam !== undefined && session.world.teamOf(blocker.id) === selfTeam ? "friend" : "not-hostile";
+            log(`attack: friendly_blocked id=${blocker.id} why=${why}`);
           } else {
             nextFire = now + 250;
             session.input.fire(aimYaw, pitch);
@@ -2686,6 +2703,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       log,
       error,
       doctrine: D,
+      operatorId: opts.operatorId,
       onTick: () => {
         opts.onTick?.();
         // A brain replan supersedes this fight; the throw unwinds the attack.
