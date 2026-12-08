@@ -467,6 +467,21 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   let brainPath = "(startup)";
   // A brain upload may preempt a running task only with `force`.
   let preempted: { id: string; name: string } | undefined;
+  /**
+   * 302: the self's team and the roster's foes. A pawn with an unknown team is
+   * neither a friend nor a foe (an NPC); the operator is never a foe.
+   */
+  const enemiesFor = (selfId: number, operatorId?: number): Set<number> | undefined => {
+    const team = world.teamOf?.(selfId);
+    if (team === undefined) return undefined;
+    const foes = new Set<number>();
+    for (const id of world.playerIds()) {
+      if (id === selfId || id === operatorId) continue;
+      const other = world.teamOf?.(id);
+      if (other !== undefined && other !== team) foes.add(id);
+    }
+    return foes.size > 0 ? foes : undefined;
+  };
   const BRAIN_MAX_BYTES = 64 * 1024;
   /** Resolve a brain under `brains/`, validate it, and swap; the old brain stays on failure. */
   const brainUpload = (a: Record<string, unknown>): CommandResult => {
@@ -892,6 +907,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
   let reloads = 0;
   let heals = 0;
   let sawTarget = false;
+  let huntTeamLogged = false;
   record(`HUNT start minutes=${minutes} weapon=laser ammo=${world.ammo()} hp=${world.healthOf(selfId)?.hp ?? null}`);
   while (clock() < deadline) {
     if (world.healthOf(selfId)?.dead === true) {
@@ -915,6 +931,7 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
         timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
         doctrine,
         policy,
+        enemies,
         claim: opts?.claim, operatorId: opts?.operatorId,
         onTick: abortTick,
         log: (line) => record(`  heal ${line}`),
@@ -931,15 +948,31 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
         return { ok: false, code: 1, why: "no-ammo" };
       }
     }
+    const selfTeam = world.teamOf?.(me.id);
+    const enemies = enemiesFor(me.id, opts?.operatorId);
+    if (!huntTeamLogged) {
+      huntTeamLogged = true;
+      const ids = [...world.playerIds()];
+      const friends = ids.filter((id) => id !== me.id && world.teamOf?.(id) !== undefined && world.teamOf?.(id) === selfTeam);
+      const foes = ids.filter((id) => world.teamOf?.(id) !== undefined && world.teamOf?.(id) !== selfTeam);
+      record(`TEAM self=${selfTeam ?? "-"} friends=${friends.join(",") || "-"} foes=${foes.join(",") || "-"} npcs=neutral`);
+    }
     const npcs = world.others()
       .filter((p) => !players.has(p.id) && world.healthOf(p.id)?.dead !== true && (world.placeOf(p)?.id ?? "") === "outside")
       .map((p) => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) }))
       .sort((u, v) => u.d - v.d);
-    const nearest = npcs[0];
+    // 302: a foe in weapon range is preferred over an NPC; a friend is never a candidate.
+    // 302: a foe anywhere (the teams spawn in adjacent halls), not only outside.
+    const foesNear = world.others()
+      .filter((p) => enemies?.has(p.id) === true && world.healthOf(p.id)?.dead !== true)
+      .map((p) => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) }))
+      .sort((u, v) => u.d - v.d);
+    const foeTarget = foesNear.find((row) => row.d <= doctrine.attack.fireMaxM);
+    const nearest = foeTarget ?? npcs[0];
     if (!nearest) { await sleep(1_000); continue; }
     const tgt = nearest.p;
     sawTarget = true;
-    record(`HUNT target id=${tgt.id} d=${nearest.d.toFixed(1)} place=outside`);
+    record(`HUNT target id=${tgt.id} d=${nearest.d.toFixed(1)} place=outside foe=${enemies?.has(tgt.id) === true ? 1 : 0}`);
     let outcome = "timeout";
     let targetShots = 0;
     // The hunt runs the GOAP ladder, not `runAttack` directly: `survive`,
@@ -950,6 +983,7 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
       timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
       doctrine,
       policy,
+      enemies,
       claim: false,
       onTick: abortTick,
       log: (line) => {
@@ -1872,7 +1906,7 @@ const projectileHandler = async (a: Record<string, unknown>): Promise<CommandRes
  * plan/executor path — no bespoke loop.
  * @post 0 met, 2 no plan, 3 timeout, 4 aborted.
  */
-const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory", operatorId?: number): Promise<CommandResult> => {
+const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory", operatorId?: number, enemies?: ReadonlySet<number>): Promise<CommandResult> => {
   let lastNoPlan: string | null = null;
   try {
     const code = await runBrain(session, { ...goal, priority: () => 100 }, {
@@ -1881,6 +1915,7 @@ const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory
       policy,
       claim,
       operatorId,
+      enemies,
       onTick: abortTick,
       log: (line) => {
         // The run log keeps the plan lines: the shell dispatch passes no onLine,
@@ -1950,7 +1985,7 @@ const surviveHandler = async (_a: Record<string, unknown>, opts?: DispatchOption
  * @why A posture needs a loop; the 198 `defend` goal releases once `defended`
  *      is live, so it cannot hold a spot.
  */
-const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult> => {
+const defendHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const minutes = Math.max(0.1, Math.min(10, Number(a.minutes ?? doctrine.executors.defend.minutes)));
   const radius = Math.max(4, Math.min(60, Number(a.radius ?? doctrine.executors.defend.radiusM)));
   const deadline = clock() + minutes * 60_000;
@@ -1985,6 +2020,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
         timeoutMs: Math.min(60_000, Math.max(5_000, deadline - clock())),
         doctrine,
         policy,
+        enemies: enemiesFor(selfId, opts?.operatorId),
         onTick: abortTick,
         log: (line) => record(`  defend ${line}`),
         error: (line) => record(`  defend ERROR ${line}`),
@@ -2011,7 +2047,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
 const assaultHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const pawnId = Number(a.pawnId);
   if (!Number.isInteger(pawnId) || pawnId <= 0) return { ok: false, code: 1, why: "bad-args" };
-  return runGoalTask(`assault ${pawnId}`, policyOrder(policy, "assault", { target: pawnId }), opts?.claim, opts?.operatorId);
+  return runGoalTask(`assault ${pawnId}`, policyOrder(policy, "assault", { target: pawnId }), opts?.claim, opts?.operatorId, enemiesFor(selfId, opts?.operatorId));
 };
 
 const regroupHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
