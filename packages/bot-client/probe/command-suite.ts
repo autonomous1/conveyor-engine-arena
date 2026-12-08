@@ -1232,6 +1232,14 @@ function parseShellLine(line: string, world: BotSession["world"], skipCombat = f
       return { kind: "dispatch", name: "reload", args: tokens[1] ? { crate: tokens[1] } : {} };
     case "hunt":
       return { kind: "dispatch", name: "hunt", args: { minutes: tokens[1] ? Number(tokens[1]) : 2, weapon: "laser" } };
+    case "brain": {
+      // 294: `brain <path> [--force]` uploads a resolved brain into the seat.
+      const path = tokens.slice(1).filter((t) => t !== "--force").join(" ").trim();
+      const force = tokens.includes("--force");
+      return path.length === 0
+        ? { kind: "error", name: "brain", why: "bad-args" }
+        : { kind: "dispatch", name: "brain", args: { path, force } };
+    }
     case "patrol": {
       const places = (tokens[1] ?? "").split(",").filter((place) => place.length > 0);
       return { kind: "dispatch", name: "patrol", args: { places, minutes: tokens[2] ? Number(tokens[2]) : 3 } };

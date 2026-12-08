@@ -22,9 +22,12 @@
 //   `rearm` is the reload cycle, not a `hasAmmo` plan; the host's timers and
 //   deadlines read the injected clock (`options.now`, default `Date.now`), never
 //   the wall clock directly (the engine's sleeps stay wall-clock).
+import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
+import { resolve as resolvePath, sep } from "node:path";
 import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
-import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, canonicalJson, policyOrder, resolveBrain, resolveBrainFile, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import { buildWorldState } from "../../../src/shared/bots/state.js";
@@ -43,7 +46,7 @@ const MAX_TEXT = 256;
 
 /** The twenty-one handler names. `status` and `abort` are host methods, not handlers. */
 export type CommandName = "arm" | "goto" | "stand" | "path" | "gotoAt" | "walk" | "reload" | "hunt" | "patrol" | "retrieve" | "getkey" | "projectile"
-  | "seekHealth" | "takeCover" | "returnFire" | "retreat" | "rearm" | "survive" | "defend" | "assault" | "regroup";
+  | "seekHealth" | "takeCover" | "returnFire" | "retreat" | "rearm" | "survive" | "defend" | "assault" | "regroup" | "brain";
 
 /**
  * Command Args type: the normalized arguments of each handler.
@@ -70,6 +73,7 @@ export type CommandArgs = {
   defend: { minutes?: number; radius?: number };
   assault: { pawnId: number };
   regroup: { place: string };
+  brain: { path: string; force?: boolean };
 };
 
 /**
@@ -174,6 +178,11 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
       const place = typeof a.place === "string" ? a.place : "";
       if (place.length === 0) return { error: "bad-args" };
       return { name: "regroup", place };
+    }
+    case "brain": {
+      const path = typeof a.path === "string" ? a.path : "";
+      if (path.length === 0) return { error: "bad-args" };
+      return { name: "brain", path, force: a.force === true };
     }
     case "goto": {
       const place = typeof a.place === "string" ? a.place : "";
@@ -447,9 +456,55 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   const log = options.log;
   // One brain per host: an explicit doctrine/policy (the CLI), else the file.
   const brainFile = resolveBrain(undefined, log);
-  const doctrine = options.doctrine ?? brainFile.doctrine ?? DEFAULT_DOCTRINE;
-  const policy = options.policy ?? brainFile.policy;
+  // 294: the brain can be swapped live (`brain {path}`); the handlers read the
+  // bindings at call time, so a reassignment reaches the next task.
+  let doctrine = options.doctrine ?? brainFile.doctrine ?? DEFAULT_DOCTRINE;
+  let policy = options.policy ?? brainFile.policy;
   if (!policy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
+  // The G1 identity: the canonical hash of the resolved brain (289).
+  let brainId = brainFile.id;
+  let brainHash = createHash("sha256").update(canonicalJson(brainFile)).digest("hex");
+  let brainPath = "(startup)";
+  // A brain upload may preempt a running task only with `force`.
+  let preempted: { id: string; name: string } | undefined;
+  const BRAIN_MAX_BYTES = 64 * 1024;
+  /** Resolve a brain under `brains/`, validate it, and swap; the old brain stays on failure. */
+  const brainUpload = (a: Record<string, unknown>): CommandResult => {
+    const rel = typeof a.path === "string" ? a.path : "";
+    const force = a.force === true;
+    if (!rel) return { ok: false, code: 1, why: "path-required" };
+    const cleaned = rel.replace(/\\/g, "/");
+    if (cleaned.split("/").includes("..")) return { ok: false, code: 1, why: "dotdot" };
+    // Accept `brains/x` (repo-relative) and `x` (brains-relative).
+    const under = cleaned.replace(/^\.?\//, "").replace(/^brains\//, "");
+    const root = resolvePath("brains");
+    const abs = resolvePath(root, under);
+    if (abs !== root && !abs.startsWith(root + sep)) return { ok: false, code: 1, why: "outside-brains" };
+    let size: number;
+    try {
+      const st = statSync(abs);
+      if (!st.isFile()) return { ok: false, code: 1, why: "not-a-file" };
+      size = st.size;
+    } catch {
+      return { ok: false, code: 1, why: "missing" };
+    }
+    if (size > BRAIN_MAX_BYTES) return { ok: false, code: 1, why: "too-large" };
+    if (preempted && !force) return { ok: false, code: 1, why: "busy" };
+    let next: ReturnType<typeof resolveBrainFile>;
+    try {
+      next = resolveBrainFile(abs);
+    } catch (err) {
+      return { ok: false, code: 1, why: `invalid:${err instanceof Error ? err.message : String(err)}` };
+    }
+    if (preempted) abortRequested = true;
+    doctrine = next.brain.doctrine;
+    policy = next.brain.policy ?? policy;
+    brainId = next.brain.id;
+    brainHash = next.hash;
+    brainPath = rel;
+    record(`BRAIN upload id=${brainId} hash=${brainHash} path=${rel} by=operator`);
+    return { ok: true, code: 0, data: { id: brainId, hash: brainHash, path: rel } };
+  };
   /** The moved bodies call `record(...)`; the host's sink is `log`. */
   const record = log;
   const world = session.world;
@@ -841,6 +896,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
   while (clock() < deadline) {
     if (world.healthOf(selfId)?.dead === true) {
       record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
       return { ok: false, code: 1, why: "died" };
     }
     const me = world.self();
@@ -871,6 +927,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
       reloads += 1;
       if (!(await reloadCycle(undefined, opts?.claim, opts?.operatorId)).ok) {
         record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
         return { ok: false, code: 1, why: "no-ammo" };
       }
     }
@@ -910,11 +967,13 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
     record(`HUNT result id=${tgt.id} outcome=${outcome} shots=${targetShots} kills=${kills} code=${code}`);
     if (outcome === "died" || world.healthOf(selfId)?.dead === true) {
       record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
       return { ok: false, code: 1, why: "died" };
     }
     await sleep(200);
   }
   record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
   if (!sawTarget) return { ok: false, code: 1, why: "no-target" };
   return { ok: true, code: 0, data: { minutes, kills, shots, reloads, heals, hp: world.healthOf(selfId)?.hp ?? null } };
 };
@@ -2005,14 +2064,17 @@ const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptio
   defend: defendHandler,
   assault: assaultHandler,
   regroup: regroupHandler,
+  brain: brainUpload,
 };
 
   async function dispatch(request: CommandRequest, opts: DispatchOptions = {}): Promise<CommandResult> {
     const parsed = parseCommand(request, doctrine);
     if ("error" in parsed) return { ok: false, code: 1, why: parsed.error };
-    if (busy) return { ok: false, code: 1, why: "busy" };
+    // 294: `brain` may preempt; the handler enforces `force` and aborts if given.
+    if (busy && parsed.name !== "brain") return { ok: false, code: 1, why: "busy" };
     const handler = HANDLERS[parsed.name];
     if (!handler) return { ok: false, code: 1, why: "unknown-task" };
+    preempted = busy ?? undefined;
     busy = { id: request.id ?? "", name: parsed.name };
     abortRequested = false;
     onLine = opts.onLine;
