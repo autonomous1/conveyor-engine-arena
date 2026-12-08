@@ -225,6 +225,7 @@ result — `tail -f` the run log for the loop.
 | `--goto-at x,y,z` | one ad-hoc point through `gotoAt` on the suite's own host |
 | `--tree src\|proto` | which client tree the probe loads; `--tree proto tree` is the self-check |
 | `--surface proto` | the command module (the only surface; `probe` is retired, 244) |
+| `--teams a,b` | the two-team match (the members/models/brains from both files; see §3) |
 
 `--shell` and `--goto-at` never build. `--test`/`--suite` spawn a host and
 therefore build by default; on an operator host use `--attach` (or `--no-build`
@@ -235,7 +236,122 @@ handler/usage failure (bad args, busy), `2` no plan (including the attack's
 refused/lost/no-ammo), `3` timeout, `4` auth/seat — those are the `code=` in a
 `SHELL result`.
 
-## 3. Rapid prototyping: `proto/` vs `src/`, and the loop
+## 3. Two-team match (the team JSONs)
+
+The lane's match mode opens the seats from the two team files, applies each
+member's model and brain, arms them, runs the 302 hunt (the friend/foe), and
+scores the objective. The team files are data; the loader validates them.
+
+### The team files
+
+`packages/bot-client/teams/team-a.json` and `team-b.json`:
+
+| field | meaning |
+|---|---|
+| `v` | schema version (1) |
+| `id` / `name` | the team id (matches the host pad's team) and a display name |
+| `spawn` | the pad/place the team starts on |
+| `friends` / `foes` | optional explicit team-id lists (default: the host roster's teams) |
+| `objective` | the match objective (e.g. `elimination`) |
+| `members[]` | `seat`, `name`, `model`, `brain` (`{path}` or `{role,risk}`) |
+
+The `model` must be one of the arena's `modelChoices`; the `brain` resolves
+through the 289 `extends` loader (`brains/*.json`).
+
+### The CLI (`--team` / `--seat`)
+
+`ce-bot connect --team <file> --seat <n>` (and `run --team … --seat …`) makes the
+seat's member supply the **model and the brain**; an explicit `--model`/`--brain`
+wins. `--seat` is the first seat read in the file (default 1; `--count` adds 1).
+The probe shell's `--team <file>` applies the same members to its seats, and
+`--teams a,b` (below) opens both teams at once. `ce-bot connect --team
+packages/bot-client/teams/team-a.json --seat 1 --dry-run` prints the resolved
+member and exits.
+
+```bash
+# one bot from a team member
+CE_TOKEN="$(cat ~/.config/ce-arena/qa-token.pem)" \
+  npm run bot -- connect --url ws://127.0.0.1:4173 --token-file ~/.config/ce-arena/qa-token.pem \
+    --team packages/bot-client/teams/team-a.json --seat 1
+```
+
+### Starting a two-team match
+
+Prerequisites: the operator's host (the **pads** define each seat's team — on the
+current arena that is 3 a-pads + 4 b-pads, the operator's pawn taking the fourth
+a slot; the roster is the truth, the team files only supply the members), the two
+team files, and the fork (`--tree proto`).
+
+```bash
+cd ~/dev/conveyor-engine-arena && export PATH=~/.nvm/versions/node/v24.0.2/bin:$PATH
+
+CE_TOKEN="$(cat ~/.config/ce-arena/qa-token.pem)" \
+  npm run probe -- --tree proto command-suite.ts \
+    --teams packages/bot-client/teams/team-a.json,packages/bot-client/teams/team-b.json \
+    --match-seats 7 --attach ws://127.0.0.1:4173 --label 304-match
+```
+
+- `--teams a,b` opens the seats from **both** files (the member order: team a's
+  members then team b's; the pads assign the teams). Each seat connects with its
+  member's model and brain (`SHELL member seat=… team=…`). `--match-seats <n>`
+  caps the seats (default: every member; 7 is the cap with the operator seated).
+  A seat whose file team differs from its pad is logged
+  `MATCH team-map seat=… file=… roster=…` — the roster wins the result rows.
+  A seat the prologue left in the other building is walked back
+  (`MATCH rally team=… strays=…`), each team forms at its **majority hall's** door,
+  and the march goes to two fixed lines (`MATCH lineup`): team a `-4.57,2.82`,
+  team b `8.56,2.87`, members spread 1.6 m along z — the outside-bounds centre is
+  occupied by the `centerpiece` prop and the line dissolves there. All seven are
+  halted at their slot (`MATCH march-done=7/7`), then the hunt runs; deaths are
+  latched (`MATCH deaths a=… b=…`) because the host revives a dead pawn.
+- `--match-min <n>` caps the match (default 2, min 0.5). The objective: the
+  elimination (a team's pawns all dead → the other team wins) or the timer
+  (a draw).
+- The match prints `MATCH start`, `MATCH prologue` (the armed counts), then the
+  hunt; it ends with `MATCH end winner=<team|draw> reason=<elimination|timer>
+  a=<alive>/<members> b=…` and the NDJSON `MATCH RESULT {…}` (below). No shell
+  prompt: the run exits when the match ends (`q` is not needed).
+- The shell variant (manual): `--shell --seats 7 --team team-a.json`, then
+  `team a arm` / `team b arm` / `team a hunt 2` / `team b hunt 2` / `q`.
+
+### The friend/foe (302)
+
+Each seat reads its team from the roster (`TEAM self=a friends=10,11,12
+foes=13,14,15 npcs=neutral`); the hunt prefers a foe within the weapon range
+(18 m) over an NPC, and the assault refuses an ordered player that is not in the
+enemies set (`assault: not-a-hostile`) — a friend is never targeted. The wander
+NPCs are neutral.
+
+### Reading the result
+
+The match writes the shell's run log (under `plan/dsh-tasks/logs/`) with the
+`MATCH RESULT` line:
+
+```json
+{"schema":"team-match-v1","winner":"a|b|draw","reason":"elimination|timer","minutes":2,"elapsedMs":…,
+ "teams":[{"team":"a","members":4,"alive":4,"killed":0},{"team":"b","members":3,"alive":3,"killed":0}]}
+```
+
+The seats' `HUNT end`/`MATCH` rows carry the per-seat kills; the team rows are
+the score. The rows follow the **host roster's** team per seat (logged
+`SHELL team-seat=` / `MATCH team-map`); the file order only supplies the
+members. Invalid cases: a member's model not in `modelChoices` (the connect
+fails; `SHELL seat <i> failed`), a brain that does not resolve (`SHELL team
+… why=…`), and a seat whose file team differs from its pad (the `MATCH team-map`
+line shows it; the roster's team is scored).
+
+### Troubleshooting
+
+| symptom | cause |
+|---|---|
+| `MATCH teams=… why=…` then the shell starts | a team file failed to load (bad JSON/`v`) |
+| `SHELL seat <i> failed why=SERVER_FULL` | the host has no free pawn (the operator is holding one) |
+| `SHELL seat <i> failed why=bad-model` | the member's model id is not in `modelChoices` |
+| `MATCH prologue … a_armed=0/4` | the arm found no weapon crate (the host's spawns are consumed) |
+| `MATCH end … reason=timer` with no kills | the 305 proto fires on foes (`runAttack` refuses only self+operator); a no-kill match is then a placement/pacing one (the teams never met, or died before the timer) |
+| `arm stuck: avoid id=pickup:…` | a crowded prologue: several seats converge on the same hall crate; stagger the arms or spread the crate picks (303) |
+
+## 4. Rapid prototyping: `proto/` vs `src/`, and the loop
 
 ### The two trees
 
@@ -299,7 +415,7 @@ The **bot-developer** writes `proto/`, `probe/`, the drivers under `tests/`, the
 the token, the runs, and the `src/` → `proto/` re-sync. The shared contract
 (`src/shared/**`) is read-only for both bot lanes.
 
-## 4. Brains: the JSON doctrine
+## 5. Brains: the JSON doctrine
 
 A run reads one brain file: `--brain <file>`, default
 `brains/soldier-default.json` (`npm run ce-bot -- run ... --brain ...`). The
