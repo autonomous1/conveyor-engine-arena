@@ -30,6 +30,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { connectBot, type BotSession } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
+import { loadTeam, memberAt, resolveMemberBrain, type TeamFile } from "../src/team-json.ts";
 import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type CommandResult, type SurfaceModule } from "./surface.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
 
@@ -66,6 +67,18 @@ let ATTACH = args.get("attach") ?? "";
 const PORT = Number(args.get("port") ?? 4175);
 /** `--seats n`: shell seats to open on one host (1..3). */
 const SEATS = Number(args.get("seats") ?? 1);
+/** `--team <file>`: the team JSON whose seat members supply each shell seat's model/brain. */
+const TEAM_PATH = args.get("team") ?? "";
+/** Load the team once for the shell (the file is data; the loader validates it). */
+function teamForShell(): TeamFile | undefined {
+  if (TEAM_PATH.length === 0) return undefined;
+  try {
+    return loadTeam(TEAM_PATH);
+  } catch (err) {
+    record(`SHELL team=${TEAM_PATH} why=${err instanceof Error ? err.message : String(err)}`);
+    return undefined;
+  }
+}
 const PASSES = Number(args.get("passes") ?? 3);
 /** Wall-clock cap for a suite (a full fresh-host run is ~15 min; a stall must not burn hours). */
 const MAX_MIN = Number(args.get("max-min") ?? 16);
@@ -1385,7 +1398,12 @@ async function main(): Promise<void> {
     } else {
       record(`HOST attach url=${URL} owner=operator (suite does not spawn or kill it)`);
     }
-    record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS} surface=${SURFACE_NAME} tree=${tree}`);
+    const TEAM = teamForShell();
+    if (TEAM_PATH.length > 0 && TEAM === undefined) {
+      await finish("bad-team", 2);
+      return;
+    }
+    record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS} surface=${SURFACE_NAME} tree=${tree}${TEAM ? ` team=${TEAM.id}` : ""}`);
     if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
     type Seat = { index: number; session: BotSession; cmdHost: CommandHost; world: BotSession["world"]; name: string; closed: boolean; wish: { x: number; z: number; yaw: number } };
     const seats = new Map<number, Seat>();
@@ -1534,11 +1552,18 @@ async function main(): Promise<void> {
     };
     for (let i = 1; i <= SEATS; i += 1) {
       try {
+        const member = TEAM === undefined ? undefined : memberAt(TEAM, i);
+        if (TEAM !== undefined && member === undefined) {
+          record(`SHELL seat ${i} skipped why=no-team-member`);
+          continue;
+        }
+        const memberBrain = member === undefined ? undefined : resolveMemberBrain(member);
         const session = await connectBot({
           url: URL,
           token: TOKEN,
-          name: `${NAME}-${i}`,
+          name: member?.name ?? `${NAME}-${i}`,
           role: "qa",
+          ...(member ? { model: member.model } : {}),
           openSocket: trackSocket,
           onLog: (line) => {
             record(`[conn] seat=${i} ${line}`);
@@ -1563,14 +1588,19 @@ async function main(): Promise<void> {
         if (!me || !world.sceneGraph()) throw new Error("no self or scene graph");
         const cmdHost = selectedSurface!.createCommandHost({
           session,
+          ...(memberBrain ? { doctrine: memberBrain.doctrine } : {}),
+          ...(memberBrain?.policy ? { policy: memberBrain.policy } : {}),
           log: (line) => {
             recordFile(`  shell[${i}] ${line}`);
             const m = /attack: ([a-z-]+)/.exec(line);
             if (m) seatPhase.set(i, m[1]!);
           },
         });
-        seats.set(i, { index: i, session, cmdHost, world, name: `${NAME}-${i}`, closed: false, wish });
+        seats.set(i, { index: i, session, cmdHost, world, name: member?.name ?? `${NAME}-${i}`, closed: false, wish });
         record(`SHELL seat ${i} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
+        if (member !== undefined) {
+          record(`SHELL member seat=${i} name=${member.name} model=${member.model} brain=${member.brain.path !== undefined ? member.brain.path : `role:${String(member.brain.role)}`} team=${TEAM!.id}`);
+        }
       } catch (err) {
         record(`SHELL seat ${i} failed why=${err instanceof Error ? err.message : String(err)}`);
       }

@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "b",
+  "name": "Bravo",
+  "spawn": "b",
+  "friends": ["b"],
+  "foes": ["a"],
+  "objective": { "kind": "eliminate" },
+  "members": [
+    { "seat": 5, "name": "bravo-1", "model": "combat-bot-tan", "brain": { "path": "brains/soldier-default.json" } },
+    { "seat": 6, "name": "bravo-2", "model": "combat-bot-tan", "brain": { "path": "brains/soldier-default.json" } },
+    { "seat": 7, "name": "bravo-3", "model": "combat-bot-tan", "brain": { "path": "brains/soldier-default.json" } },
+    { "seat": 8, "name": "bravo-4", "model": "combat-bot-tan", "brain": { "role": "soldier", "risk": "medium" } }
+  ]
+}
