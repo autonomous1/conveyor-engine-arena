@@ -29,7 +29,7 @@
  * engine seed is fixed) are documented in brains/README.md.
  */
 import { createServer } from "node:http";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { memoryPair } from "conveyor-engine-transport-ws";
@@ -86,6 +86,17 @@ export function deriveBotCounters(lines) {
     if (elapsed) huntElapsedS = Number(elapsed[1]);
   }
   return { stuck, noPlan, doorFails, planMs, shots, firstKillT, huntElapsedS };
+}
+
+/** The arm's genome: the incumbent's values, the champion's genome, or the probe regime. */
+export function armGenome(arm, start, champion) {
+  if (arm === "incumbent") return { ...start };
+  if (arm === "champion") return { ...champion };
+  if (arm === "retreat-threats-99") {
+    // The 298 probe's setting: no retreat at 2 threats, and the wider fire band.
+    return { ...start, "doctrine.attack.retreatThreats": 99, "doctrine.attack.fireMaxM": 40 };
+  }
+  throw new Error(`unknown arm ${arm}`);
 }
 
 /** A `no-self`/`not-armed`/`no-ammo`/`error` result is invalid; a death is not. */
@@ -366,6 +377,8 @@ async function main() {
   const SEEDS_RAW = arg("seeds");
   const HALVING = argv.includes("--halving");
   const CAMPAIGN = argv.includes("--campaign");
+  const CHAMPION_ONLY = argv.includes("--champion-only");
+  const ARMS_RAW = arg("arms");
   const mode = SCREEN ? "screen" : "match";
 
   if (SEED_RAW === undefined || SEED_RAW === "") {
@@ -435,6 +448,72 @@ async function main() {
     process.exit(0);
   }
 
+  // ---- the 8-seed campaign: the arms on one fixed, paired seed list --------
+  if (ARMS_RAW !== undefined) {
+    const arms = ARMS_RAW.split(",").map((part) => part.trim()).filter(Boolean);
+    const championPath = arg("champion") ?? `${LOG_DIR}/300-champion.json`;
+    const champion = JSON.parse(readFileSync(championPath, "utf8"));
+    const startGenome = {};
+    for (const gene of GENE_SPECS) startGenome[gene.path] = getGene(BASE, gene.path);
+    const applyGenome = (genome) => {
+      let brain = BASE;
+      for (const gene of GENE_SPECS) {
+        const value = genome[gene.path];
+        if (value !== undefined) brain = setGene(brain, gene.path, value);
+      }
+      return brain;
+    };
+    const evalBrain = async (brain, seeds, tag, genomeTag) => {
+      const rows = [];
+      for (const seed of seeds) {
+        const r = await match(brain, `${tag}-${seed}`, SECONDS, PRELOAD_CRATE, seed);
+        const row = buildMatchRow({
+          brain: brain.id,
+          resolvedHash: hashOf(brain),
+          genome: genomeTag,
+          seed,
+          durationS: SECONDS,
+          mode,
+          opponents: "npc-hunt",
+          matchId: `${STAMP}-${tag}-${seed}`,
+          self: r.self,
+          result: r,
+          telemetry: r.telemetry,
+          counters: r.counters,
+          huntStart: r.huntStart,
+        });
+        record(row);
+        rows.push(row);
+      }
+      return rows;
+    };
+    // The probe regime is a setting outside the search's gene bounds, so it is
+    // applied directly instead of through setGene (which enforces the bounds).
+    const brainFor = (arm) => {
+      if (arm === "retreat-threats-99") {
+        const brain = structuredClone(applyGenome(startGenome));
+        brain.doctrine.attack.retreatThreats = 99;
+        brain.doctrine.attack.fireMaxM = 40;
+        return brain;
+      }
+      return applyGenome(armGenome(arm, startGenome, champion));
+    };
+    console.log(`GA arms seeds=${SEEDS.join(",")} arms=${arms.join(",")} champion=${championPath} genes=${GENE_SPECS.length}`);
+    const tagged = [];
+    for (const arm of arms) {
+      const rows = await evalBrain(brainFor(arm), SEEDS, `arm-${arm}`, arm === "incumbent" ? {} : { [arm]: 1 });
+      tagged.push(...rows);
+    }
+    const ranked = rankCampaign(tagged);
+    console.log(`GA arms ranking rows=${tagged.length}`);
+    console.log(rankingTable(ranked));
+    for (const row of ranked) {
+      if (row.candidate === "baseline") continue;
+      console.log(`GA arm candidate=${row.candidate} valid=${row.valid} robust=${row.robust === null ? "-" : row.robust.toFixed(2)} delta=${row.delta === null ? "-" : row.delta.toFixed(2)} ci=[${row.ci.lo === null ? "-" : row.ci.lo.toFixed(2)}, ${row.ci.hi === null ? "-" : row.ci.hi.toFixed(2)}] promote=${row.promote}`);
+    }
+    process.exit(0);
+  }
+
   // ---- the G2 search: a (μ+λ) ES over the bounded gene set ----------------
   if (CAMPAIGN) {
     const cfg = JSON.parse(readFileSync("brains/brain-search.json", "utf8"));
@@ -448,6 +527,7 @@ async function main() {
       : CONFIRM_RAW.split(",").map((part) => Number(part.trim())).filter((value) => Number.isFinite(value));
     const startGenome = {};
     for (const gene of GENE_SPECS) startGenome[gene.path] = getGene(BASE, gene.path);
+    const championPath = arg("champion-out") ?? `${LOG_DIR}/300-champion.json`;
     const applyGenome = (genome) => {
       let brain = BASE;
       for (const gene of GENE_SPECS) {
@@ -496,6 +576,13 @@ async function main() {
       onGeneration: (row) => console.log(`GA gen=${row.generation} best=${row.best.toFixed(2)} mean=${row.mean === null ? "-" : row.mean.toFixed(2)} sigma=${row.sigma.toFixed(3)} evals=${row.evaluations}`),
     });
     for (const [cell, row] of [...result.archive].sort()) console.log(`GA archive cell=${cell} score=${row.score.toFixed(2)}`);
+    // The champion must survive the run: print it and persist the genome.
+    const championJson = canonicalJson(result.incumbent.genome);
+    mkdirSync(LOG_DIR, { recursive: true });
+    writeFileSync(championPath, `${championJson}\n`);
+    console.log(`GA champion genome=${championJson}`);
+    console.log(`GA champion file=${championPath} robust=${result.incumbent.score.toFixed(2)}`);
+    if (CHAMPION_ONLY) process.exit(0);
     const championRows = await evalSeeds(result.incumbent.genome, CONFIRM, "confirm-champion");
     const baseRows = await evalSeeds(startGenome, CONFIRM, "confirm-base");
     const ranked = rankCampaign([
