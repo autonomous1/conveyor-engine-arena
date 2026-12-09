@@ -997,7 +997,10 @@ export function observeCombat(
       weapon: (session.world.weapon() ?? "").length > 0,
       ammo: session.world.ammo() > 0,
       healthCrate: healthCrates.length > 0,
-      inCover: false,
+      // 312: the cover fact was hardcoded false, so the JSON `cover` goal could
+      // never be satisfied. Compute it: within 0.8 m of the cover point AND the
+      // threat's sight line is broken.
+      inCover: !!(cover && self && threat && !targetLos && Math.hypot(self.x - cover.x, self.z - cover.z) <= 0.8),
     },
     healthCrates,
     ammoCrates,

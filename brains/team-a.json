@@ -29,5 +29,13 @@
       "teamQueueM": 1.6,
       "teamSpreadM": 0.9
     }
+  },
+  "policy": {
+    "params": {
+      "coverFire": 1,
+      "burstMs": 1600,
+      "peekOutM": 1.2,
+      "coverHoldMs": 500
+    }
   }
 }

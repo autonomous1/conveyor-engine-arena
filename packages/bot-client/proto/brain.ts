@@ -1271,6 +1271,23 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
   let coverHold: { x: number; z: number; broken: boolean | undefined } | undefined;
   let tick = 0;
+  // 312: the cover-fire cycle — HOLD behind the nearest cover, PEEK out, BURST,
+  // return. The knobs are policy params (the brain JSON), no new doctrine key.
+  const coverFire = (opts.policy?.params.coverFire ?? 0) > 0;
+  const burstMs = opts.policy?.params.burstMs ?? 700;
+  const peekOutM = opts.policy?.params.peekOutM ?? 1.2;
+  const coverHoldMs = opts.policy?.params.coverHoldMs ?? 1500;
+  let coverPhase: "hold" | "peek" | "burst" = "hold";
+  let coverPoint: { x: number; y: number; z: number } | undefined;
+  let coverAt = 0;
+  let peekPoint: { x: number; z: number } | undefined;
+  let burstAt = 0;
+  let burstShots = 0;
+  // 312 tuning: cover is a reaction to being shot at, not a default posture —
+  // an unhit seat fires from position (the 300 s draw had 3 peeks / 5 bursts).
+  let lastHp: number | undefined;
+  let hurtAt = 0;
+  let nextCoverLog = 0;
   const seen: Array<{ x: number; z: number; at: number }> = [];
   let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
@@ -1306,6 +1323,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       return 2;
     }
     const health = session.world.health();
+    if (health !== undefined && lastHp !== undefined && health.hp < lastHp) hurtAt = now;
+    lastHp = health?.hp;
+    const underFire = now - hurtAt < 1_500;
     const eye = { x: me.x, y: me.y + session.world.pawnHeight * 0.8, z: me.z };
     const targetPoint = { x: target.x, y: target.y + session.world.pawnHeight * 0.75, z: target.z };
     const dx = targetPoint.x - eye.x;
@@ -1467,6 +1487,87 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           if (blocked) log(`attack: standoff wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${back.toFixed(2)}${side !== 0 ? ` slide=${(back + side).toFixed(2)}` : " hold"}`);
         }
       } else {
+        // 312: cover fire — walk to cover, hold, peek toward the target, burst.
+        // Only while under fire: an unhit seat keeps firing from position.
+        if (coverFire && !underFire && coverPhase !== "burst") {
+          coverPhase = "burst";
+          burstAt = now;
+          burstShots = 0;
+        }
+        if (coverFire && underFire && coverPhase !== "burst") {
+          // Pick once per cycle; the 5 s refresh reset the hold timer before it
+          // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
+          // re-picked after a burst (coverPoint cleared below) or a lost target.
+          if (coverPoint === undefined) {
+            const point = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic: shutDoorBoxes(session) });
+            if (point) {
+              coverPoint = { x: point.x, y: point.y, z: point.z };
+              coverAt = now;
+              coverPhase = "hold";
+              peekPoint = undefined;
+            }
+          }
+          if (coverPoint !== undefined) {
+            if (coverPhase === "hold") {
+              const dCover = Math.hypot(me.x - coverPoint.x, me.z - coverPoint.z);
+              // The cover point is behind a wall; 1.2 m is the closest the capsule
+              // reliably gets (0.7 m made the approach never finish).
+              if (dCover > 1.2) {
+                const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
+                session.input.sendInput({ ...moveIntent(yawC, 1, 0), yaw: yawC });
+                if (now >= nextCoverLog) {
+                  nextCoverLog = now + 500;
+                  log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
+                }
+                await delay(50);
+                continue;
+              }
+              if (now - coverAt < coverHoldMs) {
+                session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+                if (now >= nextCoverLog) {
+                  nextCoverLog = now + 500;
+                  log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0`);
+                }
+                await delay(50);
+                continue;
+              }
+              const pdx = target.x - coverPoint.x;
+              const pdz = target.z - coverPoint.z;
+              const plen = Math.hypot(pdx, pdz) || 1;
+              peekPoint = { x: coverPoint.x + (pdx / plen) * peekOutM, z: coverPoint.z + (pdz / plen) * peekOutM };
+              coverPhase = "peek";
+              log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
+            }
+            if (coverPhase === "peek") {
+              const p = peekPoint ?? { x: coverPoint.x, z: coverPoint.z };
+              const dPeek = Math.hypot(me.x - p.x, me.z - p.z);
+              const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint);
+              if (dPeek > 0.5 && !losPeek) {
+                const yawP = Math.atan2(p.x - me.x, p.z - me.z);
+                session.input.sendInput({ ...moveIntent(yawP, 1, 0), yaw: yawP });
+                await delay(50);
+                continue;
+              }
+              coverPhase = "burst";
+              burstAt = now;
+              burstShots = 0;
+              log(`attack: burst range=${range.toFixed(1)} los=${losPeek ? 1 : 0}`);
+            }
+          }
+        }
+        if (coverFire && coverPhase === "burst" && now - burstAt > burstMs) {
+          if (underFire) {
+            // Stay on the same cover point — re-picking per cycle added travel.
+            coverPhase = "hold";
+            coverAt = now;
+            peekPoint = undefined;
+            log(`attack: burst done shots=${burstShots}`);
+          } else {
+            burstAt = now;
+            burstShots = 0;
+          }
+          continue;
+        }
         // 280: a fire frame carries no movement, and the host keeps applying the
         // last input, so the previous pursue/standoff wish would keep walking the
         // pawn into the wall while it fires. Zero it for the whole fire band.
@@ -1491,6 +1592,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
             log(`attack: friendly_blocked id=${blocker.id} why=${why}`);
           } else {
             nextFire = now + 250;
+            burstShots += 1;
             session.input.fire(aimYaw, pitch);
             log(`attack: fire range=${range.toFixed(1)} los=${los ? "yes" : "no"} yaw=${aimYaw.toFixed(2)}`);
           }
@@ -1864,11 +1966,24 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   };
 
   const beginGoTo = (id: string, place: string, pose: Pose): Running | undefined => {
-    const walked = walkToPlace(place, pose);
+    let walked = walkToPlace(place, pose);
     if (!walked) return undefined;
     let phase: "walk" | "use" = "walk";
     let use: UseState | undefined;
-    const follow = makeFollow(walked);
+    let follow = makeFollow(walked);
+    // 314: the walk stall — a plain goTo had no recovery, so a wall corner made the
+    // GOAP re-plan the same route (313-arm/312-cover: 0/7 staged, seats on the hall
+    // corners). Same path/net window as the door approach, then a de-wedge / re-plan.
+    const WALK_STALL_MS = 6_000;
+    const walkSamples: Array<{ x: number; z: number; at: number }> = [];
+    let walkReroutes = 0;
+    let dewedge: { x: number; z: number } | undefined;
+    let dewedgeTicks = 0;
+    // 315: bot-bot contact arbitration. Two seats converging on one door both
+    // pushed, oscillated and `stuck` (the operator's replan hypothesis). The higher
+    // id yields for ~0.4 s (a rule both pawns can compute), the lower proceeds.
+    let yieldUntil = 0;
+    let yieldLogged = false;
     // 267: the threading corridor for the walk's open door; drives the wish
     // inside the aperture instead of the follower's 1.2 m pure pursuit.
     let thread = walked.thread ? createDoorThread(walked.thread) : undefined;
@@ -1897,6 +2012,67 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (phase === "walk" && !walked.doorId && here() === place) {
           releaseDoor();
           return "done";
+        }
+        if (dewedge !== undefined && dewedgeTicks > 0) {
+          dewedgeTicks -= 1;
+          const yawD = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
+          send({ ...moveIntent(yawD, 1, 0), yaw: yawD });
+          if (Math.hypot(dewedge.x - current.x, dewedge.z - current.z) < 0.4) dewedge = undefined;
+          return "running";
+        }
+        if (phase === "walk" && thread === undefined) {
+          // 315: contact arbitration — a teammate inside the capsule is a squeeze;
+          // the higher id gives way (a lateral step) for 0.4 s.
+          {
+            const selfP = session.world.self();
+            const near = selfP === undefined ? undefined : session.world.others()
+              .filter((p) => p.id !== selfP.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.2)
+              .sort((l, r) => l.id - r.id)[0];
+            if (selfP !== undefined && near !== undefined) {
+              if (selfP.id > near.id) {
+                if (yieldUntil < now) yieldUntil = now + 600;
+                // Sidestep to the right of the bearing (stepping straight away can
+                // press into a wall behind); the lower id proceeds.
+                const bx = near.x - current.x;
+                const bz = near.z - current.z;
+                const yawR = Math.atan2(bz, -bx);
+                send({ ...moveIntent(yawR, 1, 0), yaw: yawR });
+                if (!yieldLogged) {
+                  yieldLogged = true;
+                  log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=1`);
+                }
+                return "running";
+              }
+              if (!yieldLogged) {
+                yieldLogged = true;
+                log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=0`);
+              }
+            } else {
+              yieldLogged = false;
+            }
+          }
+          walkSamples.push({ x: current.x, z: current.z, at: now });
+          while (walkSamples.length > 2 && now - walkSamples[0]!.at > 7_000) walkSamples.shift();
+          if (walkReroutes < 3 && pursuitStalled(walkSamples, now, WALK_STALL_MS, 3, 0.5)) {
+            walkReroutes += 1;
+            walkSamples.length = 0;
+            const firstW = { x: current.x, z: current.z };
+            const g = walked.grid;
+            const cell = nearestFreeCell(g, current.x, current.z, 1.5, current.y);
+            log(`WALK noprogress at=${current.x.toFixed(2)},${current.z.toFixed(2)} reroute=${cell ? "dewedge" : "replan"}`);
+            if (cell) {
+              dewedge = { x: cell.x, z: cell.z };
+              dewedgeTicks = 15;
+              return "running";
+            }
+            const rewalked = walkToPlace(place, current);
+            if (rewalked) {
+              walked = rewalked;
+              follow = makeFollow(rewalked);
+              thread = rewalked.thread ? createDoorThread(rewalked.thread) : undefined;
+            }
+            return "running";
+          }
         }
         if (phase === "use" && walked.doorId && use) {
           this.moving = false;
@@ -2042,6 +2218,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
           }
           return "done";
+        }
+        // 315: the stand approach arbitrates too — two seats heading to adjacent
+        // slots met head-on and circled (team b). The higher id sidesteps right.
+        {
+          const selfC = session.world.self();
+          const nearC = selfC === undefined ? undefined : session.world.others()
+            .filter((p) => p.id !== selfC.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.2)
+            .sort((l, r) => l.id - r.id)[0];
+          if (selfC !== undefined && nearC !== undefined && selfC.id > nearC.id) {
+            const bx = nearC.x - current.x;
+            const bz = nearC.z - current.z;
+            const yawR = Math.atan2(bz, -bx);
+            send({ ...moveIntent(yawR, 1, 0), yaw: yawR });
+            return "running";
+          }
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
@@ -2835,6 +3026,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       log,
       error,
       doctrine: D,
+      // 312: the cover-fire knobs live in the policy params — carry it through.
+      policy: opts.policy,
       operatorId: opts.operatorId,
       onTick: () => {
         opts.onTick?.();
