@@ -488,8 +488,8 @@
        transform="rotate(-90)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-34.387363"
-       x="-273.50525"
+       y="-38.45974"
+       x="-270.90411"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1"
@@ -518,8 +518,8 @@
        data-model="szukalski-centerpiece" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-24.019474"
-       x="-273.50525"
+       y="-26.007368"
+       x="-270.90411"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-2"
@@ -528,8 +528,8 @@
        transform="rotate(-90)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-30.9314"
-       x="-273.50525"
+       y="-31.486723"
+       x="-270.90411"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-7"
@@ -538,8 +538,8 @@
        transform="rotate(-90)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-27.475437"
-       x="-273.50525"
+       y="-28.747046"
+       x="-270.90411"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-0"
@@ -548,7 +548,7 @@
        transform="rotate(-90)" />
     <g
        id="g6493"
-       transform="rotate(90,-32.152888,262.81166)">
+       transform="rotate(90,-33.890991,269.4559)">
       <rect
          z="1"
          inkscape:label="model:key-1"
@@ -598,8 +598,8 @@
        transform="rotate(-90)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-327.30634"
-       x="-56.003738"
+       y="-329.72705"
+       x="-53.813267"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-20"
@@ -608,8 +608,8 @@
        transform="scale(-1)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-323.70148"
-       x="-56.003738"
+       y="-322.74271"
+       x="-53.813267"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-2-2"
@@ -618,8 +618,8 @@
        transform="scale(-1)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-316.49176"
-       x="-56.003738"
+       y="-317.24078"
+       x="-53.813267"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-7-3"
@@ -628,8 +628,8 @@
        transform="scale(-1)" />
     <rect
        inkscape:label="model:alien-weapon-enh"
-       y="-320.09662"
-       x="-56.003738"
+       y="-319.99173"
+       x="-53.813267"
        height="0.68981802"
        width="1.2512332"
        id="alien-weapon-1-0-7"
@@ -638,7 +638,7 @@
        transform="scale(-1)" />
     <g
        id="g6487"
-       transform="rotate(90,51.870683,331.26043)">
+       transform="rotate(90,57.265771,332.92656)">
       <rect
          transform="rotate(-90)"
          z="1"
@@ -729,8 +729,8 @@
        id="cover-crate-2-1-93"
        width="0.51800001"
        height="0.48700002"
-       x="-34.285152"
-       y="271.35837"
+       x="-36.13147"
+       y="280.94232"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
@@ -769,120 +769,120 @@
        id="cover-crate-2-1-5-7"
        width="0.51800001"
        height="0.48700005"
-       x="-30.886997"
-       y="271.36652"
+       x="-28.598591"
+       y="272.88962"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-4"
        width="0.51800001"
        height="0.48700005"
-       x="-27.430216"
-       y="271.38159"
+       x="-36.058273"
+       y="260.78546"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-43"
        width="0.51800001"
        height="0.48700005"
-       x="-24.003624"
-       y="271.38159"
+       x="-25.763819"
+       y="272.88962"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-0"
        width="0.51800001"
        height="0.48700005"
-       x="53.533699"
-       y="315.84271"
+       x="55.344334"
+       y="316.63544"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-78"
        width="0.51800001"
        height="0.48700005"
-       x="53.576572"
-       y="319.58432"
+       x="55.344334"
+       y="322.28842"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-6"
        width="0.51800001"
        height="0.48700005"
-       x="53.647537"
-       y="323.08765"
+       x="55.344334"
+       y="319.46191"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-8"
        width="0.51800001"
        height="0.48700005"
-       x="53.714794"
-       y="326.71951"
+       x="62.514553"
+       y="327.57803"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-84"
        width="0.51800001"
        height="0.48700005"
-       x="58.994473"
-       y="327.79562"
+       x="63.780685"
+       y="327.66684"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-3"
        width="0.51800001"
        height="0.48700005"
-       x="-36.645138"
-       y="259.60944"
+       x="-36.02879"
+       y="258.89447"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-1"
        width="0.51800001"
        height="0.48700005"
-       x="-36.714314"
-       y="264.86676"
+       x="-36.077068"
+       y="279.29245"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-49"
        width="0.51800001"
        height="0.48700005"
-       x="45.811661"
-       y="328.30038"
+       x="40.403027"
+       y="327.76379"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-2"
        width="0.51800001"
        height="0.48700005"
-       x="41.5228"
-       y="328.78461"
+       x="38.217525"
+       y="327.81879"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-06"
        width="0.51800001"
        height="0.48700005"
-       x="-36.230087"
-       y="275.45056"
+       x="-31.433363"
+       y="272.88962"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-89"
        width="0.51800001"
        height="0.48700005"
-       x="-36.230087"
-       y="279.186"
+       x="-38.501472"
+       y="272.88962"
        inkscape:label="model:ammo-box" />
     <rect
        style="color:#000000;display:inline;overflow:visible;opacity:1;vector-effect:none;fill:#3e67f2;fill-opacity:1;fill-rule:nonzero;stroke:none;stroke-width:0.10959286px;stroke-linecap:butt;stroke-linejoin:miter;stroke-miterlimit:4;stroke-dasharray:none;stroke-dashoffset:0;stroke-opacity:1;paint-order:markers fill stroke"
        id="cover-crate-2-1-5-26"
        width="0.51800001"
        height="0.48700005"
-       x="61.791122"
-       y="328.92294"
+       x="55.344334"
+       y="329.3483"
        inkscape:label="model:ammo-box" />
   </g>
   <g
@@ -986,13 +986,13 @@
      style="display:inline">
     <text
        id="player-pad-5-1-9"
-       x="33.279335"
+       x="37.512672"
        y="-267.40439"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
        team="a"
        transform="scale(-1)">
       <tspan
-         x="33.279335"
+         x="37.512672"
          y="-267.40439"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1">Y</tspan>
@@ -1038,13 +1038,13 @@
     </text>
     <text
        id="player-pad-5-1-9-8"
-       x="-325.5538"
+       x="-329.7872"
        y="51.081112"
        style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
        team="b"
        transform="rotate(-90)">
       <tspan
-         x="-325.5538"
+         x="-329.7872"
          y="51.081112"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-97">Y</tspan>
@@ -1087,6 +1087,19 @@
          y="51.081112"
          style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
          id="tspan21205-2-1-9-3">Y</tspan>
+    </text>
+    <text
+       id="player-pad-5-1-9-6"
+       x="35.780445"
+       y="-255.99286"
+       style="font-size:1.50893521px;line-height:1.50893521px;display:inline;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+       team="c"
+       transform="scale(-1)">
+      <tspan
+         x="35.780445"
+         y="-255.99286"
+         style="font-size:1.50893521px;line-height:1.50893521px;fill:#f23e3e;stroke:#0000ff;stroke-width:0.12574461;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1"
+         id="tspan21205-2-1-4">Y</tspan>
     </text>
   </g>
   <g
