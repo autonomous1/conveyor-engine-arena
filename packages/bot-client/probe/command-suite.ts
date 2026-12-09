@@ -1807,7 +1807,8 @@ async function main(): Promise<void> {
                   return `seat=${seat.index} d=${Number.isFinite(d) ? d.toFixed(1) : "?"}`;
                 })
                 .join(" ");
-              record(`TEAM t=${((Date.now() - started) / 1000).toFixed(1)}s ${rows}`);
+              // File-only: the 4 Hz team sampler spammed the shell console.
+              recordFile(`TEAM t=${((Date.now() - started) / 1000).toFixed(1)}s ${rows}`);
             }, 250);
             timer.unref?.();
             void Promise.allSettled(promises).then(() => clearInterval(timer));
@@ -1904,8 +1905,8 @@ async function main(): Promise<void> {
         // for ~39 s while the slowest seat armed (307-match6), and the door only
         // opened after that.
         const LINEUP: Record<string, { x: number; z: number }> = {
-          a: { x: -12.61, z: -13.35 },
-          b: { x: 17.73, z: 8.86 },
+          a: { x: -15.94, z: 29.54 },
+          b: { x: 42.35, z: -19.57 },
         };
         record(`MATCH lineup a=${LINEUP.a!.x.toFixed(2)},${LINEUP.a!.z.toFixed(2)} b=${LINEUP.b!.x.toFixed(2)},${LINEUP.b!.z.toFixed(2)}`);
         const slots = new Map<number, { x: number; z: number }>();
@@ -1920,12 +1921,10 @@ async function main(): Promise<void> {
         // hall crates ended `not-armed(...code0)` and aborted the match (310-detector);
         // the round-robin gives each seat its own id, and the handler tries the pin
         // first before falling back to the free pool.
-        // A pickup-set base (`alien-weapon-1`) is a shared id, not a leaf: the
-        // retrieve walks there, reports met, and no weapon is granted (310-detector2,
-        // seat 1 `code0`). Keep only ids that are no other id's prefix.
-        const leavesOnly = (ids: string[]): string[] => ids.filter((id) => !ids.some((other) => other !== id && other.startsWith(`${id}-`)));
-        const weaponCrates = leavesOnly(first.world.pickupPlacements().filter((row) => row.kind === "weapon").map((row) => row.id));
-        const ammoCrates = leavesOnly(first.world.pickupPlacements().filter((row) => row.kind === "ammo").map((row) => row.id));
+        // 314: the weapon id is opaque — only the location matters (the operator).
+        // Every weapon placement is a crate; no id-shape filtering at all.
+        const weaponCrates = first.world.pickupPlacements().filter((row) => row.kind === "weapon").map((row) => row.id);
+        const ammoCrates = first.world.pickupPlacements().filter((row) => row.kind === "ammo").map((row) => row.id);
         const pinnedArm = new Map<number, string>();
         const pinnedAmmo = new Map<number, string>();
         const cratePlace = new Map(weaponCrates.concat(ammoCrates).map((id) => [id, ""]));
@@ -1943,8 +1942,15 @@ async function main(): Promise<void> {
           const pick = (ids: string[], used: Set<string>): string | undefined => {
             if (ids.length === 0) return undefined;
             const local = here === undefined ? [] : ids.filter((id) => cratePlace.get(id) === here);
-            const pool = local.length > 0 ? local : ids;
-            const free = pool.find((id) => !used.has(id)) ?? pool[0]!;
+            // 312: a hall with fewer crates than its seats must not duplicate a pin
+            // (312-cover2: seat 4 shared seat 1's `…-1-2` and both seat 3/4 ended
+            // weaponless). Prefer a free local, then a free crate anywhere, and
+            // duplicate only when the whole supply is allocated.
+            // 314: hall-locked pins — a seat never gets a crate from the other
+            // building (team a ran to team b to steal weapons). If the hall has
+            // no free crate, no pin; the arm handler arms from the hall or fails.
+            const free = local.find((id) => !used.has(id)) ?? local[0];
+            if (free === undefined) return undefined;
             used.add(free);
             return free;
           };
@@ -1966,12 +1972,8 @@ async function main(): Promise<void> {
             await sleep(200);
             await dispatchTo(seat, `reload${ammoPin ? ` ${ammoPin}` : ""}`, `match reload seat=${seat.index}${ammoPin ? ` pin=${ammoPin}` : ""}`, { claim: "advisory" });
             // 307: staging is per seat — the lead leaves the hall at once and
-            // opens the door on its way, instead of idling for the slowest arm.
-            const slot = slotFor(seat);
-            slots.set(seat.index, slot);
-            // 307: the staging walk is a free-for-all — the rank queue serialized
-            // the hall exit (`order=… rank=…`, ~40 s for three seats).
-            dispatchTo(seat, `goto-at ${slot.x.toFixed(2)},0,${slot.z.toFixed(2)}`, `match march seat=${seat.index} slot=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`, { claim: false });
+            // 314: staging happens after the arm-check/retry (below), when every
+            // seat is idle — a retry mid-walk was rejected `busy`.
           })();
           prologue.push(pair);
           await sleep(400);
@@ -1980,7 +1982,16 @@ async function main(): Promise<void> {
         await Promise.race([Promise.allSettled(prologue), sleep(180_000)]);
         const armRows = [...seats.values()].map((seat) => `seat=${seat.index} team=${teamOfSeat(seat.index).id} weapon=${seat.world.weapon() ?? "-"} ammo=${seat.world.ammo()}`);
         record(`MATCH arm-check ${armRows.join(" ")}`);
-        const unloaded = [...seats.values()].filter((seat) => (seat.world.weapon() ?? "") === "" || seat.world.ammo() <= 0);
+        let unloaded = [...seats.values()].filter((seat) => (seat.world.weapon() ?? "") === "" || seat.world.ammo() <= 0);
+        if (unloaded.length > 0) {
+          // 314: one retry pass — a transient gone/claimed crate must not abort the
+          // match (complement the per-crate bound + blacklist in the arm handler).
+          record(`MATCH arm-retry seats=${unloaded.map((seat) => seat.index).join(",")}`);
+          // The seat is mid-staging (`busy`) — halt it, arm, then re-stage its slot.
+          for (const seat of unloaded) haltSeat(seat);
+          await Promise.allSettled(unloaded.map((seat) => dispatchTo(seat, "arm", `match arm-retry seat=${seat.index}`, { claim: "advisory" })));
+          unloaded = [...seats.values()].filter((seat) => (seat.world.weapon() ?? "") === "" || seat.world.ammo() <= 0);
+        }
         record(`MATCH prologue ms=${Date.now() - started} a_armed=${[...seats.values()].filter((s) => teamOfSeat(s.index) === ta && (s.world.weapon() ?? "") !== "").length}/${ta.members.length} b_armed=${[...seats.values()].filter((s) => teamOfSeat(s.index) === tb && (s.world.weapon() ?? "") !== "").length}/${tb.members.length} unloaded=${unloaded.length}`);
         if (unloaded.length > 0) {
           const weaponless = unloaded.filter((seat) => (seat.world.weapon() ?? "") === "");
@@ -1989,6 +2000,14 @@ async function main(): Promise<void> {
           for (const seat of seats.values()) haltSeat(seat);
           await finish("match-abort", 1);
           return;
+        }
+        // 314: stage every seat now, after the arm-check/retry — all idle.
+        for (const seat of [...seats.values()].sort((l, r) => l.index - r.index)) {
+          const slot = slotFor(seat);
+          slots.set(seat.index, slot);
+          // 316: the team claim queue serializes the narrow door crossings (the
+          // free-for-all let two seats wedge the cbake-5 room door: 24 `stuck`).
+          dispatchTo(seat, `goto-at ${slot.x.toFixed(2)},0,${slot.z.toFixed(2)}`, `match march seat=${seat.index} slot=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`, { claim: "advisory" });
         }
         // 304: the formation — line up at the team's hall door, the rank-0 lead
         // CLOSES it if it is open (a use), then the team crosses the closed door in

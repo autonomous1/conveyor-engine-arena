@@ -675,16 +675,30 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
   // building walks the seat out (307-match4: arm 57 s, then the wrong hall, then
   // the assembly failed) — the local crate wins whenever the hall has one.
   const armHere = world.self() === undefined ? "" : world.placeOf(world.self()!)?.id ?? "";
+  // 313: a single crate must not burn the whole mission. The 311 ranking put the
+  // unreachable `alien-weapon-1-20` (behind the cbake-5 elevator) first for seat 4;
+  // the stuck loop kept the same goal for 60 s and the seat aborted after 69 s.
+  // Bound each crate to PER_CRATE_MS and blacklist a crate that reports a stuck
+  // avoid, so the loop advances to the next candidate.
+  const PER_CRATE_MS = Math.min(doctrine.executors.arm.missionMs, 15_000);
+  const stuckCrates = new Set<string>();
   for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
+    // 314: the weapon id is opaque — only the location matters (the operator).
+    // Every weapon placement is a candidate; no prefix/set-base heuristics.
     const armPool = availableProps(world, "weapon", record);
-    const armLocal = armHere === "" ? [] : armPool.filter((row) => row.place === armHere);
-    // 307: local-first, but never let a spent local pool starve the seat — when
-    // every local candidate was already tried, fall back to the whole pool
-    // (307-match8: seat 6 tried five hall crates, then broke instead of leaving).
-    const pinned = armPin === undefined ? undefined : armPool.find((row) => row.item.id === armPin && !tried.has(row.item.id));
+    // 314: hall-locked. A seat whose hall still has weapon crates must not leave
+    // it (the operator: team a opened the door and ran to team b to steal their
+    // weapons while weapons lay in front of them). The wider pool is used ONLY
+    // when the seat's own place has no weapon crate at all.
+    const allLocal = armHere === "" ? [] : armPool.filter((row) => row.place === armHere);
+    const localHasCrates = allLocal.length > 0;
+    const pinned = armPin === undefined
+      ? undefined
+      : (localHasCrates ? allLocal : armPool).find((row) => row.item.id === armPin && !tried.has(row.item.id) && !stuckCrates.has(row.item.id));
     const candidate = pinned
-      ?? armLocal.find((row) => !tried.has(row.item.id))
-      ?? armPool.find((row) => !tried.has(row.item.id));
+      ?? (localHasCrates
+        ? allLocal.find((row) => !tried.has(row.item.id) && !stuckCrates.has(row.item.id))
+        : armPool.find((row) => !tried.has(row.item.id) && !stuckCrates.has(row.item.id)));
     if (!candidate) break;
     tried.add(candidate.item.id);
     record(`arm: try ${candidate.item.id}@${candidate.place} d=${candidate.d.toFixed(1)}`);
@@ -693,15 +707,20 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
       failures.push(`${candidate.item.id}:bad-mission`);
       continue;
     }
+    let sawStuck = false;
     const code = await runMission(session, mission, {
-      timeoutMs: doctrine.executors.arm.missionMs,
+      timeoutMs: PER_CRATE_MS,
       doctrine,
       policy,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
-      log: (line) => record(`  arm ${line}`),
+      log: (line) => {
+        record(`  arm ${line}`);
+        if (line.includes("stuck: avoid")) sawStuck = true;
+      },
       error: (line) => record(`  arm ERROR ${line}`),
     });
+    if (sawStuck) stuckCrates.add(candidate.item.id);
     record(`arm: ${candidate.item.id} code=${code} weapon=${world.weapon() ?? "none"}`);
     if ((world.weapon() ?? "") === "") failures.push(`${candidate.item.id}:code${code}`);
   }
