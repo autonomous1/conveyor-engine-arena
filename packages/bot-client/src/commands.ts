@@ -1,9 +1,9 @@
 /**
- * The bot command layer: twenty-one typed handlers over a connected BotSession.
+ * The bot command layer: twenty-two typed handlers over a connected BotSession.
  * Node-only: no CLI, no token, no filesystem. The caller passes the doctrine;
  * absent = DEFAULT_DOCTRINE (the CLI resolves the brain file).
  */
-// ARCHITECTURE: The bot's twenty-one-handler command surface: parse, dispatch,
+// ARCHITECTURE: The bot's twenty-two-handler command surface: parse, dispatch,
 //   status, and the cooperative abort, over a connected session.
 // Wiring: drivers under packages/bot-client/tests create one host and call
 //   `dispatch`; `parseCommand` is the typed entry for a second bot.
@@ -21,10 +21,19 @@
 //   seat gets the k-th outdoor crate (test: teamAssignedCrate_gives_each_seat_its_kth_crate);
 //   `rearm` is the reload cycle, not a `hasAmmo` plan; the host's timers and
 //   deadlines read the injected clock (`options.now`, default `Date.now`), never
-//   the wall clock directly (the engine's sleeps stay wall-clock).
+//   the wall clock directly (the engine's sleeps stay wall-clock); a live
+//   `brain {path}` upload validates the file under `brains/`, swaps the
+//   doctrine/policy and logs the hash (a busy host needs `force`); the hunt's
+//   enemies set is the roster's foes (never the operator), a 15 s slice that does
+//   not close on a foe by 1.5 m switches the target, a match hunt prefers a foe
+//   over an NPC, the arm/reload prefer the seat's own place and the arm pins the
+//   match's crate, and every hunt exit logs a `MATCH` row.
+import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
+import { resolve as resolvePath, sep } from "node:path";
 import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
-import { DEFAULT_DOCTRINE, policyOrder, resolveBrain, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, canonicalJson, policyOrder, resolveBrain, resolveBrainFile, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import { buildWorldState } from "../../../src/shared/bots/state.js";
@@ -43,7 +52,7 @@ const MAX_TEXT = 256;
 
 /** The twenty-one handler names. `status` and `abort` are host methods, not handlers. */
 export type CommandName = "arm" | "goto" | "stand" | "path" | "gotoAt" | "walk" | "reload" | "hunt" | "patrol" | "retrieve" | "getkey" | "projectile"
-  | "seekHealth" | "takeCover" | "returnFire" | "retreat" | "rearm" | "survive" | "defend" | "assault" | "regroup";
+  | "seekHealth" | "takeCover" | "returnFire" | "retreat" | "rearm" | "survive" | "defend" | "assault" | "regroup" | "brain";
 
 /**
  * Command Args type: the normalized arguments of each handler.
@@ -70,6 +79,7 @@ export type CommandArgs = {
   defend: { minutes?: number; radius?: number };
   assault: { pawnId: number };
   regroup: { place: string };
+  brain: { path: string; force?: boolean };
 };
 
 /**
@@ -174,6 +184,11 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
       const place = typeof a.place === "string" ? a.place : "";
       if (place.length === 0) return { error: "bad-args" };
       return { name: "regroup", place };
+    }
+    case "brain": {
+      const path = typeof a.path === "string" ? a.path : "";
+      if (path.length === 0) return { error: "bad-args" };
+      return { name: "brain", path, force: a.force === true };
     }
     case "goto": {
       const place = typeof a.place === "string" ? a.place : "";
@@ -447,9 +462,73 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   const log = options.log;
   // One brain per host: an explicit doctrine/policy (the CLI), else the file.
   const brainFile = resolveBrain(undefined, log);
-  const doctrine = options.doctrine ?? brainFile.doctrine ?? DEFAULT_DOCTRINE;
-  const policy = options.policy ?? brainFile.policy;
-  if (!policy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
+  // 294: the brain can be swapped live (`brain {path}`); the handlers read the
+  // bindings at call time, so a reassignment reaches the next task.
+  let doctrine = options.doctrine ?? brainFile.doctrine ?? DEFAULT_DOCTRINE;
+  const initialPolicy = options.policy ?? brainFile.policy;
+  if (!initialPolicy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
+  // A live upload may replace it; the declared type keeps the handlers' argument
+  // non-optional (the proto's inferred `let` lost the narrowing inside closures).
+  let policy: BrainPolicy = initialPolicy;
+  // The G1 identity: the canonical hash of the resolved brain (289).
+  let brainId = brainFile.id;
+  let brainHash = createHash("sha256").update(canonicalJson(brainFile)).digest("hex");
+  let brainPath = "(startup)";
+  // A brain upload may preempt a running task only with `force`.
+  let preempted: { id: string; name: string } | undefined;
+  /**
+   * 302: the self's team and the roster's foes. A pawn with an unknown team is
+   * neither a friend nor a foe (an NPC); the operator is never a foe.
+   */
+  const enemiesFor = (selfId: number, operatorId?: number): Set<number> | undefined => {
+    const team = world.teamOf?.(selfId);
+    if (team === undefined) return undefined;
+    const foes = new Set<number>();
+    for (const id of world.playerIds()) {
+      if (id === selfId || id === operatorId) continue;
+      const other = world.teamOf?.(id);
+      if (other !== undefined && other !== team) foes.add(id);
+    }
+    return foes.size > 0 ? foes : undefined;
+  };
+  const BRAIN_MAX_BYTES = 64 * 1024;
+  /** Resolve a brain under `brains/`, validate it, and swap; the old brain stays on failure. */
+  const brainUpload = async (a: Record<string, unknown>): Promise<CommandResult> => {
+    const rel = typeof a.path === "string" ? a.path : "";
+    const force = a.force === true;
+    if (!rel) return { ok: false, code: 1, why: "path-required" };
+    const cleaned = rel.replace(/\\/g, "/");
+    if (cleaned.split("/").includes("..")) return { ok: false, code: 1, why: "dotdot" };
+    // Accept `brains/x` (repo-relative) and `x` (brains-relative).
+    const under = cleaned.replace(/^\.?\//, "").replace(/^brains\//, "");
+    const root = resolvePath("brains");
+    const abs = resolvePath(root, under);
+    if (abs !== root && !abs.startsWith(root + sep)) return { ok: false, code: 1, why: "outside-brains" };
+    let size: number;
+    try {
+      const st = statSync(abs);
+      if (!st.isFile()) return { ok: false, code: 1, why: "not-a-file" };
+      size = st.size;
+    } catch {
+      return { ok: false, code: 1, why: "missing" };
+    }
+    if (size > BRAIN_MAX_BYTES) return { ok: false, code: 1, why: "too-large" };
+    if (preempted && !force) return { ok: false, code: 1, why: "busy" };
+    let next: ReturnType<typeof resolveBrainFile>;
+    try {
+      next = resolveBrainFile(abs);
+    } catch (err) {
+      return { ok: false, code: 1, why: `invalid:${err instanceof Error ? err.message : String(err)}` };
+    }
+    if (preempted) abortRequested = true;
+    doctrine = next.brain.doctrine;
+    policy = next.brain.policy ?? policy;
+    brainId = next.brain.id;
+    brainHash = next.hash;
+    brainPath = rel;
+    record(`BRAIN upload id=${brainId} hash=${brainHash} path=${rel} by=operator`);
+    return { ok: true, code: 0, data: { id: brainId, hash: brainHash, path: rel } };
+  };
   /** The moved bodies call `record(...)`; the host's sink is `log`. */
   const record = log;
   const world = session.world;
@@ -585,12 +664,27 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
 
 const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   if ((world.weapon() ?? "") !== "") return { ok: true, code: 0, note: "already-armed" };
+  // 310: `arm <crateId>` — the match pins a distinct crate per seat (the args were
+  // ignored before, so seven seats raced for the same hall crate and one aborted).
+  const armPin = typeof _a.crate === "string" && _a.crate.length > 0 ? _a.crate : undefined;
   const failures: string[] = [];
   const tried = new Set<string>();
   // Re-scan each attempt: a concurrent seat may take a prop between the scan
   // and the plan, and the stale snapshot then fails every remaining candidate.
+  // 307: keep the prologue in the seat's OWN place. A weapon crate in the other
+  // building walks the seat out (307-match4: arm 57 s, then the wrong hall, then
+  // the assembly failed) — the local crate wins whenever the hall has one.
+  const armHere = world.self() === undefined ? "" : world.placeOf(world.self()!)?.id ?? "";
   for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
-    const candidate = availableProps(world, "weapon", record).find((row) => !tried.has(row.item.id));
+    const armPool = availableProps(world, "weapon", record);
+    const armLocal = armHere === "" ? [] : armPool.filter((row) => row.place === armHere);
+    // 307: local-first, but never let a spent local pool starve the seat — when
+    // every local candidate was already tried, fall back to the whole pool
+    // (307-match8: seat 6 tried five hall crates, then broke instead of leaving).
+    const pinned = armPin === undefined ? undefined : armPool.find((row) => row.item.id === armPin && !tried.has(row.item.id));
+    const candidate = pinned
+      ?? armLocal.find((row) => !tried.has(row.item.id))
+      ?? armPool.find((row) => !tried.has(row.item.id));
     if (!candidate) break;
     tried.add(candidate.item.id);
     record(`arm: try ${candidate.item.id}@${candidate.place} d=${candidate.d.toFixed(1)}`);
@@ -761,9 +855,15 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
   if (assigned) record(`ASSIGN seat=${world.self()?.id ?? "?"} crate=${assigned}`);
   for (let i = 0; i < doctrine.executors.reload.attempts; i += 1) {
     const fresh = availableProps(world, "ammo", record);
+    // 307: local-first for the reload too — a distant crate strands the seat
+    // (the 304 report's ~100 m `reload:cover-crate-2-1`).
+    const reloadHere = world.self() === undefined ? "" : world.placeOf(world.self()!)?.id ?? "";
+    const reloadLocal = reloadHere === "" ? [] : fresh.filter((row) => row.place === reloadHere);
+    // 307: local-first, but fall back once every local crate is tried.
+    const freshPool = reloadLocal.some((row) => !tried.has(row.item.id)) ? reloadLocal : fresh;
     const base = assigned && !tried.has(assigned)
-      ? [...fresh.filter((row) => row.item.id === assigned), ...fresh.filter((row) => row.item.id !== assigned)]
-      : fresh;
+      ? [...freshPool.filter((row) => row.item.id === assigned), ...freshPool.filter((row) => row.item.id !== assigned)]
+      : freshPool;
     const ranked = pin
       ? [...base.filter((row) => row.item.id === pin), ...base.filter((row) => row.item.id !== pin)]
       : base;
@@ -837,14 +937,31 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
   let reloads = 0;
   let heals = 0;
   let sawTarget = false;
+  let huntTeamLogged = false;
+  // 306: the seek-and-destroy switch. A foe whose assault makes no progress for
+  // PROGRESS_MS (or cannot plan at all) is blacklisted for BLACKLIST_MS so the
+  // seat seeks the next live foe instead of grinding one unreachable pawn.
+  const BLACKLIST_MS = 20_000;
+  const PROGRESS_MS = 15_000;
+  const blacklist = new Map<number, number>();
+  const distToFoe = (id: number): number | undefined => {
+    const me = world.self();
+    const foe = world.others().find((row) => row.id === id);
+    return me === undefined || foe === undefined ? undefined : Math.hypot(foe.x - me.x, foe.z - me.z);
+  };
   record(`HUNT start minutes=${minutes} weapon=laser ammo=${world.ammo()} hp=${world.healthOf(selfId)?.hp ?? null}`);
   while (clock() < deadline) {
     if (world.healthOf(selfId)?.dead === true) {
       record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
       return { ok: false, code: 1, why: "died" };
     }
     const me = world.self();
     if (!me) return { ok: false, code: 1, why: "lost-self" };
+    // 305: the heal branch below reads these, so they must be declared first (the
+    // TDZ bug that threw `Cannot access 'enemies' before initialization`).
+    const selfTeam = world.teamOf?.(me.id);
+    const enemies = enemiesFor(me.id, opts?.operatorId);
     // The 108 cycle: heal at <= 50 hp, reload at 0 ammo, then engage. A dry
     // hunt that cannot reload ends no-ammo; a failed heal does not end it.
     if ((world.health()?.hp ?? 0) <= 50) {
@@ -859,6 +976,7 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
         timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
         doctrine,
         policy,
+        enemies,
         claim: opts?.claim, operatorId: opts?.operatorId,
         onTick: abortTick,
         log: (line) => record(`  heal ${line}`),
@@ -871,50 +989,104 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
       reloads += 1;
       if (!(await reloadCycle(undefined, opts?.claim, opts?.operatorId)).ok) {
         record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
         return { ok: false, code: 1, why: "no-ammo" };
       }
+    }
+    if (!huntTeamLogged) {
+      huntTeamLogged = true;
+      const ids = [...world.playerIds()];
+      const friends = ids.filter((id) => id !== me.id && world.teamOf?.(id) !== undefined && world.teamOf?.(id) === selfTeam);
+      const foes = ids.filter((id) => world.teamOf?.(id) !== undefined && world.teamOf?.(id) !== selfTeam);
+      record(`TEAM self=${selfTeam ?? "-"} friends=${friends.join(",") || "-"} foes=${foes.join(",") || "-"} npcs=neutral`);
     }
     const npcs = world.others()
       .filter((p) => !players.has(p.id) && world.healthOf(p.id)?.dead !== true && (world.placeOf(p)?.id ?? "") === "outside")
       .map((p) => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) }))
       .sort((u, v) => u.d - v.d);
-    const nearest = npcs[0];
+    // 302: a foe in weapon range is preferred over an NPC; a friend is never a candidate.
+    // 302: a foe anywhere (the teams spawn in adjacent halls), not only outside.
+    const foesNear = world.others()
+      .filter((p) => enemies?.has(p.id) === true && world.healthOf(p.id)?.dead !== true && (blacklist.get(p.id) ?? 0) <= clock())
+      .map((p) => ({ p, d: Math.hypot(p.x - me.x, p.z - me.z) }))
+      .sort((u, v) => u.d - v.d);
+    // 305: a match hunt is foes-only (`hunt <min> foes`): the wander NPCs are
+    // scenery. With no foe in the fire band the seat still takes the nearest foe
+    // (the assault pursues it) instead of falling back to an NPC.
+    const foesOnly = a.foes === true;
+    const foeTarget = foesNear.find((row) => row.d <= doctrine.attack.fireMaxM);
+    const nearest = foeTarget ?? (foesOnly ? foesNear[0] : npcs[0]);
     if (!nearest) { await sleep(1_000); continue; }
     const tgt = nearest.p;
     sawTarget = true;
-    record(`HUNT target id=${tgt.id} d=${nearest.d.toFixed(1)} place=outside`);
+    record(`HUNT target id=${tgt.id} d=${nearest.d.toFixed(1)} place=outside foe=${enemies?.has(tgt.id) === true ? 1 : 0}`);
     let outcome = "timeout";
     let targetShots = 0;
+    let code = 1;
+    let targetMs = 0;
+    let noPlan: string | undefined;
     // The hunt runs the GOAP ladder, not `runAttack` directly: `survive`,
     // `heal` and `defend` pre-empt `assault` at 60, so `underFire`,
     // `hpPressured` and the visible threat decide the next action. The claim
     // stays off (free-for-all: two seats may chase the same pawn).
-    const code = await runBrain(session, policyOrder(policy, "assault", { target: tgt.id }), {
-      timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
-      doctrine,
-      policy,
-      claim: false,
-      onTick: abortTick,
-      log: (line) => {
-        record(`  hunt ${line}`);
-        // The ladder line is the evidence: goals=<id>@<priority> shows the facts.
-        if (/attack: fire/.test(line)) { shots += 1; targetShots += 1; }
-        if (/attack: dead/.test(line)) outcome = "dead";
-        else if (/attack: lost/.test(line)) outcome = "lost";
-        else if (/attack: no_ammo/.test(line)) outcome = "no_ammo";
-        else if (/attack: died/.test(line)) outcome = "died";
-      },
-      error: (line) => record(`  hunt ERROR ${line}`),
-    });
+    // 306: the assault runs in PROGRESS_MS slices; a slice that does not close on
+    // the foe by >1.5 m, or that cannot plan, switches the target.
+    const targetUntil = clock() + doctrine.executors.hunt.perTargetMs;
+    while (targetMs < doctrine.executors.hunt.perTargetMs && clock() < targetUntil && clock() < deadline) {
+      const before = distToFoe(tgt.id);
+      const sliceMs = Math.max(1_000, Math.min(PROGRESS_MS, targetUntil - clock(), deadline - clock()));
+      const sliceStart = clock();
+      noPlan = undefined;
+      code = await runBrain(session, policyOrder(policy, "assault", { target: tgt.id }), {
+        timeoutMs: sliceMs,
+        doctrine,
+        policy,
+        enemies,
+        claim: false,
+        onTick: abortTick,
+        log: (line) => {
+          record(`  hunt ${line}`);
+          // The ladder line is the evidence: goals=<id>@<priority> shows the facts.
+          if (/attack: fire/.test(line)) { shots += 1; targetShots += 1; }
+          if (/attack: dead/.test(line)) outcome = "dead";
+          else if (/attack: lost/.test(line)) outcome = "lost";
+          else if (/attack: no_ammo/.test(line)) outcome = "no_ammo";
+          else if (/attack: died/.test(line)) outcome = "died";
+          else if (/attack: pursue noprogress/.test(line)) outcome = "noprogress";
+          const m = /no plan: ([a-z-]+)/.exec(line);
+          if (m) noPlan = m[1]!;
+        },
+        error: (line) => record(`  hunt ERROR ${line}`),
+      });
+      targetMs += Math.max(1, clock() - sliceStart);
+      if (world.healthOf(tgt.id)?.dead === true) { outcome = "dead"; break; }
+      if (noPlan !== undefined) {
+        blacklist.set(tgt.id, clock() + BLACKLIST_MS);
+        record(`HUNT switch id=${tgt.id} why=no-plan:${noPlan}`);
+        break;
+      }
+      if (outcome === "noprogress") {
+        blacklist.set(tgt.id, clock() + BLACKLIST_MS);
+        record(`HUNT switch id=${tgt.id} why=no-progress (pursuit)`);
+        break;
+      }
+      const after = distToFoe(tgt.id);
+      if (before === undefined || after === undefined || after <= before - 1.5) continue;
+      blacklist.set(tgt.id, clock() + BLACKLIST_MS);
+      record(`HUNT switch id=${tgt.id} why=no-progress d=${before.toFixed(1)}->${after.toFixed(1)}`);
+      break;
+    }
     if (world.healthOf(tgt.id)?.dead === true) { kills += 1; outcome = "dead"; }
     record(`HUNT result id=${tgt.id} outcome=${outcome} shots=${targetShots} kills=${kills} code=${code}`);
     if (outcome === "died" || world.healthOf(selfId)?.dead === true) {
       record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
       return { ok: false, code: 1, why: "died" };
     }
     await sleep(200);
   }
   record(`HUNT end kills=${kills} shots=${shots} minutes=${minutes} elapsed=${taskElapsed(startedAt)}s`);
+record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash: brainHash }, kills, shots, minutes, elapsedMs: clock() - startedAt })}`);
   if (!sawTarget) return { ok: false, code: 1, why: "no-target" };
   return { ok: true, code: 0, data: { minutes, kills, shots, reloads, heals, hp: world.healthOf(selfId)?.hp ?? null } };
 };
@@ -1813,7 +1985,7 @@ const projectileHandler = async (a: Record<string, unknown>): Promise<CommandRes
  * plan/executor path — no bespoke loop.
  * @post 0 met, 2 no plan, 3 timeout, 4 aborted.
  */
-const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory", operatorId?: number): Promise<CommandResult> => {
+const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory", operatorId?: number, enemies?: ReadonlySet<number>): Promise<CommandResult> => {
   let lastNoPlan: string | null = null;
   try {
     const code = await runBrain(session, { ...goal, priority: () => 100 }, {
@@ -1822,6 +1994,7 @@ const runGoalTask = async (label: string, goal: Goal, claim?: "goal" | "advisory
       policy,
       claim,
       operatorId,
+      enemies,
       onTick: abortTick,
       log: (line) => {
         // The run log keeps the plan lines: the shell dispatch passes no onLine,
@@ -1891,7 +2064,7 @@ const surviveHandler = async (_a: Record<string, unknown>, opts?: DispatchOption
  * @why A posture needs a loop; the 198 `defend` goal releases once `defended`
  *      is live, so it cannot hold a spot.
  */
-const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult> => {
+const defendHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const minutes = Math.max(0.1, Math.min(10, Number(a.minutes ?? doctrine.executors.defend.minutes)));
   const radius = Math.max(4, Math.min(60, Number(a.radius ?? doctrine.executors.defend.radiusM)));
   const deadline = clock() + minutes * 60_000;
@@ -1926,6 +2099,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
         timeoutMs: Math.min(60_000, Math.max(5_000, deadline - clock())),
         doctrine,
         policy,
+        enemies: enemiesFor(selfId, opts?.operatorId),
         onTick: abortTick,
         log: (line) => record(`  defend ${line}`),
         error: (line) => record(`  defend ERROR ${line}`),
@@ -1952,7 +2126,7 @@ const defendHandler = async (a: Record<string, unknown>): Promise<CommandResult>
 const assaultHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const pawnId = Number(a.pawnId);
   if (!Number.isInteger(pawnId) || pawnId <= 0) return { ok: false, code: 1, why: "bad-args" };
-  return runGoalTask(`assault ${pawnId}`, policyOrder(policy, "assault", { target: pawnId }), opts?.claim, opts?.operatorId);
+  return runGoalTask(`assault ${pawnId}`, policyOrder(policy, "assault", { target: pawnId }), opts?.claim, opts?.operatorId, enemiesFor(selfId, opts?.operatorId));
 };
 
 const regroupHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
@@ -2005,14 +2179,17 @@ const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptio
   defend: defendHandler,
   assault: assaultHandler,
   regroup: regroupHandler,
+  brain: brainUpload,
 };
 
   async function dispatch(request: CommandRequest, opts: DispatchOptions = {}): Promise<CommandResult> {
     const parsed = parseCommand(request, doctrine);
     if ("error" in parsed) return { ok: false, code: 1, why: parsed.error };
-    if (busy) return { ok: false, code: 1, why: "busy" };
+    // 294: `brain` may preempt; the handler enforces `force` and aborts if given.
+    if (busy && parsed.name !== "brain") return { ok: false, code: 1, why: "busy" };
     const handler = HANDLERS[parsed.name];
     if (!handler) return { ok: false, code: 1, why: "unknown-task" };
+    preempted = busy ?? undefined;
     busy = { id: request.id ?? "", name: parsed.name };
     abortRequested = false;
     onLine = opts.onLine;

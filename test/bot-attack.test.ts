@@ -157,14 +157,17 @@ test("target_health_comes_from_any_entity", () => {
   assert.equal(world.health(), undefined);
 });
 
-test("attack_refuses_self_and_players_and_reports_lost_or_dead", async () => {
+test("attack_refuses_self_and_the_operator_and_reports_lost_or_dead", async () => {
   const a = session();
   const logs: string[] = [];
   assert.equal(await runAttack(a.session, 1, { timeoutMs: 200, log: (line) => logs.push(line) }), 2);
   assert.ok(logs.some((line) => line.includes("refused")));
 
+  // 305: the refusal is the self and the operator, not every roster pawn — a
+  // roster foe is a legal target now (the old `playerIds().has(target)` guard
+  // refused the whole roster). The operator is passed explicitly.
   a.world.applyPlayers([7]);
-  assert.equal(await runAttack(a.session, 7, { timeoutMs: 200, log: (line) => logs.push(line) }), 2);
+  assert.equal(await runAttack(a.session, 7, { timeoutMs: 200, operatorId: 7, log: (line) => logs.push(line) }), 2);
   assert.ok(logs.filter((line) => line.includes("refused")).length >= 2);
 
   const b = session();

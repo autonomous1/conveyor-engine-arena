@@ -50,6 +50,13 @@
 //   local literal; every plan/replan/safety/deadline decision reads the injected
 //   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
 //   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
+//   the attack's no-fire set is the self and the operator — a friend is kept out by
+//   the enemies set/corridor, not this backstop (test: the_305_no_fire_set_is_the_self_and_the_operator);
+//   a pursue that slides 6 s under 0.5 net/path aborts as no-progress
+//   (test: pursuitStalled_fires_on_a_corner_slide); the door approach re-routes
+//   (the stand side, then the near stand) after a 6 s stall whose distance stops
+//   closing (test: approachStalled_fires_when_the_distance_stops_closing), and a
+//   door-set id resolves to its leaf when the base has no body;
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -865,13 +872,22 @@ function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number;
   return boxes;
 }
 
-/** The compiled door wins: a shut leaf gates its portal, locked beats closed. */
+/**
+ * The compiled door wins: a shut leaf gates its portal, locked beats closed.
+ * 307: the portal's `door` is the door-SET base id (`…-22`, a locked row); the
+ * crossing leaf is `…-22-0`. Reading only the base made every closed-door plan
+ * refuse `door-locked` on an arena whose leaves are all unlocked (307-match7).
+ */
 function doorGate(session: BotSession): (portal: ScenePortal) => Gate {
   return (portal) => {
     if (portal.kind !== "door") return "open";
-    const id = portal.door ?? portal.id;
-    const door = session.world.door(id);
-    if (!door) return portal.locked === true ? "locked" : "closed-unlocked";
+    const base = portal.door ?? portal.id;
+    const door = session.world.door(base) ?? session.world.door(`${base}-0`);
+    if (!door) {
+      // No door row at all: the leaf governs when the world knows one.
+      if (session.world.door(`${base}-0`) !== undefined) return "closed-unlocked";
+      return portal.locked === true ? "locked" : "closed-unlocked";
+    }
     if (door.open) return "open";
     if (door.locked) return "locked";
     return "closed-unlocked";
@@ -1012,19 +1028,78 @@ function planToPoint(
 }
 
 /**
+ * 308: the fixed-target approach stall. The door stand does not move, so the
+ * metric is DISTANCE CLOSURE (not path — the wall slide is ~0.3 m/s, a 3 m path
+ * floor never trips): the best distance must improve by `improvementM` within
+ * `windowMs`.
+ * @invariant A stalled approach trips the rule and a closing one does not
+ *            (test: approachStalled_fires_when_the_distance_stops_closing).
+ */
+export function approachStalled(
+  samples: readonly { d: number; at: number }[],
+  now: number,
+  windowMs: number,
+  improvementM: number,
+): boolean {
+  if (samples.length === 0) return false;
+  const first = samples[0]!;
+  // Within arrival tolerance of the stand: the jamb is the stand point, not a stall.
+  if (first.d <= 1) return false;
+  if (now - first.at < windowMs) return false;
+  const best = Math.min(...samples.map((sample) => sample.d));
+  return best > first.d - improvementM;
+}
+
+/**
+ * 307: the pursuit's no-progress rule on the pawn's PATH/NET ratio. A corner
+ * oscillation walks several metres (path) while going nowhere (net), whatever its
+ * amplitude — a 6 m-amplitude slide still nets <0.5 of its path; a real approach
+ * (however curved) nets most of its path. `samples` is the (x, z, at) window.
+ * @post True once the window spans `windowMs`, the path exceeded `minPathM`, and the
+ *       net displacement stayed under `ratio` of the path.
+ * @invariant A corner slide trips the rule and a straight approach does not
+ *            (test: pursuitStalled_fires_on_a_corner_slide).
+ */
+export function pursuitStalled(
+  samples: readonly { x: number; z: number; at: number }[],
+  now: number,
+  windowMs: number,
+  minPathM: number,
+  ratio: number,
+): boolean {
+  if (samples.length < 2) return false;
+  const first = samples[0]!;
+  if (now - first.at < windowMs) return false;
+  let path = 0;
+  for (let k = 1; k < samples.length; k += 1) {
+    path += Math.hypot(samples[k]!.x - samples[k - 1]!.x, samples[k]!.z - samples[k - 1]!.z);
+  }
+  const last = samples[samples.length - 1]!;
+  const net = Math.hypot(last.x - first.x, last.z - first.z);
+  return path > minPathM && net < ratio * path;
+}
+
+/**
  * Shoot a named pawn until its health frame says dead, it disappears, the bot
  * runs out of ammo or dies, or the deadline passes.
  * @post Returns 0 on dead, 2 on refused/lost/no_ammo/died/no_dag/retreat, 3 on
- *       timeout; no shot whose eye-to-target corridor contains a player. The
- *       retreat plans one cover/away point and holds when none plans.
+ *       timeout; no shot whose eye-to-target corridor contains a friend or the
+ *       operator. The retreat plans one cover/away point and holds when none plans.
+ * @invariant The refusal is the self and the operator only; a roster foe reaches
+ *            the planner (test: a_roster_foe_is_not_refused_by_the_old_player_guard).
  */
 export async function runAttack(session: BotSession, targetId: number, opts: BrainOptions = {}): Promise<number> {
   const clock = opts.now ?? Date.now;
   const log = opts.log ?? (() => {});
   const self = session.world.self();
   if (!self) return 2;
-  if (targetId === self.id || session.world.playerIds().has(targetId)) {
-    log("attack: refused");
+  // 305: the no-fire set is the self and the operator only. The old
+  // `playerIds().has(targetId)` guard refused every roster pawn — the bot foes
+  // included — because the host's `players` frame is the whole roster, not the
+  // humans (304 finding). A friend is kept out by the enemies set / the
+  // `assault: not-a-hostile` guard, not by this backstop.
+  if (targetId === self.id || (opts.operatorId !== undefined && targetId === opts.operatorId)) {
+    log(`attack: refused why=${targetId === self.id ? "self" : "operator"}`);
     return 2;
   }
   if (!session.world.others().some((pawn) => pawn.id === targetId)) {
@@ -1199,6 +1274,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   const seen: Array<{ x: number; z: number; at: number }> = [];
   let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
+  // 307: the path/net window — 6 s, >3 m walked, <1.5 m net means a corner slide.
+  // 310: the samples keep their (x, z, at) shape, and the prune horizon is LONGER
+  // than the check window (7 s vs 6 s): the audit found the old prune (>6 s) removed
+  // the boundary sample a tick before the check (>=6 s) could use it — 0 fires.
+  const progressSamples: Array<{ x: number; z: number; at: number }> = [];
   log("attack: acquire");
   while (clock() < deadline) {
     opts.onTick?.();
@@ -1325,6 +1405,25 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         }
       }
       if (!approached) { approached = true; log("attack: approach"); }
+      // 307: while closing, a seat that slides on a wall corner never shrinks the
+      // range. One 1 s window under 0.3 m net displacement is not enough (a jamb
+      // nudge); two in a row abort the attack as no-progress so the hunt switches.
+      // Every tick of this branch is a pursue — by range (> fireMaxM) or by no
+      // LOS at close range (307-match: the wedge was a 10 m no-LOS pursue, so a
+      // range gate would have missed it). Progress = the best range improving;
+      // position displacement is useless here (the corner slide moves at ~1 m/s).
+      progressSamples.push({ x: me.x, z: me.z, at: now });
+      while (progressSamples.length > 2 && now - progressSamples[0]!.at > 7_000) progressSamples.shift();
+      if (pursuitStalled(progressSamples, now, 6_000, 3, 0.5)) {
+        const first = progressSamples[0]!;
+        const last = progressSamples[progressSamples.length - 1]!;
+        let path = 0;
+        for (let k = 1; k < progressSamples.length; k += 1) {
+          path += Math.hypot(progressSamples[k]!.x - progressSamples[k - 1]!.x, progressSamples[k]!.z - progressSamples[k - 1]!.z);
+        }
+        log(`attack: pursue noprogress at=${last.x.toFixed(2)},${last.z.toFixed(2)} path=${path.toFixed(1)} net=${Math.hypot(last.x - first.x, last.z - first.z).toFixed(1)} win=6.0`);
+        return 2;
+      }
     } else {
       const aimYaw = Math.atan2(dx, dz);
       const pitch = Math.atan2(targetPoint.y - eye.y, range);
@@ -1374,10 +1473,22 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
         if (now >= nextFire) {
           attackLine("fire", 1, range, los);
-          const player = session.world.others().find((pawn) => session.world.playerIds().has(pawn.id)
+          // 305: a foe is the legal target, not a corridor blocker. Block on the
+          // operator and the friends — a roster pawn that is not a declared
+          // hostile (with no enemies set, any roster pawn, the old behavior).
+          const selfTeam = session.world.teamOf(self.id);
+          const blocksShot = (pawn: { id: number }): boolean => {
+            if (pawn.id === self.id || pawn.id === targetId) return false;
+            if (opts.operatorId !== undefined && pawn.id === opts.operatorId) return true;
+            if (!session.world.playerIds().has(pawn.id)) return false;
+            if (selfTeam !== undefined && session.world.teamOf(pawn.id) === selfTeam) return true;
+            return opts.enemies === undefined ? true : !opts.enemies.has(pawn.id);
+          };
+          const blocker = session.world.others().find((pawn) => blocksShot(pawn)
             && playerOnSegment(eye, targetPoint, pawn, session.world.pawnRadius, session.world.pawnHeight));
-          if (player) {
-            log(`attack: friendly_blocked id=${player.id}`);
+          if (blocker) {
+            const why = blocker.id === opts.operatorId ? "operator" : selfTeam !== undefined && session.world.teamOf(blocker.id) === selfTeam ? "friend" : "not-hostile";
+            log(`attack: friendly_blocked id=${blocker.id} why=${why}`);
           } else {
             nextFire = now + 250;
             session.input.fire(aimYaw, pitch);
@@ -2081,7 +2192,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // `goToDoor:<door>:<place>` names the side; the door is the part before it.
     // 213: the named place is the stand side — never the nearest/current side.
     const cut = arg.indexOf(":");
-    const doorId = cut < 0 ? arg : arg.slice(0, cut);
+    const baseId = cut < 0 ? arg : arg.slice(0, cut);
+    // 307: the step may name the door-SET base (`…-22`); the crossings and the
+    // body rows use the leaf (`…-22-0`). Resolve the leaf when the base has no body.
+    const doorId = session.world.doorBody(baseId) !== undefined
+      ? baseId
+      : session.world.doorBody(`${baseId}-0`) !== undefined ? `${baseId}-0` : baseId;
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
     let stand = chooseStand(doorId, named, pose);
     if (!stand) return undefined;
@@ -2232,6 +2348,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     }
     let dewedgeTicks = dewedge ? 15 : 0;
     let follow = makeFollow(walked);
+    // 308: the approach's stall window. The walk to the queue/stand re-plans to the
+    // same corner every 200 ms and the seat slides on the hall wall for tens of
+    // seconds (307-match9: 46 s to stage; 4-20 collisions/seat). The queue/gate WAIT
+    // is not a stall — `waitingGate` suppresses the window there.
+    const STALL_WIN_MS = 6_000;
+    const stallSamples: Array<{ d: number; at: number }> = [];
+    let reroutes = 0;
+    let waitingGate = false;
     let atQueue = rank0 > 0;
     return {
       id,
@@ -2245,8 +2369,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         session.claims.acquire(doneKey(rank), D.team.doneClaimTtlMs);
       },
       tick(current, nowTick, now) {
+        waitingGate = false;
         if (dewedge !== undefined && dewedgeTicks > 0) {
-          const dg = walked.grid;
+          const dg = walked!.grid;
           const di = Math.floor((current.x - dg.minX) / dg.cell);
           const dj = Math.floor((current.z - dg.minZ) / dg.cell);
           const stillBlocked = di < 0 || dj < 0 || di >= dg.w || dj >= dg.h || dg.blocked[dj * dg.w + di] !== 0;
@@ -2257,6 +2382,29 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             const yaw = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
             send({ ...moveIntent(yaw, 1, 0), yaw });
             return "running";
+          }
+        }
+        // 308: the approach stall — distance closure to the stand/queue point.
+        if (!waitingGate) {
+          const lastPoint = walked!.points[walked!.points.length - 1];
+          const tgt = lastPoint ? { x: lastPoint[0], z: lastPoint[2] } : stand;
+          const dNow = Math.hypot(current.x - tgt.x, current.z - tgt.z);
+          stallSamples.push({ d: dNow, at: now });
+          while (stallSamples.length > 2 && now - stallSamples[0]!.at > STALL_WIN_MS) stallSamples.shift();
+          const firstS = stallSamples[0]!;
+          if (reroutes < 3 && dNow > 1 && now - firstS.at >= STALL_WIN_MS && approachStalled(stallSamples, now, STALL_WIN_MS, 0.5)) {
+            reroutes += 1;
+            stallSamples.length = 0;
+            const target = reroutes % 2 === 1 ? nearStand : stand;
+            const rewalked = walkToPoint(current, target, new Set());
+            log(`door noprogress at=${current.x.toFixed(2)},${current.z.toFixed(2)} d=${dNow.toFixed(2)} best=${Math.min(...[dNow]).toFixed(2)} win=${(STALL_WIN_MS / 1000).toFixed(1)}`);
+            if (rewalked) {
+              walked = rewalked;
+              follow = makeFollow(rewalked);
+              log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=${reroutes % 2 === 1 ? "side" : "waypoint"}`);
+            } else {
+              log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=no-plan`);
+            }
           }
         }
         const self = session.world.self();
@@ -2280,6 +2428,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             log(`QUEUE hold seat=${hold?.id ?? "?"} rank=${rank} at=${hold ? `${hold.x.toFixed(1)},${hold.z.toFixed(1)}` : "?"} reason=${gate.timeout}`);
           }
           if (!gate.pass && !prevDone) {
+            waitingGate = true;
             const stepGate = follow.step(current, otherPawns(session), nowTick);
             send(stepGate.input);
             if (stepGate.status === "stuck") return "stuck";
@@ -2686,6 +2835,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       log,
       error,
       doctrine: D,
+      operatorId: opts.operatorId,
       onTick: () => {
         opts.onTick?.();
         // A brain replan supersedes this fight; the throw unwinds the attack.
