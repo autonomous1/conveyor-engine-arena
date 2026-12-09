@@ -1227,7 +1227,9 @@ function parseShellLine(line: string, world: BotSession["world"], skipCombat = f
     case "exit":
       return { kind: "builtin", name: "quit" };
     case "arm":
-      return { kind: "dispatch", name: "arm", args: {} };
+      // 310: an optional pinned crate id (`arm <id>`) — the match assigns each
+      // seat a distinct crate so seven seats do not race for the same one.
+      return { kind: "dispatch", name: "arm", args: tokens[1] ? { crate: tokens[1] } : {} };
     case "getkey":
       return { kind: "dispatch", name: "getkey", args: {} };
     case "goto":
@@ -1902,8 +1904,8 @@ async function main(): Promise<void> {
         // for ~39 s while the slowest seat armed (307-match6), and the door only
         // opened after that.
         const LINEUP: Record<string, { x: number; z: number }> = {
-          a: { x: -18.16, z: 1.46 },
-          b: { x: 21.45, z: 2.52 },
+          a: { x: -12.61, z: -13.35 },
+          b: { x: 17.73, z: 8.86 },
         };
         record(`MATCH lineup a=${LINEUP.a!.x.toFixed(2)},${LINEUP.a!.z.toFixed(2)} b=${LINEUP.b!.x.toFixed(2)},${LINEUP.b!.z.toFixed(2)}`);
         const slots = new Map<number, { x: number; z: number }>();
@@ -1914,15 +1916,55 @@ async function main(): Promise<void> {
           const line = LINEUP[team.id] ?? { x: 0.9, z: 0.9 };
           return { x: line.x, z: line.z + (indexInTeam - (mates.length - 1) / 2) * 1.6 };
         };
+        // 310: pin a DISTINCT crate per seat. Seven seats racing for the same two
+        // hall crates ended `not-armed(...code0)` and aborted the match (310-detector);
+        // the round-robin gives each seat its own id, and the handler tries the pin
+        // first before falling back to the free pool.
+        // A pickup-set base (`alien-weapon-1`) is a shared id, not a leaf: the
+        // retrieve walks there, reports met, and no weapon is granted (310-detector2,
+        // seat 1 `code0`). Keep only ids that are no other id's prefix.
+        const leavesOnly = (ids: string[]): string[] => ids.filter((id) => !ids.some((other) => other !== id && other.startsWith(`${id}-`)));
+        const weaponCrates = leavesOnly(first.world.pickupPlacements().filter((row) => row.kind === "weapon").map((row) => row.id));
+        const ammoCrates = leavesOnly(first.world.pickupPlacements().filter((row) => row.kind === "ammo").map((row) => row.id));
+        const pinnedArm = new Map<number, string>();
+        const pinnedAmmo = new Map<number, string>();
+        const cratePlace = new Map(weaponCrates.concat(ammoCrates).map((id) => [id, ""]));
+        for (const row of first.world.pickupPlacements()) {
+          const place = first.world.placeOf({ x: row.minX, y: 0.5, z: row.minZ })?.id;
+          if (place !== undefined) cratePlace.set(row.id, place);
+        }
+        // Hall-aware round-robin: a seat's pin must be in its own hall or the
+        // prologue walks it into the other building (the stray-seat class).
+        const usedArm = new Set<string>();
+        const usedAmmo = new Set<string>();
+        for (const seat of [...seats.values()].sort((l, r) => l.index - r.index)) {
+          const me = seat.world.self();
+          const here = me === undefined ? undefined : seat.world.placeOf(me)?.id;
+          const pick = (ids: string[], used: Set<string>): string | undefined => {
+            if (ids.length === 0) return undefined;
+            const local = here === undefined ? [] : ids.filter((id) => cratePlace.get(id) === here);
+            const pool = local.length > 0 ? local : ids;
+            const free = pool.find((id) => !used.has(id)) ?? pool[0]!;
+            used.add(free);
+            return free;
+          };
+          const weapon = pick(weaponCrates, usedArm);
+          const ammo = pick(ammoCrates, usedAmmo);
+          if (weapon !== undefined) pinnedArm.set(seat.index, weapon);
+          if (ammo !== undefined) pinnedAmmo.set(seat.index, ammo);
+        }
+        record(`MATCH crates weapon=${weaponCrates.length} ammo=${ammoCrates.length} pins=${[...pinnedArm.entries()].map(([i, id]) => `${i}:${id}`).join(",") || "-"}`);
         const prologue: Promise<void>[] = [];
         for (const seat of [...seats.values()].sort((l, r) => l.index - r.index)) {
           const pair = (async (): Promise<void> => {
             // 307: the match prologue is a team order — advisory claims acquire
             // without waiting on the shared goal claim (seven seats queued on it
             // for 100 s and still ended weaponless, 307-match8).
-            await dispatchTo(seat, "arm", `match arm seat=${seat.index}`, { claim: "advisory" });
+            const armPin = pinnedArm.get(seat.index);
+            const ammoPin = pinnedAmmo.get(seat.index);
+            await dispatchTo(seat, `arm${armPin ? ` ${armPin}` : ""}`, `match arm seat=${seat.index}${armPin ? ` pin=${armPin}` : ""}`, { claim: "advisory" });
             await sleep(200);
-            await dispatchTo(seat, "reload", `match reload seat=${seat.index}`, { claim: "advisory" });
+            await dispatchTo(seat, `reload${ammoPin ? ` ${ammoPin}` : ""}`, `match reload seat=${seat.index}${ammoPin ? ` pin=${ammoPin}` : ""}`, { claim: "advisory" });
             // 307: staging is per seat — the lead leaves the hall at once and
             // opens the door on its way, instead of idling for the slowest arm.
             const slot = slotFor(seat);

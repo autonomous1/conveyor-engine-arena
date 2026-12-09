@@ -1021,6 +1021,27 @@ function planToPoint(
 }
 
 /**
+ * 308: the fixed-target approach stall. The door stand does not move, so the
+ * metric is DISTANCE CLOSURE (not path — the wall slide is ~0.3 m/s, a 3 m path
+ * floor never trips): the best distance must improve by `improvementM` within
+ * `windowMs`.
+ */
+export function approachStalled(
+  samples: readonly { d: number; at: number }[],
+  now: number,
+  windowMs: number,
+  improvementM: number,
+): boolean {
+  if (samples.length === 0) return false;
+  const first = samples[0]!;
+  // Within arrival tolerance of the stand: the jamb is the stand point, not a stall.
+  if (first.d <= 1) return false;
+  if (now - first.at < windowMs) return false;
+  const best = Math.min(...samples.map((sample) => sample.d));
+  return best > first.d - improvementM;
+}
+
+/**
  * 307: the pursuit's no-progress rule on the pawn's PATH/NET ratio. A corner
  * oscillation walks several metres (path) while going nowhere (net), whatever its
  * amplitude — a 6 m-amplitude slide still nets <0.5 of its path; a real approach
@@ -1237,10 +1258,13 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
   let coverHold: { x: number; z: number; broken: boolean | undefined } | undefined;
   let tick = 0;
-  const seen: Array<{ x: number; z: number; at: number }> = [];
+  const seen: Array<{ d: number; at: number }> = [];
   let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
   // 307: the path/net window — 6 s, >3 m walked, <1.5 m net means a corner slide.
+  // 310: the samples keep their (x, z, at) shape, and the prune horizon is LONGER
+  // than the check window (7 s vs 6 s): the audit found the old prune (>6 s) removed
+  // the boundary sample a tick before the check (>=6 s) could use it — 0 fires.
   const progressSamples: Array<{ x: number; z: number; at: number }> = [];
   log("attack: acquire");
   while (clock() < deadline) {
@@ -1376,7 +1400,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       // range gate would have missed it). Progress = the best range improving;
       // position displacement is useless here (the corner slide moves at ~1 m/s).
       progressSamples.push({ x: me.x, z: me.z, at: now });
-      while (progressSamples.length > 2 && now - progressSamples[0]!.at > 6_000) progressSamples.shift();
+      while (progressSamples.length > 2 && now - progressSamples[0]!.at > 7_000) progressSamples.shift();
       if (pursuitStalled(progressSamples, now, 6_000, 3, 0.5)) {
         const first = progressSamples[0]!;
         const last = progressSamples[progressSamples.length - 1]!;
@@ -2311,6 +2335,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     }
     let dewedgeTicks = dewedge ? 15 : 0;
     let follow = makeFollow(walked);
+    // 308: the approach's stall window. The walk to the queue/stand re-plans to the
+    // same corner every 200 ms and the seat slides on the hall wall for tens of
+    // seconds (307-match9: 46 s to stage; 4-20 collisions/seat). The queue/gate WAIT
+    // is not a stall — `waitingGate` suppresses the window there.
+    const STALL_WIN_MS = 6_000;
+    const stallSamples: Array<{ d: number; at: number }> = [];
+    let reroutes = 0;
+    let waitingGate = false;
     let atQueue = rank0 > 0;
     return {
       id,
@@ -2324,6 +2356,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         session.claims.acquire(doneKey(rank), D.team.doneClaimTtlMs);
       },
       tick(current, nowTick, now) {
+        waitingGate = false;
         if (dewedge !== undefined && dewedgeTicks > 0) {
           const dg = walked.grid;
           const di = Math.floor((current.x - dg.minX) / dg.cell);
@@ -2336,6 +2369,29 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             const yaw = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
             send({ ...moveIntent(yaw, 1, 0), yaw });
             return "running";
+          }
+        }
+        // 308: the approach stall — distance closure to the stand/queue point.
+        if (!waitingGate) {
+          const lastPoint = walked.points[walked.points.length - 1];
+          const tgt = lastPoint ? { x: lastPoint[0], z: lastPoint[2] } : stand;
+          const dNow = Math.hypot(current.x - tgt.x, current.z - tgt.z);
+          stallSamples.push({ d: dNow, at: now });
+          while (stallSamples.length > 2 && now - stallSamples[0]!.at > STALL_WIN_MS) stallSamples.shift();
+          const firstS = stallSamples[0]!;
+          if (reroutes < 3 && dNow > 1 && now - firstS.at >= STALL_WIN_MS && approachStalled(stallSamples, now, STALL_WIN_MS, 0.5)) {
+            reroutes += 1;
+            stallSamples.length = 0;
+            const target = reroutes % 2 === 1 ? nearStand : stand;
+            const rewalked = walkToPoint(current, target, new Set());
+            log(`door noprogress at=${current.x.toFixed(2)},${current.z.toFixed(2)} d=${dNow.toFixed(2)} best=${Math.min(...[dNow]).toFixed(2)} win=${(STALL_WIN_MS / 1000).toFixed(1)}`);
+            if (rewalked) {
+              walked = rewalked;
+              follow = makeFollow(rewalked);
+              log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=${reroutes % 2 === 1 ? "side" : "waypoint"}`);
+            } else {
+              log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=no-plan`);
+            }
           }
         }
         const self = session.world.self();
@@ -2359,6 +2415,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             log(`QUEUE hold seat=${hold?.id ?? "?"} rank=${rank} at=${hold ? `${hold.x.toFixed(1)},${hold.z.toFixed(1)}` : "?"} reason=${gate.timeout}`);
           }
           if (!gate.pass && !prevDone) {
+            waitingGate = true;
             const stepGate = follow.step(current, otherPawns(session), nowTick);
             send(stepGate.input);
             if (stepGate.status === "stuck") return "stuck";

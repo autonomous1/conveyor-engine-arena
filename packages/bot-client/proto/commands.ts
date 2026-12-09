@@ -655,6 +655,9 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
 
 const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   if ((world.weapon() ?? "") !== "") return { ok: true, code: 0, note: "already-armed" };
+  // 310: `arm <crateId>` — the match pins a distinct crate per seat (the args were
+  // ignored before, so seven seats raced for the same hall crate and one aborted).
+  const armPin = typeof _a.crate === "string" && _a.crate.length > 0 ? _a.crate : undefined;
   const failures: string[] = [];
   const tried = new Set<string>();
   // Re-scan each attempt: a concurrent seat may take a prop between the scan
@@ -669,7 +672,9 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
     // 307: local-first, but never let a spent local pool starve the seat — when
     // every local candidate was already tried, fall back to the whole pool
     // (307-match8: seat 6 tried five hall crates, then broke instead of leaving).
-    const candidate = armLocal.find((row) => !tried.has(row.item.id))
+    const pinned = armPin === undefined ? undefined : armPool.find((row) => row.item.id === armPin && !tried.has(row.item.id));
+    const candidate = pinned
+      ?? armLocal.find((row) => !tried.has(row.item.id))
       ?? armPool.find((row) => !tried.has(row.item.id));
     if (!candidate) break;
     tried.add(candidate.item.id);
