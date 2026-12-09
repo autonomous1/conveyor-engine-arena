@@ -1,9 +1,9 @@
 /**
- * The bot command layer: twenty-one typed handlers over a connected BotSession.
+ * The bot command layer: twenty-two typed handlers over a connected BotSession.
  * Node-only: no CLI, no token, no filesystem. The caller passes the doctrine;
  * absent = DEFAULT_DOCTRINE (the CLI resolves the brain file).
  */
-// ARCHITECTURE: The bot's twenty-one-handler command surface: parse, dispatch,
+// ARCHITECTURE: The bot's twenty-two-handler command surface: parse, dispatch,
 //   status, and the cooperative abort, over a connected session.
 // Wiring: drivers under packages/bot-client/tests create one host and call
 //   `dispatch`; `parseCommand` is the typed entry for a second bot.
@@ -21,7 +21,13 @@
 //   seat gets the k-th outdoor crate (test: teamAssignedCrate_gives_each_seat_its_kth_crate);
 //   `rearm` is the reload cycle, not a `hasAmmo` plan; the host's timers and
 //   deadlines read the injected clock (`options.now`, default `Date.now`), never
-//   the wall clock directly (the engine's sleeps stay wall-clock).
+//   the wall clock directly (the engine's sleeps stay wall-clock); a live
+//   `brain {path}` upload validates the file under `brains/`, swaps the
+//   doctrine/policy and logs the hash (a busy host needs `force`); the hunt's
+//   enemies set is the roster's foes (never the operator), a 15 s slice that does
+//   not close on a foe by 1.5 m switches the target, a match hunt prefers a foe
+//   over an NPC, the arm/reload prefer the seat's own place and the arm pins the
+//   match's crate, and every hunt exit logs a `MATCH` row.
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { resolve as resolvePath, sep } from "node:path";
@@ -459,8 +465,11 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   // 294: the brain can be swapped live (`brain {path}`); the handlers read the
   // bindings at call time, so a reassignment reaches the next task.
   let doctrine = options.doctrine ?? brainFile.doctrine ?? DEFAULT_DOCTRINE;
-  let policy = options.policy ?? brainFile.policy;
-  if (!policy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
+  const initialPolicy = options.policy ?? brainFile.policy;
+  if (!initialPolicy) throw new Error("brain policy missing: the combat vocabulary is JSON (P1)");
+  // A live upload may replace it; the declared type keeps the handlers' argument
+  // non-optional (the proto's inferred `let` lost the narrowing inside closures).
+  let policy: BrainPolicy = initialPolicy;
   // The G1 identity: the canonical hash of the resolved brain (289).
   let brainId = brainFile.id;
   let brainHash = createHash("sha256").update(canonicalJson(brainFile)).digest("hex");
@@ -484,7 +493,7 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   };
   const BRAIN_MAX_BYTES = 64 * 1024;
   /** Resolve a brain under `brains/`, validate it, and swap; the old brain stays on failure. */
-  const brainUpload = (a: Record<string, unknown>): CommandResult => {
+  const brainUpload = async (a: Record<string, unknown>): Promise<CommandResult> => {
     const rel = typeof a.path === "string" ? a.path : "";
     const force = a.force === true;
     if (!rel) return { ok: false, code: 1, why: "path-required" };

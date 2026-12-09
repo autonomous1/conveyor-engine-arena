@@ -7,12 +7,13 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { runMission } from "./brain.js";
 import { DEFAULT_BRAIN_PATH, resolveBrainChoice, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
+import { loadTeam, memberAt, resolveMemberBrain, type TeamFile, type TeamMember } from "./team-json.js";
 
 import { BotAuthRejected, BotRejected, connectBot, type BotSession } from "./connection.js";
 import { parseMission } from "./missions.js";
 import { openNodeSocket } from "./node-socket.js";
 
-const HELP = `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player]
+const HELP = `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player] [--team <file>] [--seat <n>]
 ce-bot run --url <ws://host> --token-file <path> --goal <mission> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa] [--count <n>] [--timeout-s <seconds>] [--brain <file>] [--brain-role <role>] [--risk low|medium|high]
 
 connect  Open a seat, print a world-model summary every 5s, and stay idle.
@@ -39,6 +40,10 @@ Options:
   --brain         An explicit brain JSON (wins over the role map)
   --brain-role    A brain role from brains/roles.json (e.g. soldier, commander)
   --risk          The role's risk bundle (default: the role's default)
+  --team          A team JSON (packages/bot-client/teams/*.json): the seat's member
+                  supplies the model and the brain; an explicit --model/--brain wins
+  --seat          The first seat the team file is read at (default 1; --count adds 1)
+  --dry-run       Print the resolved team member for the seat and exit
   --help          Show this help
 
 Exit codes: 0 goal met, 1 usage or connection error, 2 no plan, 3 timeout, 4 auth or seat rejected.
@@ -62,6 +67,9 @@ type Args = {
   brain?: string;
   brainRole?: string;
   risk?: string;
+  team?: string;
+  seat?: number;
+  dryRun?: boolean;
 };
 
 type Io = {
@@ -103,7 +111,15 @@ function parseArgs(argv: readonly string[]): Args {
       const timeoutS = Number(text);
       if (!Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error(`bad timeout ${text}`);
       out.timeoutS = timeoutS;
-    } else if (arg === "--brain") out.brain = value();
+    } else if (arg === "--team") out.team = value();
+    else if (arg === "--dry-run") out.dryRun = true;
+    else if (arg === "--seat") {
+      const text = value();
+      const seat = Number(text);
+      if (!Number.isInteger(seat) || seat < 1) throw new Error(`bad seat ${text}`);
+      out.seat = seat;
+    }
+    else if (arg === "--brain") out.brain = value();
     else if (arg === "--brain-role") out.brainRole = value();
     else if (arg === "--risk") {
       const risk = value();
@@ -176,6 +192,34 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
     log(HELP);
     return 1;
   }
+  let team: TeamFile | undefined;
+  try {
+    if (args.team !== undefined) team = loadTeam(args.team);
+  } catch (err) {
+    error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
+  if (args.dryRun === true) {
+    if (!team) {
+      error("--dry-run needs --team");
+      return 1;
+    }
+    const seat = args.seat ?? 1;
+    const member = memberAt(team, seat);
+    if (!member) {
+      error(`team ${args.team}: no member at seat ${seat}`);
+      return 1;
+    }
+    const explicitBrain = args.brain !== undefined || args.brainRole !== undefined;
+    const brain = explicitBrain
+      ? `explicit:${args.brain ?? `role:${String(args.brainRole)}`}`
+      : member.brain.path !== undefined
+        ? `path:${member.brain.path}`
+        : `role:${String(member.brain.role)}${member.brain.risk === undefined ? "" : ` risk:${member.brain.risk}`}`;
+    log(`TEAM seat=${seat} name=${member.name} model=${args.model ?? member.model} brain=${brain}`);
+    return 0;
+  }
+
   if (!args.url || !args.tokenFile) {
     error(`${args.command} needs --url and --token-file`);
     log(HELP);
@@ -206,9 +250,12 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
     return 1;
   }
 
+
+  /** The explicit brain flags win over the team member's brain. */
+  const explicitBrain = args.brain !== undefined || args.brainRole !== undefined;
   let doctrine: BrainDoctrine | undefined;
   let policy: BrainPolicy | undefined;
-  if (args.command === "run") {
+  if (args.command === "run" && team === undefined) {
     try {
       const choice = resolveBrainChoice(
         {
@@ -232,16 +279,46 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
   const count = args.command === "run" ? args.count ?? 1 : 1;
   const role = args.command === "run" ? args.role ?? "bot" : args.role;
   const timeoutMs = (args.timeoutS ?? 300) * 1000;
+  const baseSeat = args.seat ?? 1;
+  /** The per-seat brain of a team run (the explicit flags win). */
+  const seatBrains: Array<{ doctrine?: BrainDoctrine; policy?: BrainPolicy }> = [];
 
   try {
     for (let i = 0; i < count; i += 1) {
+      const seat = baseSeat + i;
+      const member = team === undefined ? undefined : memberAt(team, seat);
+      if (team !== undefined && member === undefined) {
+        error(`team ${args.team}: no member at seat ${seat}`);
+        stop();
+        return 1;
+      }
+      const model = args.model ?? member?.model;
+      if (args.command === "run") {
+        if (member !== undefined && !explicitBrain) {
+          const brain = resolveMemberBrain(member);
+          seatBrains.push({ doctrine: brain.doctrine, ...(brain.policy ? { policy: brain.policy } : {}) });
+        } else if (member !== undefined) {
+          const choice = resolveBrainChoice({
+            ...(args.brain === undefined ? {} : { file: args.brain }),
+            ...(args.brainRole === undefined ? {} : { role: args.brainRole }),
+            ...(args.risk === undefined ? {} : { risk: args.risk }),
+          });
+          if (!choice) {
+            error(`SELECT unknown=${args.brainRole ?? "?"} no-brain`);
+            return 2;
+          }
+          seatBrains.push({ doctrine: choice.file.doctrine, ...(choice.file.policy ? { policy: choice.file.policy } : {}) });
+        } else {
+          seatBrains.push({ doctrine, ...(policy ? { policy } : {}) });
+        }
+      }
       const name = count > 1 ? `bot-${i + 1}` : args.name ?? "bot";
       const session = await connectBot({
         url: args.url,
         token,
         name,
         ...(role ? { role } : {}),
-        ...(args.model ? { model: args.model } : {}),
+        ...(model ? { model } : {}),
         ...(sceneGraph !== undefined ? { sceneGraph } : {}),
         ...(regions !== undefined ? { regions } : {}),
         openSocket: openNodeSocket,
@@ -266,13 +343,17 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
     });
   }
 
-  const codes = await Promise.all(sessions.map((session) => runMission(session, mission!, {
-    timeoutMs,
-    doctrine,
-    ...(policy ? { policy } : {}),
-    log,
-    error,
-  })));
+  const teamDoctrine = team === undefined ? undefined : seatBrains;
+  const codes = await Promise.all(sessions.map((session, index) => {
+    const brain = teamDoctrine?.[index];
+    return runMission(session, mission!, {
+      timeoutMs,
+      ...(brain?.doctrine !== undefined ? { doctrine: brain.doctrine } : {}),
+      ...(brain?.policy !== undefined ? { policy: brain.policy } : {}),
+      log,
+      error,
+    });
+  }));
   stop();
   return codes.find((code) => code !== 0) ?? 0;
 }

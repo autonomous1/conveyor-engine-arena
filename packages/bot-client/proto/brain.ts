@@ -50,6 +50,13 @@
 //   local literal; every plan/replan/safety/deadline decision reads the injected
 //   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
 //   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
+//   the attack's no-fire set is the self and the operator — a friend is kept out by
+//   the enemies set/corridor, not this backstop (test: the_305_no_fire_set_is_the_self_and_the_operator);
+//   a pursue that slides 6 s under 0.5 net/path aborts as no-progress
+//   (test: pursuitStalled_fires_on_a_corner_slide); the door approach re-routes
+//   (the stand side, then the near stand) after a 6 s stall whose distance stops
+//   closing (test: approachStalled_fires_when_the_distance_stops_closing), and a
+//   door-set id resolves to its leaf when the base has no body;
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -1025,6 +1032,8 @@ function planToPoint(
  * metric is DISTANCE CLOSURE (not path — the wall slide is ~0.3 m/s, a 3 m path
  * floor never trips): the best distance must improve by `improvementM` within
  * `windowMs`.
+ * @invariant A stalled approach trips the rule and a closing one does not
+ *            (test: approachStalled_fires_when_the_distance_stops_closing).
  */
 export function approachStalled(
   samples: readonly { d: number; at: number }[],
@@ -1048,6 +1057,8 @@ export function approachStalled(
  * (however curved) nets most of its path. `samples` is the (x, z, at) window.
  * @post True once the window spans `windowMs`, the path exceeded `minPathM`, and the
  *       net displacement stayed under `ratio` of the path.
+ * @invariant A corner slide trips the rule and a straight approach does not
+ *            (test: pursuitStalled_fires_on_a_corner_slide).
  */
 export function pursuitStalled(
   samples: readonly { x: number; z: number; at: number }[],
@@ -1074,6 +1085,8 @@ export function pursuitStalled(
  * @post Returns 0 on dead, 2 on refused/lost/no_ammo/died/no_dag/retreat, 3 on
  *       timeout; no shot whose eye-to-target corridor contains a friend or the
  *       operator. The retreat plans one cover/away point and holds when none plans.
+ * @invariant The refusal is the self and the operator only; a roster foe reaches
+ *            the planner (test: a_roster_foe_is_not_refused_by_the_old_player_guard).
  */
 export async function runAttack(session: BotSession, targetId: number, opts: BrainOptions = {}): Promise<number> {
   const clock = opts.now ?? Date.now;
@@ -1258,7 +1271,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
   let coverHold: { x: number; z: number; broken: boolean | undefined } | undefined;
   let tick = 0;
-  const seen: Array<{ d: number; at: number }> = [];
+  const seen: Array<{ x: number; z: number; at: number }> = [];
   let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
   // 307: the path/net window — 6 s, >3 m walked, <1.5 m net means a corner slide.
@@ -2358,7 +2371,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       tick(current, nowTick, now) {
         waitingGate = false;
         if (dewedge !== undefined && dewedgeTicks > 0) {
-          const dg = walked.grid;
+          const dg = walked!.grid;
           const di = Math.floor((current.x - dg.minX) / dg.cell);
           const dj = Math.floor((current.z - dg.minZ) / dg.cell);
           const stillBlocked = di < 0 || dj < 0 || di >= dg.w || dj >= dg.h || dg.blocked[dj * dg.w + di] !== 0;
@@ -2373,7 +2386,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
         // 308: the approach stall — distance closure to the stand/queue point.
         if (!waitingGate) {
-          const lastPoint = walked.points[walked.points.length - 1];
+          const lastPoint = walked!.points[walked!.points.length - 1];
           const tgt = lastPoint ? { x: lastPoint[0], z: lastPoint[2] } : stand;
           const dNow = Math.hypot(current.x - tgt.x, current.z - tgt.z);
           stallSamples.push({ d: dNow, at: now });
