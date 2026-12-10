@@ -72,7 +72,7 @@ import { createNavCache, planLegs, type PlanLegsOptions } from "../../../src/sha
 import { planPath } from "../../../src/shared/nav/path.js";
 import { resolveStand, type DoorView, type Stand } from "../../../src/shared/nav/stand.js";
 import type { BakedRegionsFile } from "../../../src/shared/nav/regions.js";
-import { planRoute, type Gate } from "../../../src/shared/nav/route.js";
+import { planRoute, type Gate, type PortalPreference } from "../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../src/shared/pickups.js";
 import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src/shared/scene-graph.js";
 import type { BotSession } from "./connection.js";
@@ -1775,11 +1775,43 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // The union: the combat ladder adds places a mission-shaped grounding would
     // miss (a health crate is neither a key nor gear).
     const groundStarted = performance.now();
-    actions = groundActions(graph, placements, groundGoalsNow(), stand);
+    // 320 (the 319 sync): the portal rule's runtime preference — the step's stand
+    // and the team's pad side (the mates' centroid). The shared grounding picks
+    // the legal leaf/side from it, so the proto plans the pad-side door.
+    const teamPadPoint = (): { x: number; z: number } | undefined => {
+      const selfP = session.world.self();
+      if (selfP === undefined) return undefined;
+      const teamP = session.world.teamOf(selfP.id);
+      const mates = teamP === undefined
+        ? [selfP]
+        : [selfP, ...session.world.others()].filter((pawn) => session.world.teamOf(pawn.id) === teamP);
+      if (mates.length === 0) return undefined;
+      return {
+        x: mates.reduce((sum, pawn) => sum + pawn.x, 0) / mates.length,
+        z: mates.reduce((sum, pawn) => sum + pawn.z, 0) / mates.length,
+      };
+    };
+    const portalPrefer: PortalPreference | undefined = stand === undefined
+      ? undefined
+      : {
+        targetPlace: stand.place,
+        targetPoint: { x: stand.x, z: stand.z },
+        ...(teamPadPoint() === undefined ? {} : { padPoint: teamPadPoint() }),
+        // 320: the live leaf state — the rule prefers an unlocked/open leaf.
+        doorState: (id: string | undefined) => {
+          if (id === undefined) return undefined;
+          const leaf = session.world.door(id) ? id : session.world.door(`${id}-0`) ? `${id}-0` : id;
+          const row = session.world.door(leaf);
+          if (row === undefined) return undefined;
+          if (row.locked) return "locked" as const;
+          return row.open ? "open" as const : "closed" as const;
+        },
+      };
+    actions = groundActions(graph, placements, groundGoalsNow(), stand, portalPrefer);
     // The mission's own plan must not inherit the ladder union's extra places
     // (the e1 exit a combat/ladder goal grounds); it uses the direct shared set
     // that `chooseGoal` plans in the 253 diagnostic (254).
-    missionActions = groundActions(graph, placements, [goal], stand);
+    missionActions = groundActions(graph, placements, [goal], stand, portalPrefer);
     const addBoth = (act: Action<BotCtx>): void => {
       if (!actions.some((row) => row.id === act.id)) actions.push(act);
       if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
@@ -2031,12 +2063,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             if (selfP !== undefined && near !== undefined) {
               if (selfP.id > near.id) {
                 if (yieldUntil < now) yieldUntil = now + 600;
-                // Sidestep to the right of the bearing (stepping straight away can
-                // press into a wall behind); the lower id proceeds.
-                const bx = near.x - current.x;
-                const bz = near.z - current.z;
-                const yawR = Math.atan2(bz, -bx);
-                send({ ...moveIntent(yawR, 1, 0), yaw: yawR });
+                // 320: HOLD, do not sidestep — a tangential sidestep orbits the
+                // other pawn forever. The higher id stops; the lower proceeds.
+                send({ moveX: 0, moveZ: 0, yaw: current.yaw });
                 if (!yieldLogged) {
                   yieldLogged = true;
                   log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=1`);
@@ -2227,10 +2256,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             .filter((p) => p.id !== selfC.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.2)
             .sort((l, r) => l.id - r.id)[0];
           if (selfC !== undefined && nearC !== undefined && selfC.id > nearC.id) {
-            const bx = nearC.x - current.x;
-            const bz = nearC.z - current.z;
-            const yawR = Math.atan2(bz, -bx);
-            send({ ...moveIntent(yawR, 1, 0), yaw: yawR });
+            // 320: hold (the sidestep orbited); the lower id proceeds.
+            send({ moveX: 0, moveZ: 0, yaw: current.yaw });
             return "running";
           }
         }
@@ -2932,6 +2959,22 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
               grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
               door: { id: doorId, target: goal },
             };
+          }
+        }
+      }
+      // 320: a blocked start cell / unsatisfiable state gets ONE de-wedge probe —
+      // re-plan from 1.2 m in six directions before declaring it unsatisfiable.
+      if (plan.reason === "unsatisfiable") {
+        for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [1.2, 1.2], [-1.2, -1.2]]) {
+          const alt = planPath(graph, { x: pose.x + dx, y: pose.y, z: pose.z + dz }, goal, gate, {
+            view: navView(session, omit),
+            cache,
+            regions: bakedRegions(session),
+          });
+          if (alt.ok) {
+            log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);
+            const altPoints = alt.points.map(triple);
+            return { points: altPoints, grid: gridFor(session, graph, altPoints, omit, placeY(graph, pose), log) };
           }
         }
       }
