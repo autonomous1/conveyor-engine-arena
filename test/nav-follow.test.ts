@@ -399,3 +399,25 @@ test("follower_never_holds_at_a_blocked_probe", () => {
   assert.equal(status, "stuck", `status ${status} at ${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
   assert.ok(furthest > 4, `did not reach the blocked strip: x ${furthest.toFixed(2)}`);
 });
+
+test("the_aperture_stuck_is_named_earlier_than_the_open_walk", () => {
+  // 319: a fixed pose at a door strip is a wedge (a crowd at the aperture); the
+  // follower must name it at the shorter 20-tick window, not wait for 40.
+  const grid = gridOf({ minX: -2, maxX: 4, minZ: -2, maxZ: 2 });
+  const passage = { a: { x: 0.5, z: -1 }, b: { x: 0.5, z: 1 }, halfWidth: 0.3 };
+  const pose = { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
+  const atAperture = createFollower([[0, 0, 0], [0.5, 0, 0], [3, 0, 0]], grid, { radius: PAWN_RADIUS, passages: [passage] });
+  let apertureStep = atAperture.step(pose, [], 1);
+  for (let tick = 2; tick <= 21; tick += 1) apertureStep = atAperture.step(pose, [], tick);
+  assert.equal(apertureStep.status, "stuck");
+  assert.equal(apertureStep.reason, "aperture");
+
+  // The same fixed pose away from any strip keeps the open-walk 40 ticks.
+  const open = createFollower([[0, 0, 0], [3, 0, 0]], grid, { radius: PAWN_RADIUS });
+  let openStep = open.step(pose, [], 1);
+  for (let tick = 2; tick <= 21; tick += 1) openStep = open.step(pose, [], tick);
+  assert.equal(openStep.status, "running", "an open walk has not wedged yet at 20");
+  for (let tick = 22; tick <= 41; tick += 1) openStep = open.step(pose, [], tick);
+  assert.equal(openStep.status, "stuck");
+  assert.equal(openStep.reason, undefined);
+});

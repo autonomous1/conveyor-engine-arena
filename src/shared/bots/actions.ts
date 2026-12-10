@@ -7,7 +7,7 @@
 //   unlock, pickup, and their costs.
 // Wiring: server/bot-brain.ts plans with them; shared/nav/route.ts supplies
 //   route costs.
-import { createRoadCache, planRoute, routePlaceCosts, type Gate, type RoadCache } from "../nav/route.js";
+import { createRoadCache, planRoute, portalAllowed, portalCandidates, routePlaceCosts, type Gate, type PortalPreference, type RoadCache } from "../nav/route.js";
 import type { PickupPlacement } from "../pickups.js";
 import type { Stand } from "../nav/stand.js";
 import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../scene-graph.js";
@@ -100,6 +100,8 @@ export function groundActions(
   pickups: readonly PickupPlacement[],
   goals?: readonly { want: WorldState }[],
   stand?: Stand,
+  /** 319: the portal rule's runtime preference (the target and the team's pad side). */
+  prefer?: PortalPreference,
 ): Action<BotCtx>[] {
   const actions: Action<BotCtx>[] = [];
   const rideGoals = rideTargets(graph, goals, stand);
@@ -129,7 +131,15 @@ export function groundActions(
   const doors = doorPortals(graph);
   const routed = chosen ? doors.filter((portal) => portal.locked === true && portal.key) : doors;
   for (const portal of routed) {
-    for (const side of sides(portal)) actions.push(goToDoor(doorId(portal), side.place, side.point));
+    // 319: one rule for the door choice. A portal with no legal side under the
+    // preference is kept rather than dropped — the plan must not lose its only
+    // exit (the route's own side check still applies).
+    const candidates = portalCandidates(portal);
+    const allowed = prefer === undefined ? candidates : candidates.filter((candidate) => portalAllowed(candidate.fromPlace, candidate.toPlace, candidate.exit, prefer));
+    const keep = allowed.length > 0 ? allowed : candidates;
+    for (const candidate of keep) {
+      actions.push(goToDoor(doorId(portal), candidate.fromPlace, { x: candidate.enter[0], y: candidate.enter[1], z: candidate.enter[2] }));
+    }
   }
 
   for (const portal of routed) {

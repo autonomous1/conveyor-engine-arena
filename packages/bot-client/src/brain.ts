@@ -74,6 +74,7 @@ import { resolveStand, type DoorView, type Stand } from "../../../src/shared/nav
 import type { BakedRegionsFile } from "../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../src/shared/pickups.js";
+import type { PortalPreference } from "../../../src/shared/nav/route.js";
 import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src/shared/scene-graph.js";
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
@@ -1664,20 +1665,44 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const match = /^assault:(\d+)$/.exec(goal.id);
     return match ? Number(match[1]) : undefined;
   };
+  /**
+   * 319: the team's side for the portal rule — the mates' centroid (the staging
+   * start is at the pad; the exterior leaf on this side is the pad-side one).
+   */
+  const teamPadPoint = (): { x: number; z: number } | undefined => {
+    const self = session.world.self();
+    if (!self) return undefined;
+    const team = session.world.teamOf(self.id);
+    const mates = team === undefined
+      ? [self]
+      : [self, ...session.world.others()].filter((pawn) => session.world.teamOf(pawn.id) === team);
+    if (mates.length === 0) return undefined;
+    return {
+      x: mates.reduce((sum, pawn) => sum + pawn.x, 0) / mates.length,
+      z: mates.reduce((sum, pawn) => sum + pawn.z, 0) / mates.length,
+    };
+  };
   const ensureGround = (): boolean => {
     const graph = session.world.sceneGraph();
     if (!graph) return false;
     const hash = session.world.sceneGraphHash() ?? "local";
     if (ctx && hash === grounded) return true;
     placements = session.world.pickupPlacements();
+    const portalPrefer: PortalPreference | undefined = stand === undefined
+      ? undefined
+      : {
+        targetPlace: stand.place,
+        targetPoint: { x: stand.x, z: stand.z },
+        ...(teamPadPoint() === undefined ? {} : { padPoint: teamPadPoint() }),
+      };
     // The union: the combat ladder adds places a mission-shaped grounding would
     // miss (a health crate is neither a key nor gear).
     const groundStarted = performance.now();
-    actions = groundActions(graph, placements, groundGoalsNow(), stand);
+    actions = groundActions(graph, placements, groundGoalsNow(), stand, portalPrefer);
     // The mission's own plan must not inherit the ladder union's extra places
     // (the e1 exit a combat/ladder goal grounds); it uses the direct shared set
     // that `chooseGoal` plans in the 253 diagnostic (254).
-    missionActions = groundActions(graph, placements, [goal], stand);
+    missionActions = groundActions(graph, placements, [goal], stand, portalPrefer);
     const addBoth = (act: Action<BotCtx>): void => {
       if (!actions.some((row) => row.id === act.id)) actions.push(act);
       if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
@@ -1707,7 +1732,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const lockedDoors = new Set(
       graph.portals.filter((portal) => portal.kind === "door" && portal.locked === true).map((portal) => portal.door ?? portal.id),
     );
-    const doorActions = groundActions(graph, placements, undefined)
+    const doorActions = groundActions(graph, placements, undefined, undefined, portalPrefer)
       .filter((act) => act.id.startsWith("goToDoor:") && !lockedDoors.has(act.id.slice("goToDoor:".length).split(":")[0]!));
     let doorAdded = 0;
     for (const act of doorActions) {
@@ -1757,7 +1782,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         let bestD = Infinity;
         let bestWhy = "nearest";
         const pick = (destinationOnly: boolean): void => {
-          for (const act of groundActions(graph, placements, undefined)) {
+          for (const act of groundActions(graph, placements, undefined, undefined, portalPrefer)) {
             if (!act.id.startsWith("goToDoor:")) continue;
             const [door, side] = act.id.slice("goToDoor:".length).split(":");
             if (door === undefined || side !== hall) continue;

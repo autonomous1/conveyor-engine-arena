@@ -304,6 +304,105 @@ function weigh(
   return { strict: portal.cost + extra, loose: portal.cost + extra };
 }
 
+/** A directed portal candidate: the side it enters/exits and its two places. */
+export type PortalCandidate = { portal: ScenePortal; fromPlace: string; toPlace: string; enter: Vec3; exit: Vec3 };
+
+/**
+ * The runtime preference for a hall↔outside step (319): the target and the
+ * team's pad side. Not a doctrine key — the caller supplies the live data.
+ */
+export type PortalPreference = {
+  /** The step's target place (`outside` for an exit step). */
+  targetPlace?: string;
+  /** The step's target point (the side test and the tie-break). */
+  targetPoint?: { x: number; z: number };
+  /** The team's pad side (the team's spawn/centroid at the staging start). */
+  padPoint?: { x: number; z: number };
+  /**
+   * 320: the live door state for the candidate's leaf. The rule must not prefer a
+   * locked pad-side leaf over an open far one (a `door-locked` no-plan).
+   */
+  doorState?: (id: string | undefined) => "open" | "closed" | "locked" | undefined;
+};
+
+/**
+ * 319: is the portal legal for this step? The interior-room portals are excluded
+ * when the step crosses the hall↔outside boundary, and the far leaf (an exit on
+ * the opposite side of the pad from the target) is excluded — it makes the
+ * out/in loop.
+ * @post A preference without a target/pad point allows every portal (the
+ *       default plan path is unchanged).
+ * @invariant The rule excludes the interior-room door and the far leaf for a
+ *            hall→outside step (test: choose_portal_excludes_the_interior_and_far_leaf).
+ */
+export function portalAllowed(fromPlace: string, toPlace: string, exit: Vec3, prefer: PortalPreference): boolean {
+  const outsideStep = prefer.targetPlace === "outside" || fromPlace === "outside" || toPlace === "outside";
+  // 320: the real room places are `<building>.room-a-…`, not a bare `room-` prefix —
+  // the old test never excluded the interior room doors (the cbake-5 room wedge).
+  const isRoom = (place: string): boolean => place.startsWith("room-") || place.includes(".room-");
+  if (outsideStep && (isRoom(fromPlace) || isRoom(toPlace))) return false;
+  const pad = prefer.padPoint;
+  const target = prefer.targetPoint;
+  if (pad === undefined || target === undefined) return true;
+  const tx = target.x - pad.x;
+  const tz = target.z - pad.z;
+  if (Math.hypot(tx, tz) < 1e-6) return true;
+  const ex = exit[0] - pad.x;
+  const ez = exit[2] - pad.z;
+  // The exit must be on the target's side of the pad (the far leaf is behind it).
+  return ex * tx + ez * tz > 0;
+}
+
+/**
+ * 319: the one portal choice for a step — the legal candidates nearest the
+ * target (and, on a tie, nearest the pad).
+ * @post The interior-excluded candidates are preferred; if the side test leaves
+ *       none, the interior-excluded set is used; without a preference the first
+ *       candidate is returned.
+ * @invariant The chosen portal is the pad-side leaf, not the interior room or the
+ *            far leaf (test: choose_portal_prefers_the_pad_side_leaf).
+ */
+export function choosePortal(
+  candidates: readonly PortalCandidate[],
+  prefer: PortalPreference,
+): PortalCandidate | undefined {
+  if (candidates.length === 0) return undefined;
+  const legal = candidates.filter((candidate) => portalAllowed(candidate.fromPlace, candidate.toPlace, candidate.exit, prefer));
+  const pool = legal.length > 0 ? legal : candidates.filter((candidate) => {
+    const outsideStep = prefer.targetPlace === "outside" || candidate.fromPlace === "outside" || candidate.toPlace === "outside";
+    return !(outsideStep && (candidate.fromPlace.startsWith("room-") || candidate.toPlace.startsWith("room-")));
+  });
+  const list = pool.length > 0 ? pool : candidates;
+  const target = prefer.targetPoint;
+  const pad = prefer.padPoint;
+  const score = (candidate: PortalCandidate): number => {
+    const toTarget = target === undefined ? 0 : Math.hypot(candidate.exit[0] - target.x, candidate.exit[2] - target.z);
+    const toPad = pad === undefined ? 0 : Math.hypot(candidate.enter[0] - pad.x, candidate.enter[2] - pad.z);
+    return toTarget + 0.5 * toPad;
+  };
+  // 320: the state filter — a locked leaf is never chosen while an unlocked one
+  // exists; among the unlocked, an open one wins over a closed one.
+  const state = prefer.doorState;
+  if (state !== undefined) {
+    const rows = list.map((candidate) => ({ candidate, state: state(candidate.portal.door ?? candidate.portal.id) }));
+    const unlocked = rows.filter((row) => row.state !== "locked");
+    if (unlocked.length > 0) {
+      const open = unlocked.filter((row) => row.state === "open");
+      const pool2 = (open.length > 0 ? open : unlocked).map((row) => row.candidate);
+      return [...pool2].sort((a, b) => score(a) - score(b))[0];
+    }
+  }
+  return [...list].sort((a, b) => score(a) - score(b))[0];
+}
+
+/** The directed candidates one portal offers (one per side). */
+export function portalCandidates(portal: ScenePortal): PortalCandidate[] {
+  return [
+    { portal, fromPlace: portal.a, toPlace: portal.b, enter: portal.at.a, exit: portal.at.b },
+    { portal, fromPlace: portal.b, toPlace: portal.a, enter: portal.at.b, exit: portal.at.a },
+  ];
+}
+
 function search(
   roads: Roads,
   origin: { id: string; point: Point },

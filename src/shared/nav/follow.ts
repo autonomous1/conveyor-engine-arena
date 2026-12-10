@@ -57,6 +57,11 @@ const PROBE_STEP = 0.25;
 const SIDE_PROBE = 0.6;
 /** Under this much closure in `STUCK_TICKS` the follower reports stuck. */
 const STUCK_TICKS = 40;
+/**
+ * 319: at a door aperture the wedge is named early — a crowd at one body-wide
+ * strip must not wait the full 40 ticks before the brain re-plans the queue.
+ */
+const APERTURE_STUCK_TICKS = 20;
 const STUCK_PROGRESS = 0.25;
 /** Stand this far outside `doorUseVolume`, on the bot's side of the leaf. */
 const DOOR_STAND_M = 0.3;
@@ -82,6 +87,8 @@ export type FollowInput = { moveX: number; moveZ: number; yaw: number };
 export type FollowStep = {
   input: FollowInput;
   status: "running" | "arrived" | "stuck";
+  /** 319: `aperture` when the stuck latched at a door strip (the shorter window). */
+  reason?: "aperture";
 };
 
 /**
@@ -181,6 +188,7 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
   let index = 0;
   let samples: Sample[] = [];
   let stuck = false;
+  let stuckReason: "aperture" | undefined;
   /** +1 passes on the right. Held until the pawn is behind, so a wall edge cannot flip it. */
   let passSign = 0;
 
@@ -206,7 +214,11 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
     const input = fitWish(pose, yaw, steered.forward, steered.strafe, rightBlocked, probeM);
     noteProgress(pose, tick);
-    return { input, status: stuck ? "stuck" : "running" };
+    return {
+      input,
+      status: stuck ? "stuck" : "running",
+      ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}),
+    };
   }
 
   function advance(pose: Pose): void {
@@ -400,13 +412,26 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     return command(forward, 0);
   }
 
+  /** 319: is the pose at a door aperture (inside or just short of the strip)? */
+  function atAperture(pose: Pose): boolean {
+    for (const passage of passages) {
+      if (segmentDistance(pose.x, pose.z, passage.a, passage.b) <= passage.halfWidth + 0.6) return true;
+    }
+    return false;
+  }
+
   function noteProgress(pose: Pose, tick: number): void {
     if (stuck) return;
+    const aperture = atAperture(pose);
+    const window = aperture ? APERTURE_STUCK_TICKS : STUCK_TICKS;
     const dist = xz(pose, path[index]!);
     samples.push({ tick, dist });
-    while (samples.length >= 2 && tick - samples[1]!.tick >= STUCK_TICKS) samples.shift();
+    while (samples.length >= 2 && tick - samples[1]!.tick >= window) samples.shift();
     const anchor = samples[0]!;
-    if (tick - anchor.tick >= STUCK_TICKS && anchor.dist - dist < STUCK_PROGRESS) stuck = true;
+    if (tick - anchor.tick >= window && anchor.dist - dist < STUCK_PROGRESS) {
+      stuck = true;
+      stuckReason = aperture ? "aperture" : undefined;
+    }
   }
 
   return { step };
