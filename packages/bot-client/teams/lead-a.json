@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "a",
+  "name": "Alpha",
+  "spawn": "a",
+  "friends": ["a"],
+  "foes": ["b"],
+  "objective": { "kind": "eliminate" },
+  "members": [
+    { "seat": 1, "name": "alpha-lead", "model": "combat-bot-green", "brain": { "path": "brains/team-a.json" } }
+  ]
+}
