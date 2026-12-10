@@ -2004,6 +2004,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // step after one 1 s window. Re-send the use once before giving up; the
     // retry is logged so a genuinely stuck door stays visible.
     let pressTries = 0;
+    // 324: a dynamic (pawn) stuck waits once here before the mission replans.
+    let pawnWaited = false;
     const releaseDoor = (): void => {
       if (!doorClaim) return;
       log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released`);
@@ -2061,7 +2063,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
-        if (step.status === "stuck") return "stuck";
+        if (step.status === "stuck") {
+          // 324: a dynamic blocker (a pawn) waits once before the mission replans.
+          if (step.reason === "pawn" && !pawnWaited) {
+            pawnWaited = true;
+            log("WALK pawn-hold");
+            return "running";
+          }
+          return "stuck";
+        }
         if (step.status === "arrived") {
           if (walked.doorId) {
             phase = "use";
@@ -2133,6 +2143,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let doorId = walked.door?.id;
     let retried = false;
     let stopped = false;
+    // 324: a dynamic (pawn) stuck waits once before the mission replans.
+    let pawnWaited = false;
     return {
       id,
       kind: "standAt",
@@ -2171,7 +2183,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
-        if (step.status === "stuck") return "stuck";
+        if (step.status === "stuck") {
+          if (step.reason === "pawn" && !pawnWaited) {
+            pawnWaited = true;
+            log("WALK pawn-hold");
+            return "running";
+          }
+          return "stuck";
+        }
         if (step.status === "arrived") {
           if (doorId) {
             phase = "press";
@@ -2822,6 +2841,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           view: navView(session, omit),
           cache,
           regions: bakedRegions(session),
+          pawns: otherPawns(session),
         });
         if (toDoor.ok) {
           const doorId = shut.portal.door ?? shut.portal.id;
@@ -2839,6 +2859,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       view: navView(session, omit),
       cache,
       regions: bakedRegions(session),
+      // 324: the plan-time pawn cost — a teammate's cells are blocked.
+      pawns: otherPawns(session),
     });
     if (!plan.ok) {
       if (plan.reason === "no-portal") {
@@ -2880,6 +2902,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             view: navView(session, omit),
             cache,
             regions: bakedRegions(session),
+            pawns: otherPawns(session),
           });
           if (alt.ok) {
             log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);
@@ -3384,7 +3407,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   return 3;
 
   function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
-    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages });
+    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages, selfId: session.world.self()?.id });
   }
 }
 
@@ -3476,7 +3499,7 @@ function pickupTaken(session: BotSession, item: PickupPlacement): boolean {
 
 function otherPawns(session: BotSession): FollowPawn[] {
   const radius = session.world.pawnRadius;
-  return session.world.others().map((pawn) => ({ x: pawn.x, z: pawn.z, radius }));
+  return session.world.others().map((pawn) => ({ id: pawn.id, x: pawn.x, z: pawn.z, radius }));
 }
 
 function floorBoxes(session: BotSession): FloorBox[] {

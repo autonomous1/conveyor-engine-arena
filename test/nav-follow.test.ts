@@ -5,7 +5,7 @@ import test from "node:test";
 import { doorUseVolume, pickDoorForUse, type DoorRuntime } from "../dist/shared/doors.js";
 import { MOVE_DT, MOVE_SPEED, approachVelocity, wishPlanar } from "../dist/shared/movements.js";
 import { buildGrid, findLocalPath, type Grid } from "../dist/shared/nav/grid.js";
-import { createFollower, doorStand, wishTo, type FollowInput, type FollowPawn, type Pose } from "../dist/shared/nav/follow.js";
+import { createFollower, doorStand, shouldYield, wishTo, type FollowInput, type FollowPawn, type Pose } from "../dist/shared/nav/follow.js";
 import { capsuleOverlapsAabb } from "../dist/shared/pickups.js";
 
 const root = path.join(import.meta.dirname, "..");
@@ -420,4 +420,26 @@ test("the_aperture_stuck_is_named_earlier_than_the_open_walk", () => {
   for (let tick = 22; tick <= 41; tick += 1) openStep = open.step(pose, [], tick);
   assert.equal(openStep.status, "stuck");
   assert.equal(openStep.reason, undefined);
+});
+
+test("shouldYield_is_the_lower_id_rule", () => {
+  const other = { x: 0, z: 0, radius: 0.5 };
+  // 324: the lower id leads; the higher yields. Both pawns compute it from ids.
+  assert.equal(shouldYield(5, { ...other, id: 3 }), true);
+  assert.equal(shouldYield(3, { ...other, id: 5 }), false);
+  assert.equal(shouldYield(5, other), false, "an unknown id has no priority");
+  assert.equal(shouldYield(undefined, { ...other, id: 3 }), false);
+});
+
+test("the_pawn_stuck_carries_the_pawn_reason", () => {
+  // 324: a fixed pose with a pawn in the body gap is a dynamic blocker — the
+  // reason lets the brain hold once before it replans.
+  const grid = gridOf({ minX: -2, maxX: 4, minZ: -2, maxZ: 2 });
+  const pose = { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
+  const follower = createFollower([[0, 0, 0], [3, 0, 0]], grid, { radius: PAWN_RADIUS });
+  const others = [{ id: 9, x: 0.6, z: 0, radius: PAWN_RADIUS }];
+  let step = follower.step(pose, others, 1);
+  for (let tick = 2; tick <= 41; tick += 1) step = follower.step(pose, others, tick);
+  assert.equal(step.status, "stuck");
+  assert.equal(step.reason, "pawn");
 });

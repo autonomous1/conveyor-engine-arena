@@ -64,6 +64,9 @@ const STUCK_TICKS = 40;
 const APERTURE_STUCK_TICKS = 20;
 const STUCK_PROGRESS = 0.25;
 /** Stand this far outside `doorUseVolume`, on the bot's side of the leaf. */
+// The stand must reach the aperture for the thread corridor to engage (a 1.0 m
+// stand-off broke the crossing: 227 DOOROPEN, 0 THREAD enter). The doorway crowd
+// is a QUEUE problem, not a stand-offset one.
 const DOOR_STAND_M = 0.3;
 
 /**
@@ -74,7 +77,7 @@ export type Pose = { x: number; y: number; z: number; vx: number; vz: number; ya
 /**
  * Follow Pawn type.
  */
-export type FollowPawn = { x: number; z: number; radius: number };
+export type FollowPawn = { x: number; z: number; radius: number; /** 324: the pawn id (the priority rule). */ id?: number };
 
 /**
  * Follow Input type.
@@ -87,8 +90,12 @@ export type FollowInput = { moveX: number; moveZ: number; yaw: number };
 export type FollowStep = {
   input: FollowInput;
   status: "running" | "arrived" | "stuck";
-  /** 319: `aperture` when the stuck latched at a door strip (the shorter window). */
-  reason?: "aperture";
+  /**
+   * 319: `aperture` when the stuck latched at a door strip (the shorter window);
+   * 324: `pawn` when a pawn is within the body gap (a dynamic blocker — the
+   * brain waits once before replanning, unlike the static geometry).
+   */
+  reason?: "aperture" | "pawn";
 };
 
 /**
@@ -102,7 +109,19 @@ export type FollowOptions = {
    * is blocked. The caller passes only portals whose gate is `open`.
    */
   passages?: readonly Passage[];
+  /** 324: the self's pawn id for the deterministic priority (the lower id leads). */
+  selfId?: number;
 };
+
+/**
+ * 324: the deterministic priority — the lower id leads. The higher id yields;
+ * both pawns compute it from the ids alone (no negotiation).
+ * @post A pawn with no id (an unknown body) has no priority over the self.
+ * @invariant The rule is the lower id, both directions (test: shouldYield_is_the_lower_id_rule).
+ */
+export function shouldYield(selfId: number | undefined, other: FollowPawn): boolean {
+  return selfId !== undefined && other.id !== undefined && other.id < selfId;
+}
 
 /**
  * A door crossing passage: a strip around the portal's `at` segment that the
@@ -188,7 +207,7 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
   let index = 0;
   let samples: Sample[] = [];
   let stuck = false;
-  let stuckReason: "aperture" | undefined;
+  let stuckReason: "aperture" | "pawn" | undefined;
   /** +1 passes on the right. Held until the pawn is behind, so a wall edge cannot flip it. */
   let passSign = 0;
 
@@ -213,7 +232,7 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     const steered = avoid(pose, others, scale, fx, fz, rx, rz, rightBlocked);
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
     const input = fitWish(pose, yaw, steered.forward, steered.strafe, rightBlocked, probeM);
-    noteProgress(pose, tick);
+    noteProgress(pose, tick, others);
     return {
       input,
       status: stuck ? "stuck" : "running",
@@ -412,6 +431,14 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     return command(forward, 0);
   }
 
+  /** 324: is a pawn within the body gap of the pose (a dynamic blocker)? */
+  function pawnNear(pose: Pose, others: readonly FollowPawn[]): boolean {
+    for (const other of others) {
+      if (Math.hypot(pose.x - other.x, pose.z - other.z) <= radius + other.radius + 0.3) return true;
+    }
+    return false;
+  }
+
   /** 319: is the pose at a door aperture (inside or just short of the strip)? */
   function atAperture(pose: Pose): boolean {
     for (const passage of passages) {
@@ -420,9 +447,10 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     return false;
   }
 
-  function noteProgress(pose: Pose, tick: number): void {
+  function noteProgress(pose: Pose, tick: number, others: readonly FollowPawn[]): void {
     if (stuck) return;
     const aperture = atAperture(pose);
+    const dynamic = pawnNear(pose, others);
     const window = aperture ? APERTURE_STUCK_TICKS : STUCK_TICKS;
     const dist = xz(pose, path[index]!);
     samples.push({ tick, dist });
@@ -430,7 +458,7 @@ export function createFollower(pathIn: readonly PathPoint[], grid: Grid, opts: F
     const anchor = samples[0]!;
     if (tick - anchor.tick >= window && anchor.dist - dist < STUCK_PROGRESS) {
       stuck = true;
-      stuckReason = aperture ? "aperture" : undefined;
+      stuckReason = dynamic ? "pawn" : aperture ? "aperture" : undefined;
     }
   }
 

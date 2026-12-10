@@ -39,24 +39,40 @@ export function planPath(
     cache?: NavCache;
     elevators?: boolean;
     dag?: SpatialDAG;
+    /**
+     * 324: the plan-time pawn cost. Each pawn's cells (its capsule plus a
+     * 0.2 m clearance) are blocked in the grid, so the local path detours
+     * around a teammate instead of orbiting it. The caller passes the live
+     * others; the plan is a snapshot and the walk replans on a pawn move.
+     */
+    pawns?: readonly { x: number; z: number; radius: number }[];
   } = {},
 ): PathPlan {
   if (opts.dag) return planDagPath(opts.dag, from, to, placeAt(graph, to.x, to.y, to.z, opts.cabs).id);
   const view = opts.view ?? EMPTY_VIEW;
+  // 324: a pawn-inflated view is what both the legs and the destination grid
+  // see; with no pawns the object is the original view (no behaviour change).
+  const planView = opts.pawns === undefined || opts.pawns.length === 0
+    ? view
+    : { ...view, aabbs: [...view.aabbs, ...opts.pawns.map((pawn, index) => {
+      const r = pawn.radius + 0.2;
+      // A synthetic negative id: the pawn boxes are not scene AABBs.
+      return { id: -(index + 1), minX: pawn.x - r, maxX: pawn.x + r, minZ: pawn.z - r, maxZ: pawn.z + r, minY: 0, maxY: 2.2 };
+    })] };
   const cache = opts.cache ?? createNavCache();
   const targetPlace = placeAt(graph, to.x, to.y, to.z, opts.cabs).id;
   const route = planRoute(graph, from, to, gate, { elevators: opts.elevators, cabs: opts.cabs });
   if (!route.ok) return { ok: false, reason: "no-portal" };
-  const legs = planLegs(graph, view, route, from, { cache, cabs: opts.cabs, regions: opts.regions });
+  const legs = planLegs(graph, planView, route, from, { cache, cabs: opts.cabs, regions: opts.regions });
   if (!legs.ok) return { ok: false, reason: "no-portal" };
   const points = legs.points.map((point) => [point[0], point[1], point[2]] as Vec3);
   const spec = specForPlace(graph, targetPlace);
   if (!spec) return { ok: false, reason: "no-floor" };
-  const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
-  const grid = buildGrid(spec.area, navBoxes(view, graph, shut, opts.cabs), {
+  const shut = new Set(planView.doors.filter((door) => !door.open).map((door) => door.id));
+  const grid = buildGrid(spec.area, navBoxes(planView, graph, shut, opts.cabs), {
     cell: 0.25,
-    radius: view.pawnRadius,
-    height: view.pawnHeight,
+    radius: planView.pawnRadius,
+    height: planView.pawnHeight,
     baseY: spec.baseY,
     block: spec.block,
   });
