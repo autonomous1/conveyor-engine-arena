@@ -700,10 +700,7 @@ the tree.
 
 A task names exactly **one** scoped test command: `test:scope <scopes>` when the
 change is the lane's whole contract (it selects the full lane plus the always-gates),
-otherwise `test:related -- <files>` for a focused change. The coder runs that command **once** before the
-report; the only other allowed run is the one edited test file alone while
-fixing. No per-file sweep of the task's test list, no second overlapping scoped
-command, and no full `npm test` in the per-task loop.
+otherwise `test:related -- <files>` for a focused change. The coder runs that command **once as the primary validation** before the report; the edited test file alone is the only targeted run while fixing. A second scoped run is the D31 last resort after two targeted fixes, not a loop. No per-file sweep of the task's test list, no second overlapping scoped command, and no full `npm test` in the per-task loop.
 
 **Why:** task 286 (two source files) named both `npm run test:scope bot` and
 `npm run test:related -- …`, and its Acceptance required "standalone scoped runs
@@ -720,4 +717,32 @@ prose, so the template now forbids the pair.
 once (usually the layer scope), say so in the report, and the designer corrects the
 task. The one scoped run is
 the acceptance; a standalone run is not a second gate. A missing Test scope is a
-designer finding, not a reason to run the suite.
+designer finding, not a reason to run the suite. **D31 adds the test-loop
+budget and the two-fix stop; the second scoped run is its last resort.**
+
+
+## D31 — The test loop is timeboxed (2026-12-10)
+
+Every task's Test scope carries a **15-minute test-loop budget** and a stop rule:
+the clock starts at the first scoped run and includes the targeted fixes. The
+coder runs the scoped suite once, the edited test alone while fixing, and stops
+at **15 minutes or after two targeted fixes, whichever comes first**. A second
+scoped run is the last resort, not the loop. The live/two-bot runs are the bot
+lane's and do not count.
+
+On a halt the coder writes the report with the failing assertion, the hypothesis,
+the two fixes (or the elapsed/partial output if the clock killed the run), the
+single command, `selected N/<total>`, the elapsed, the fixes, and the halt
+reason. A halt is a **finding**: the operator re-scopes with the evidence; it is
+not a weakened gate, and the coder must not delete or skip an assertion to get
+green.
+
+**Why:** the 286 migration ran ~50 minutes on test loops; D30 stopped the
+`test:related`/per-file fan-out but not the fix loop. The 312/321/324 passes
+still show the cost: the scoped run plus repeated fixes is the time, not the
+command list. The acceptance already names what the run must prove; a capped
+failure is a finding, not a missing validation.
+
+**In practice:** the task's Test scope names the command, the budget and the stop
+rule; the 324 task is the first to carry them. A task without the budget is a
+designer finding; the coder applies D31 anyway.

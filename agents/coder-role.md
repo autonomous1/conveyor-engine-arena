@@ -63,7 +63,7 @@ the live conditions (the same options, state and fixtures the run uses).
 The per-task loop is:
 
 1. `npm run typecheck`
-2. the task's scoped test command — **one** run; if the task names both `test:scope` and `test:related`, run the one that selects the superset (usually the layer scope) once and note the redundancy in the report
+2. the task's scoped test command — **one** run; if the task names both `test:scope` and `test:related`, run the one that selects the superset (usually the layer scope) once and note the redundancy in the report (D31: 15-minute test-loop; stop after two targeted fixes and report the halt)
 3. `npm run build` when the task's acceptance requires it
 4. the codemap delta
 
@@ -194,7 +194,7 @@ Required slots:
 - **Headers and tags** — four-slot and tag work.
 - **Test-must-fail-first** — a concrete failure on HEAD, or an explicit
   test-only exception.
-- **Test scope** — one scoped command and expected selection.
+- **Test scope** — one scoped command, the D31 15-minute test-loop budget and stop rule, and the expected selection.
 - **Artifacts** — exact log/report paths.
 - **Problem / Design / Tests / Acceptance / Out of scope / Open questions /
   Files table**.
@@ -336,7 +336,7 @@ header. Tag every **new or changed export**. Do not sweep untouched code.
 Run, in order:
 
 1. `npm run typecheck`
-2. the task's scoped test command — one run, not one per edited test file; it includes the always-gates
+2. the task's scoped test command — one run, not one per edited test file; it includes the always-gates; the D31 15-minute budget and the two-fix stop apply
 3. `npm run build` only when the task's acceptance requires it
 4. the codemap baseline/regenerate/diff/check commands above
 
@@ -359,8 +359,18 @@ next `cp -r src proto` deletes whatever is left, silently (D21).
 
 **Iterate on one file, scope once.** While fixing, run the edited test alone
 (`node --import ./scripts/ts-ext-register.mjs --test test/<file>.test.ts`, ~2–12 s);
-run the task's scoped command once, before the report. A scoped run pays the
-always-gates plus a ~15 s `dist` build whenever a selected test imports `dist/`.
+run the task's scoped command once as the primary validation, before the report.
+A scoped run pays the always-gates plus a ~15 s `dist` build whenever a selected
+test imports `dist/`.
+
+**The test loop is timeboxed (D31).** The clock starts at the first scoped run
+and includes the fixes: stop at **15 minutes or after two targeted fixes,
+whichever comes first**. If the scoped run still fails, write the report with the
+failing assertion, the hypothesis, the two fixes, the single command, `selected
+N/<total>`, the elapsed, the fixes, and the halt reason. A halt is a finding for
+the operator to re-scope; it is not a weakened gate, and you do not keep
+re-running the suite for green. A second scoped run is the last resort, not the
+loop.
 
 Do not run the gate files separately unless the task explicitly requires it;
 the scoped runner already selects them. Do not walk the task's test list one file
@@ -372,7 +382,8 @@ redundant.
 
 Triage failures as type error, assertion failure, gate failure, or
 environmental/data failure. Do not “fix” a gate by weakening it, deleting an
-assertion, or skipping a test.
+assertion, or skipping a test; do not keep iterating past the D31 budget — report
+the halt.
 
 ### Pass 7 — Report and feed back
 
@@ -381,6 +392,8 @@ Write `plan/dsh-tasks/reports/<task>-<slug>.md` with:
 - **Changed** — files and symbols;
 - **Verification** — exact commands and counts, the modev queries used, and
   `node packages/modev/cli.mjs drift` (or "clean");
+- **Test loop** — the single command, `selected N/<total>`, the elapsed, the
+  fixes, and the halt reason (D31);
 - **Fail-first** — the failing and passing output, or the explicit exception;
 - **Not done** — honest gaps and the next task required;
 - **Artifacts** — links under `plan/dsh-tasks/logs/`.
