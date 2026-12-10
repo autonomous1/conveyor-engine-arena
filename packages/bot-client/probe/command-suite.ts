@@ -159,22 +159,13 @@ const lines: string[] = [];
  * synchronous burst, so a multi-row status gets one `bot> `, not one per row.
  * Set only while the shell's readline is open; `finish` clears it.
  */
-let shellReprompt: (() => void) | undefined;
-let repromptQueued = false;
-function queueShellReprompt(): void {
-  if (!shellReprompt || repromptQueued) return;
-  repromptQueued = true;
-  setImmediate(() => {
-    repromptQueued = false;
-    shellReprompt?.();
-  });
-}
+let shellPrint: ((row: string) => void) | undefined;
 function record(line: string): void {
   const row = `t=${secs().toFixed(1)}s ${line}`;
   lines.push(row);
-  console.log(row);
+  if (shellPrint !== undefined) shellPrint(row);
+  else console.log(row);
   appendFileSync(LOG, `${row}\n`);
-  queueShellReprompt();
 }
 /** File-only: the shell's handler chatter (hunt/patrol loops) stays out of the console. */
 function recordFile(line: string): void {
@@ -1521,7 +1512,7 @@ async function main(): Promise<void> {
         await Promise.race([Promise.allSettled([...pending]), sleep(15_000)]);
       }
       done = true;
-      shellReprompt = undefined;
+      shellPrint = undefined;
       shellShutdown = undefined;
       if (collisionSampler) clearInterval(collisionSampler);
       record(`SHELL exit reason=${reason} code=${code}`);
@@ -1667,8 +1658,20 @@ async function main(): Promise<void> {
     // the record hook re-prompts on the next tick, coalesced per burst. Only on a
     // TTY: a piped stdin run keeps its console clean (no `> ` from readline).
     if (terminal) {
-      shellReprompt = () => {
-        if (!done && !closing) rl?.prompt();
+      // Async rows must not garble a command being typed (the operator's
+      // "team b stop" -> "m b stoptea"): clear the line, print, redraw the
+      // prompt AND the in-progress buffer. Paused around the write so keys
+      // typed during it are not spliced into the row.
+      shellPrint = (row: string): void => {
+        if (done || closing || rl === undefined) {
+          process.stdout.write(`${row}\n`);
+          return;
+        }
+        const partial = rl.line.length > 0;
+        if (partial) rl.pause();
+        process.stdout.write(`\r\x1b[2K${row}\n`);
+        rl.prompt(partial);
+        if (partial) rl.resume();
       };
     }
     let cmdNo = 0;
@@ -1740,7 +1743,7 @@ async function main(): Promise<void> {
       const line = raw.trim();
       if (line.length === 0) {
         // No record row, so no queued reprompt: a blank Enter must not eat the prompt.
-        shellReprompt?.();
+        if (terminal) rl?.prompt();
         return;
       }
       const tokens = line.split(/\s+/);
@@ -1966,11 +1969,13 @@ async function main(): Promise<void> {
             // 307: the match prologue is a team order — advisory claims acquire
             // without waiting on the shared goal claim (seven seats queued on it
             // for 100 s and still ended weaponless, 307-match8).
-            const armPin = pinnedArm.get(seat.index);
-            const ammoPin = pinnedAmmo.get(seat.index);
-            await dispatchTo(seat, `arm${armPin ? ` ${armPin}` : ""}`, `match arm seat=${seat.index}${armPin ? ` pin=${armPin}` : ""}`, { claim: "advisory" });
+            // 320: NO pins. The shell proves the unpinned `arm` works — the handler
+            // ranks availableProps by route and takes the first crate that plans.
+            // The pin handed a seat a crate whose exact pickup cell the planner
+            // rejects (code2) while the reachable one was pinned to another seat.
+            await dispatchTo(seat, "arm", `match arm seat=${seat.index}`, { claim: "advisory" });
             await sleep(200);
-            await dispatchTo(seat, `reload${ammoPin ? ` ${ammoPin}` : ""}`, `match reload seat=${seat.index}${ammoPin ? ` pin=${ammoPin}` : ""}`, { claim: "advisory" });
+            await dispatchTo(seat, "reload", `match reload seat=${seat.index}`, { claim: "advisory" });
             // 307: staging is per seat — the lead leaves the hall at once and
             // 314: staging happens after the arm-check/retry (below), when every
             // seat is idle — a retry mid-walk was rejected `busy`.

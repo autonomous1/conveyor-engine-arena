@@ -708,7 +708,7 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
       continue;
     }
     let sawStuck = false;
-    const code = await runMission(session, mission, {
+    let code = await runMission(session, mission, {
       timeoutMs: PER_CRATE_MS,
       doctrine,
       policy,
@@ -720,6 +720,20 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
       },
       error: (line) => record(`  arm ERROR ${line}`),
     });
+    // 320: a `met` that granted nothing is an interaction miss at the item (the
+    // pawn is there) — retry the SAME crate once before moving on.
+    if (code === 0 && (world.weapon() ?? "") === "") {
+      record(`arm retry-grant id=${candidate.item.id} at=${candidate.place}`);
+      code = await runMission(session, mission, {
+        timeoutMs: PER_CRATE_MS,
+        doctrine,
+        policy,
+        claim: opts?.claim, operatorId: opts?.operatorId,
+        onTick: abortTick,
+        log: (line) => record(`  arm ${line}`),
+        error: (line) => record(`  arm ERROR ${line}`),
+      });
+    }
     if (sawStuck) stuckCrates.add(candidate.item.id);
     record(`arm: ${candidate.item.id} code=${code} weapon=${world.weapon() ?? "none"}`);
     if ((world.weapon() ?? "") === "") failures.push(`${candidate.item.id}:code${code}`);
