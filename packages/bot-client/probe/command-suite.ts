@@ -2006,14 +2006,24 @@ async function main(): Promise<void> {
           await finish("match-abort", 1);
           return;
         }
-        // 314: stage every seat now, after the arm-check/retry — all idle.
-        for (const seat of [...seats.values()].sort((l, r) => l.index - r.index)) {
-          const slot = slotFor(seat);
-          slots.set(seat.index, slot);
-          // 316: the team claim queue serializes the narrow door crossings (the
-          // free-for-all let two seats wedge the cbake-5 room door: 24 `stuck`).
-          dispatchTo(seat, `goto-at ${slot.x.toFixed(2)},0,${slot.z.toFixed(2)}`, `match march seat=${seat.index} slot=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`, { claim: "advisory" });
-        }
+        // 323: the FILE march as a MOVING COLUMN — the lead steps off first and
+        // exits; each member steps off 4 s behind it in rank order, so the team
+        // walks out in file (the lead never waits at the door while the rest mill
+        // in the hall). The claim queue still serialises the actual crossing.
+        const MARCH_STAGGER_MS = 4_000;
+        const byTeam = [ta, tb].map((team) => [...seats.values()]
+          .filter((seat) => teamOfSeat(seat.index) === team)
+          .sort((l, r) => l.index - r.index));
+        await Promise.all(byTeam.map(async (group) => {
+          for (let i = 0; i < group.length; i += 1) {
+            if (i > 0) await sleep(MARCH_STAGGER_MS);
+            const seat = group[i]!;
+            const slot = slotFor(seat);
+            slots.set(seat.index, slot);
+            dispatchTo(seat, `goto-at ${slot.x.toFixed(2)},0,${slot.z.toFixed(2)}`, `match march seat=${seat.index} slot=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`, { claim: "advisory" });
+            record(`MATCH march-step seat=${seat.index} rank=${i} at=${slot.x.toFixed(2)},${slot.z.toFixed(2)}`);
+          }
+        }));
         // 304: the formation — line up at the team's hall door, the rank-0 lead
         // CLOSES it if it is open (a use), then the team crosses the closed door in
         // rank order (the 285 queue + the 297 press); the march to the arena centre

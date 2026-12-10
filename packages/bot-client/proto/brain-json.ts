@@ -976,6 +976,17 @@ export function observeCombat(
   const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
+  // 312: the nearest hostile within cover range (visible or not) — its sight line
+  // to the self's eye is what `inCover` reports as broken.
+  const nearestHostile = self === undefined
+    ? undefined
+    : hostiles(session, opts.enemies)
+      .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - self.x, pawn.z - self.z) }))
+      .filter((row) => row.d <= 20)
+      .sort((a, b) => a.d - b.d)[0]?.pawn;
+  const hostileLos = nearestHostile !== undefined && eye !== undefined
+    ? hasLineOfSight({ x: nearestHostile.x, y: nearestHostile.y + EYE_HEIGHT, z: nearestHostile.z }, eye, boxes)
+    : false;
   return {
     vars: {
       hp,
@@ -998,9 +1009,11 @@ export function observeCombat(
       ammo: session.world.ammo() > 0,
       healthCrate: healthCrates.length > 0,
       // 312: the cover fact was hardcoded false, so the JSON `cover` goal could
-      // never be satisfied. Compute it: within 0.8 m of the cover point AND the
-      // threat's sight line is broken.
-      inCover: !!(cover && self && threat && !targetLos && Math.hypot(self.x - cover.x, self.z - cover.z) <= 0.8),
+      // never be satisfied. The fact is: a nearby hostile's sight line to the
+      // self is broken. (The proto required the self within 0.8 m of the nearest
+      // sampled cover — a point ≥2 m away by construction — and used the *visible*
+      // threat, whose LOS is clear by definition; either made it unfulfillable.)
+      inCover: !!(self && nearestHostile && !hostileLos),
     },
     healthCrates,
     ammoCrates,

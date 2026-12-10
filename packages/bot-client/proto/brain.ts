@@ -748,6 +748,99 @@ export function crossingArm(pendingDoor: DoorDone | undefined, here: string | un
 }
 
 /**
+ * Place ids disagree on the building's `-0` suffix (`…cbake-0.floor-1.hall` in
+ * the graph, `…cbake.floor-1.hall` from `placeAt`) — compare them canonically.
+ * @internal Exported for packages/bot-client/tests/teamdoor-pin.ts (325).
+ * @post The first `-0` immediately before a dot is dropped; everything else is
+ *       unchanged.
+ * @why 323: the exact compare skipped every main door and the nearest fallback
+ *      pinned the interior room door.
+ */
+export function canonPlace(place: string): string {
+  return place.replace(/-0(?=\.)/, "");
+}
+
+/**
+ * 325: the one door a team order exits by — a door whose sides are `from` and
+ * `to`, nearest the team centroid. The forced march step is built from these
+ * exact values, so the pin and the step cannot disagree.
+ * @internal Exported for packages/bot-client/tests/teamdoor-pin.ts (325).
+ * @post The nearest unlocked door connecting the two places (compared
+ *       canonically), `far` carrying the portal's own place id; undefined when
+ *       no door joins them. Ties break on the door id (deterministic per seat).
+ * @invariant The team door's far side is the place the plan crosses to
+ *            (test: teamdoor_pin_picks_the_exit_over_the_nearest_room_door).
+ * @why 324: with several leaves off the hall, "nearest door" pinned an interior
+ *      room door at the staging invocation while the arm logged the exit; the
+ *      forced step crossed the room door and the walk aimed at the outside
+ *      point through the wall.
+ */
+export function teamDoorPin(
+  portals: readonly ScenePortal[],
+  from: string,
+  to: string,
+  cx: number,
+  cz: number,
+): { door: string; far: string; d: number } | undefined {
+  const here = canonPlace(from);
+  const target = canonPlace(to);
+  let best: { door: string; far: string; d: number } | undefined;
+  for (const portal of portals) {
+    if (portal.kind !== "door" || portal.locked === true) continue;
+    const a = canonPlace(portal.a);
+    const b = canonPlace(portal.b);
+    if (!((a === here && b === target) || (b === here && a === target))) continue;
+    const door = portal.door ?? portal.id;
+    const d = Math.hypot((portal.at.a[0] + portal.at.b[0]) / 2 - cx, (portal.at.a[2] + portal.at.b[2]) / 2 - cz);
+    if (best === undefined || d < best.d || (d === best.d && door < best.door)) {
+      best = { door, far: a === here ? portal.b : portal.a, d };
+    }
+  }
+  return best;
+}
+
+/**
+ * 325: the forced march step for a pin, or undefined when forcing would cross a
+ * door whose far side is not the plan's destination. The side is the pawn's own
+ * place — the same string `chooseStand` matches at the stand.
+ * @internal Exported for packages/bot-client/tests/teamdoor-pin.ts (325).
+ * @post `goToDoor:<pin.door>:<hall>` only when the first step walks to the
+ *       pin's far place and the pawn is not already outside; undefined
+ *       otherwise (the plan is left to planPath).
+ * @invariant Do not force a door whose far side is not the destination
+ *            (test: teamdoor_step_is_skipped_without_an_exit_door).
+ */
+export function teamDoorStep(
+  first: string,
+  hall: string | undefined,
+  pin: { door: string; far: string } | undefined,
+): string | undefined {
+  if (pin === undefined || hall === undefined || hall === "outside") return undefined;
+  if (first !== `goTo:${pin.far}`) return undefined;
+  return `goToDoor:${pin.door}:${hall}`;
+}
+
+/**
+ * The centroid of the session's own team (the operator excluded) — the seats
+ * read the same pawns, so each computes the same point and the same exit door.
+ * @post Undefined without a self; with no roster team, the self alone.
+ */
+function teamCentroid(session: BotSession, operatorId?: number): { x: number; z: number } | undefined {
+  const self = session.world.self();
+  if (!self) return undefined;
+  const team = session.world.teamOf?.(self.id);
+  const ids = team === undefined
+    ? [self.id]
+    : [...session.world.playerIds()].filter((id) => session.world.teamOf?.(id) === team && id !== operatorId).sort((a, b) => a - b);
+  const mates = [self, ...session.world.others()].filter((pawn) => ids.includes(pawn.id));
+  if (mates.length === 0) return undefined;
+  return {
+    x: mates.reduce((sum, pawn) => sum + pawn.x, 0) / mates.length,
+    z: mates.reduce((sum, pawn) => sum + pawn.z, 0) / mates.length,
+  };
+}
+
+/**
  * Is the point capsule-clear of the static scene boxes?
  * @internal Exported for test/nav-stand.test.ts and test/bot-brain-team.test.ts.
  * @post True when no AABB overlaps the pawn capsule at (x, z, y); a box's
@@ -1697,6 +1790,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let grounded = "";
   /** 284/285: the one door a team order exits by; chosen once from the team centroid. */
   let teamDoorId: string | undefined;
+  /** 325: the pinned door's far-side place (the plan's destination). */
+  let teamDoorFar: string | undefined;
+  /** 325: log the "no exit door" skip once, not on every replan. */
+  let teamStepSkipped = false;
   let plan: Plan | undefined;
   let exec: Running | undefined;
   let doorClaim: string | undefined;
@@ -1807,6 +1904,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           return row.open ? "open" as const : "closed" as const;
         },
       };
+    // 323: the door-portal places (the "can the plan express a crossing?" check).
+    log(`POR ${graph.portals.filter((portal) => portal.kind === "door").slice(0, 10).map((portal) => `${portal.door ?? portal.id}:${portal.a}/${portal.b}`).join(" ")}`);
     actions = groundActions(graph, placements, groundGoalsNow(), stand, portalPrefer);
     // The mission's own plan must not inherit the ladder union's extra places
     // (the e1 exit a combat/ladder goal grounds); it uses the direct shared set
@@ -1841,7 +1940,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const lockedDoors = new Set(
       graph.portals.filter((portal) => portal.kind === "door" && portal.locked === true).map((portal) => portal.door ?? portal.id),
     );
-    const doorActions = groundActions(graph, placements, undefined)
+    const doorActions = groundActions(graph, placements, undefined, undefined, portalPrefer)
       .filter((act) => act.id.startsWith("goToDoor:") && !lockedDoors.has(act.id.slice("goToDoor:".length).split(":")[0]!));
     let doorAdded = 0;
     for (const act of doorActions) {
@@ -1862,57 +1961,30 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       actions = actions.filter((act) => !(act.id.startsWith("pickup:") && ammoIds.has(act.id.slice("pickup:".length))));
       if (before !== actions.length) log(`ground drop-ammo-pickups=${before - actions.length}`);
     }
-    // 285: a team order exits as a team. Pick the one door nearest the team
-    // centroid from the FULL door union matched to the team hall — the mission
-    // grounding can lack goToDoor when the plan starts with a direct goTo (284's
-    // pin never fired for that reason). The seats see the same pawns, so they
-    // compute the same centroid and door independently.
+    // 285/325: a team order exits as a team — one door, one source. The pin is
+    // the hall→outside leaf nearest the team centroid (the seats see the same
+    // pawns, so they compute the same centroid and door independently); the
+    // forced march step is built from these exact values, in the same
+    // invocation. 324: the old pick followed the goal's *get* place, and a
+    // staging `stand:point` names no place, so the nearest fallback pinned an
+    // interior room door while the arm had logged the exit.
     if (teamDoorId === undefined && opts.claim === "advisory") {
       const self0 = session.world.self();
       const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
       const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
-      if (self0 && team && hall) {
-        const ids = [...session.world.playerIds()]
-          .filter((id) => session.world.teamOf?.(id) === team && id !== opts.operatorId)
-          .sort((a, b) => a - b);
-        const mates = [self0, ...session.world.others()].filter((pawn) => ids.includes(pawn.id));
-        const cx = mates.reduce((sum, pawn) => sum + pawn.x, 0) / Math.max(1, mates.length);
-        const cz = mates.reduce((sum, pawn) => sum + pawn.z, 0) / Math.max(1, mates.length);
-        // 288-follow-up: the door must OPEN ONTO THE GOAL'S PLACE. The 288 parity
-        // run re-chose an indoor room door at the reload because it was nearest
-        // the shifted centroid; a door whose far side is not the goal's place is
-        // a detour, not an exit. Prefer a portal that connects the hall to
-        // `placeWanted(goal)`; fall back to nearest when the goal has no direct
-        // portal (a two-hop place), named in the line.
-        // A `retrieve:<id>@<place>` goal's want carries only `holding:<id>`; its
-        // place is in the id. `placeWanted` covers reach/stand.
-        const wanted = placeWanted(goal) ?? /@([^@]+)$/.exec(goal.id)?.[1];
-        let best: string | undefined;
-        let bestD = Infinity;
-        let bestWhy = "nearest";
-        const pick = (destinationOnly: boolean): void => {
-          for (const act of groundActions(graph, placements, undefined)) {
-            if (!act.id.startsWith("goToDoor:")) continue;
-            const [door, side] = act.id.slice("goToDoor:".length).split(":");
-            if (door === undefined || side !== hall) continue;
-            const portal = graph.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === door);
-            if (!portal) continue;
-            if (destinationOnly && wanted !== undefined && portal.a !== wanted && portal.b !== wanted) continue;
-            // `at.a`/`at.b` are [x,y,z] tuples (`ScenePortal.at: {a: Vec3; b: Vec3}`).
-            const d = Math.hypot((portal.at.a[0] + portal.at.b[0]) / 2 - cx, (portal.at.a[2] + portal.at.b[2]) / 2 - cz);
-            if (d < bestD) {
-              bestD = d;
-              best = door;
-              bestWhy = destinationOnly ? "route" : "nearest";
-            }
-          }
-        };
-        if (wanted !== undefined) pick(true);
-        if (best === undefined) pick(false);
-        if (best) {
-          teamDoorId = best;
-          log(`TEAMDOOR team=${team} door=${best} hall=${hall} why=${bestWhy}`);
-          log(`TEAMPLAN team=${team} door=${best} order=${ids.join(",")} crates=-`);
+      if (self0 && team && hall !== undefined && hall !== "outside") {
+        const c = teamCentroid(session, opts.operatorId) ?? { x: self0.x, z: self0.z };
+        const pin = teamDoorPin(graph.portals, hall, "outside", c.x, c.z);
+        if (pin) {
+          teamDoorId = pin.door;
+          teamDoorFar = pin.far;
+          const ids = [...session.world.playerIds()]
+            .filter((id) => session.world.teamOf?.(id) === team && id !== opts.operatorId)
+            .sort((a, b) => a - b);
+          log(`TEAMDOOR team=${team} door=${pin.door} side=${hall} far=${pin.far} why=exit`);
+          log(`TEAMPLAN team=${team} door=${pin.door} order=${ids.join(",")} crates=-`);
+        } else {
+          log(`TEAMDOOR team=${team} door=- side=${hall} far=- why=no-exit`);
         }
       }
     }
@@ -2016,6 +2088,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // id yields for ~0.4 s (a rule both pawns can compute), the lower proceeds.
     let yieldUntil = 0;
     let yieldLogged = false;
+    // 322: the hold has a budget — a stationary teammate near the door otherwise
+    // freezes the step forever (the operator's stop + re-issue workaround).
+    let holdStartedAt = 0;
+    let blockBackoffUntil = 0;
+    let blockAway = 0;
+    let blockRetried = false;
+    let lastMoveAt = 0;
+    let lastX = 0;
+    let lastZ = 0;
     // 267: the threading corridor for the walk's open door; drives the wish
     // inside the aperture instead of the follower's 1.2 m pure pursuit.
     let thread = walked.thread ? createDoorThread(walked.thread) : undefined;
@@ -2045,6 +2126,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           releaseDoor();
           return "done";
         }
+        if (blockBackoffUntil !== 0) {
+          if (now < blockBackoffUntil) {
+            send({ ...moveIntent(blockAway, 1, 0), yaw: blockAway });
+            return "running";
+          }
+          blockBackoffUntil = 0;
+        }
         if (dewedge !== undefined && dewedgeTicks > 0) {
           dewedgeTicks -= 1;
           const yawD = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
@@ -2052,7 +2140,19 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           if (Math.hypot(dewedge.x - current.x, dewedge.z - current.z) < 0.4) dewedge = undefined;
           return "running";
         }
-        if (phase === "walk" && thread === undefined) {
+        if (phase === "walk" && thread === undefined && dewedge === undefined) {
+          if (lastX === 0 && lastZ === 0) { lastX = current.x; lastZ = current.z; lastMoveAt = now; }
+          if (Math.hypot(current.x - lastX, current.z - lastZ) > 0.5) {
+            lastX = current.x;
+            lastZ = current.z;
+            lastMoveAt = now;
+          }
+          // 322: the step watchdog — a wait the follower never reports as stuck
+          // (a hold, a gate) must trip here so the first attempt recovers.
+          if (lastMoveAt !== 0 && now - lastMoveAt > 10_000) {
+            log(`WALK watchdog at=${current.x.toFixed(2)},${current.z.toFixed(2)} no-progress-ms=${Math.round(now - lastMoveAt)}`);
+            return "stuck";
+          }
           // 315: contact arbitration — a teammate inside the capsule is a squeeze;
           // the higher id gives way (a lateral step) for 0.4 s.
           {
@@ -2062,22 +2162,27 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
               .sort((l, r) => l.id - r.id)[0];
             if (selfP !== undefined && near !== undefined) {
               if (selfP.id > near.id) {
-                if (yieldUntil < now) yieldUntil = now + 600;
-                // 320: HOLD, do not sidestep — a tangential sidestep orbits the
-                // other pawn forever. The higher id stops; the lower proceeds.
-                send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+                // 322: 3 s budget, then proceed anyway (the watchdog covers the rest).
+                if (holdStartedAt === 0) holdStartedAt = now;
+                if (now - holdStartedAt < 3_000) {
+                  send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+                  if (!yieldLogged) {
+                    yieldLogged = true;
+                    log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=1`);
+                  }
+                  return "running";
+                }
+                holdStartedAt = 0;
+              } else {
+                holdStartedAt = 0;
                 if (!yieldLogged) {
                   yieldLogged = true;
-                  log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=1`);
+                  log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=0`);
                 }
-                return "running";
-              }
-              if (!yieldLogged) {
-                yieldLogged = true;
-                log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=0`);
               }
             } else {
               yieldLogged = false;
+              holdStartedAt = 0;
             }
           }
           walkSamples.push({ x: current.x, z: current.z, at: now });
@@ -2140,7 +2245,25 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
-        if (step.status === "stuck") return "stuck";
+        if (step.status === "stuck") {
+          // 322: a blocking teammate gets ONE bounded back-off before `stuck`
+          // (a replan would take the same blocked route: the endless-replan loop).
+          if (blockBackoffUntil !== 0 && now < blockBackoffUntil) return "running";
+          blockBackoffUntil = 0;
+          const selfB = session.world.self();
+          const blocker = selfB === undefined ? undefined : session.world.others()
+            .filter((p) => p.id !== selfB.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.5)
+            .sort((l, r) => l.id - r.id)[0];
+          if (blocker !== undefined && !blockRetried) {
+            blockRetried = true;
+            blockBackoffUntil = now + 600;
+            blockAway = Math.atan2(current.x - blocker.x, current.z - blocker.z);
+            send({ ...moveIntent(blockAway, 1, 0), yaw: blockAway });
+            log(`WALK blocked other=${blocker.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} backoff=1`);
+            return "running";
+          }
+          return "stuck";
+        }
         if (step.status === "arrived") {
           if (walked.doorId) {
             phase = "use";
@@ -2212,6 +2335,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let doorId = walked.door?.id;
     let retried = false;
     let stopped = false;
+    // 322: the stand approach's hold budget (a stationary teammate near the slot
+    // must not freeze it forever).
+    let standHoldAt = 0;
     return {
       id,
       kind: "standAt",
@@ -2248,6 +2374,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           }
           return "done";
         }
+        // 322: a teammate standing on the vertex — accept arrival within 1.5 m
+        // instead of circling the blocker forever (the operator's circle).
+        if (phase === "walk") {
+          const selfO = session.world.self();
+          const taken = selfO !== undefined && session.world.others()
+            .some((p) => p.id !== selfO.id && Math.hypot(p.x - goal.x, p.z - goal.z) < 1.5);
+          if (taken && Math.hypot(current.x - goal.x, current.z - goal.z) < 1.6) {
+            if (!stopped) {
+              stopped = true;
+              send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
+              log(`stand taken at=${current.x.toFixed(2)},${current.z.toFixed(2)} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)}`);
+            }
+            return "done";
+          }
+        }
         // 315: the stand approach arbitrates too — two seats heading to adjacent
         // slots met head-on and circled (team b). The higher id sidesteps right.
         {
@@ -2256,9 +2397,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             .filter((p) => p.id !== selfC.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.2)
             .sort((l, r) => l.id - r.id)[0];
           if (selfC !== undefined && nearC !== undefined && selfC.id > nearC.id) {
-            // 320: hold (the sidestep orbited); the lower id proceeds.
-            send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-            return "running";
+            const nowS = clock();
+            if (standHoldAt === 0) standHoldAt = nowS;
+            if (nowS - standHoldAt < 3_000) {
+              send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+              return "running";
+            }
+            standHoldAt = 0;
           }
         }
         const step = follow.step(current, otherPawns(session), nowTick);
@@ -2517,6 +2662,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let timeoutLogged = false;
     // 287: the claim release is logged once per seat.
     let releaseLogged = false;
+    // 325b: a queue-mate in the capsule is a hold, not a path failure. Bounded
+    // by `queueHoldMs` so a genuinely blocked queue still fails and replans.
+    let contactHoldAt = 0;
+    let contactHoldLogged = false;
+    // 325b: the previous rank still owns the stand; step up only once it has left
+    // (bounded by `queueHoldMs`).
+    let standWaitAt = 0;
+    let standHoldLogged = false;
     const prevId = rank > 0 ? teamIds[rank - 1] : undefined;
     const releaseClaim = (): void => {
       if (doorClaim !== claimKey) return;
@@ -2535,6 +2688,28 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const len1 = Math.hypot(dx1, dz1) || 1;
       const dDoor = Math.hypot(stand.x - (body1?.position[0] ?? 0), stand.z - (body1?.position[2] ?? 0));
       log(`QUEUE seat=${self1?.id ?? "?"} rank=${rank} phase=${phase} door=${body1 ? `${body1.position[0].toFixed(2)},${body1.position[2].toFixed(2)}` : "?"} n=${(dx1 / len1).toFixed(3)},${(dz1 / len1).toFixed(3)} stand=${stand.x.toFixed(2)},${stand.z.toFixed(2)} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} near=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} dDoor=${dDoor.toFixed(2)}${at ? ` at=${at.x.toFixed(2)},${at.z.toFixed(2)}` : ""}`);
+    };
+    /**
+     * 325b: the wait/queue walk must not turn a queue-mate in the capsule into a
+     * `stuck` (the outer avoid-retry leaves the queue and the seat churns on the
+     * walls). Hold in place for at most `queueHoldMs`, then let the caller fail.
+     * @post True when a teammate is within the contact radius and the hold has
+     *       budget left; sends a zero wish (the host holds the last input).
+     */
+    const holdOnContact = (current: Pose, now: number): boolean => {
+      const mate = otherPawns(session).some((pawn) => Math.hypot(pawn.x - current.x, pawn.z - current.z) < 1.2);
+      if (!mate) {
+        contactHoldAt = 0;
+        return false;
+      }
+      if (contactHoldAt === 0) contactHoldAt = now;
+      if (now - contactHoldAt >= D.movement.queueHoldMs) return false;
+      send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+      if (!contactHoldLogged) {
+        contactHoldLogged = true;
+        log(`QUEUE wait seat=${session.world.self()?.id ?? "?"} rank=${rank} at=${current.x.toFixed(2)},${current.z.toFixed(2)} hold=1`);
+      }
+      return true;
     };
     queueLine("create");
     let walked = walkToPoint(pose, queue, new Set());
@@ -2649,7 +2824,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             waitingGate = true;
             const stepGate = follow.step(current, otherPawns(session), nowTick);
             send(stepGate.input);
-            if (stepGate.status === "stuck") return "stuck";
+            if (stepGate.status === "stuck") {
+              if (holdOnContact(current, now)) return "running";
+              releaseClaim();
+              return "stuck";
+            }
             return "running";
           }
           const row = row0;
@@ -2668,7 +2847,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           if (!owned) {
             const step = follow.step(current, otherPawns(session), nowTick);
             send(step.input);
-            if (step.status === "stuck") return "stuck";
+            if (step.status === "stuck") {
+              if (holdOnContact(current, now)) return "running";
+              releaseClaim();
+              return "stuck";
+            }
             // 216/217: the gate holds at the near side until the leader passes and
             // releases; then the next follower owns and the step completes.
             return "running";
@@ -2678,10 +2861,36 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (atQueue && rank0 > 0 && (self === undefined || Math.hypot(self.x - queue.x, self.z - queue.z) > D.movement.queueArrivalM)) {
           const stepQueue = follow.step(current, otherPawns(session), nowTick);
           send(stepQueue.input);
-          if (stepQueue.status === "stuck") return "stuck";
+          if (stepQueue.status === "stuck") {
+            if (holdOnContact(current, now)) return "running";
+            releaseClaim();
+            return "stuck";
+          }
           return "running";
         }
         if (atQueue && rank0 > 0) {
+          // 325b: do not step onto the stand while the previous rank is still on
+          // it. The 325-pin run's lead pressed from the stand while rank 1
+          // stepped up into it (16 s to walk 3 m, `WALK contact other=14` on the
+          // lead) and the lead gave up `no-plan:unknown`.
+          // `otherPawns` is a follow probe (x/z/radius only) — the id lookup needs
+          // the world rows, or `prevNear` is silently always false (325-queue: rank
+          // 1 stepped onto the lead's stand and the lead then stuck at the door).
+          const prevPawn = prevId === undefined ? undefined : session.world.others().find((pawn) => pawn.id === prevId);
+          const prevNear = prevPawn !== undefined && Math.hypot(prevPawn.x - stand.x, prevPawn.z - stand.z) <= D.movement.teamQueueM;
+          if (prevNear) {
+            if (standWaitAt === 0) standWaitAt = now;
+            if (now - standWaitAt < D.movement.queueHoldMs) {
+              send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+              if (!standHoldLogged) {
+                standHoldLogged = true;
+                log(`QUEUE stand-wait seat=${session.world.self()?.id ?? "?"} rank=${rank} prev=${prevId} at=${current.x.toFixed(2)},${current.z.toFixed(2)}`);
+              }
+              return "running";
+            }
+          } else {
+            standWaitAt = 0;
+          }
           // 245: step up along the door normal to the stand itself. The tangent
           // offset fanned the line sideways (rank 2 landed in the hall wall) and
           // let a follower finish beside the leader instead of behind it.
@@ -2962,9 +3171,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           }
         }
       }
-      // 320: a blocked start cell / unsatisfiable state gets ONE de-wedge probe —
-      // re-plan from 1.2 m in six directions before declaring it unsatisfiable.
-      if (plan.reason === "unsatisfiable") {
+      // 320: a blocked start cell gets ONE de-wedge probe — re-plan from 1.2 m in
+      // six directions before declaring it unsatisfiable. (`unsatisfiable` is the
+      // planner's reason, not a `PathReason`; the walk's is `start-blocked`.)
+      if (plan.reason === "start-blocked") {
         for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [1.2, 1.2], [-1.2, -1.2]]) {
           const alt = planPath(graph, { x: pose.x + dx, y: pose.y, z: pose.z + dz }, goal, gate, {
             view: navView(session, omit),
@@ -3323,21 +3533,43 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           return 2;
         }
       }
-      // 285: force the team door. When the plan starts with the direct exit
+      // 285/325: force the team door. When the plan starts with the direct exit
       // walk, queue at the pinned door first; the goTo then crosses from that
-      // stand (the door executor owns the claim/queue). The rewrite only fires
-      // inside the hall, so a crossing is not re-stepped from outside.
-      if (plan && teamDoorId && opts.claim === "advisory") {
+      // stand (the door executor owns the claim/queue). The pin is recomputed
+      // from the pawn's CURRENT place here and the step is built from those
+      // exact values, so `doorStep.door === teamDoorId` and a stale/indoor pin
+      // cannot be forced (the 324 room-door-then-wall walk). Only a door whose
+      // far side is the plan's destination is legal; with none, the plan is
+      // left to planPath. The rewrite only fires inside the hall, so a crossing
+      // is not re-stepped from outside.
+      if (plan && opts.claim === "advisory") {
         const first = plan.steps[0] ?? "";
         const selfNow = session.world.self();
         const hall = selfNow ? session.world.placeOf(selfNow)?.id : undefined;
-        const doorStep = hall !== undefined ? `goToDoor:${teamDoorId}:${hall}` : "";
+        const graphNow = session.world.sceneGraph();
+        const c = teamCentroid(session, opts.operatorId) ?? (selfNow ? { x: selfNow.x, z: selfNow.z } : undefined);
+        // The forced step only exists for the exit walk: the far place is the
+        // plan's own destination (`outside` for a staging point).
+        const farWanted = first === "goTo:outside" ? "outside" : undefined;
+        const pin = farWanted !== undefined && hall !== undefined && graphNow && c
+          ? teamDoorPin(graphNow.portals, hall, farWanted, c.x, c.z)
+          : undefined;
+        const doorStep = farWanted !== undefined ? teamDoorStep(first, hall, pin) : undefined;
         // 285b: after the door step completes, `pendingDoor` names it; do not
         // unshift it again or the pawn re-steps forever instead of crossing.
-        const doorAlreadyStepped = pendingDoor?.id === teamDoorId;
-        if (hall !== undefined && hall !== "outside" && first === "goTo:outside" && !doorAlreadyStepped && plan.steps[0] !== doorStep) {
+        const doorAlreadyStepped = pin !== undefined && pendingDoor?.id === pin.door;
+        if (doorStep !== undefined && pin !== undefined && !doorAlreadyStepped && plan.steps[0] !== doorStep) {
+          if (teamDoorId !== pin.door || teamDoorFar !== pin.far) {
+            const teamNow = selfNow ? session.world.teamOf?.(selfNow.id) : undefined;
+            log(`TEAMDOOR team=${teamNow ?? "-"} door=${pin.door} side=${hall} far=${pin.far} why=repin`);
+          }
+          teamDoorId = pin.door;
+          teamDoorFar = pin.far;
           plan.steps.unshift(doorStep);
-          log(`TEAMSTEP ${doorStep} before=${first}`);
+          log(`TEAMSTEP ${doorStep} before=${first} door=${pin.door} side=${hall} far=${pin.far}`);
+        } else if (farWanted !== undefined && doorStep === undefined && hall !== undefined && hall !== "outside" && !doorAlreadyStepped && !teamStepSkipped) {
+          teamStepSkipped = true;
+          log(`TEAMSTEP skip why=no-exit-door hall=${hall} first=${first}`);
         }
       }
       if (plan) planGoalId = attemptedGoal;
@@ -3441,6 +3673,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       plan = undefined;
       exec = undefined;
       stuckCount = 0;
+      // 323: the hot-loop guard — a step that dies on its first ticks must not be
+      // re-created at 5 Hz (the operator's endless orbit in the hall).
+      await delay(1_200);
     } else if (result === "stuck") {
       stuckCount += 1;
       if (stuckCount >= 2) {
@@ -3457,6 +3692,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         plan = undefined;
         exec = undefined;
         stuckCount = 0;
+        // 323: same guard on the stuck path (two ticks of grief, then a pause).
+        await delay(1_500);
       }
     } else {
       stuckCount = 0;
