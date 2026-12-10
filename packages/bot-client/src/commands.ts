@@ -451,6 +451,31 @@ export function teamAssignedCrate(world: BotSession["world"], avail: ReadonlySet
 }
 
 /**
+ * 314: the arm's hall-lock candidate rule — a seat whose own place still has a
+ * weapon crate must not leave it; the wider pool is consulted only when the
+ * local pool is empty. 313: a crate that reported a `stuck: avoid` is skipped so
+ * one unreachable crate cannot burn the mission.
+ * @internal Exported for test/bot-brain-arm.test.ts.
+ * @post The pinned crate when it is untried, not stuck, and in the consulted
+ *       pool; otherwise the first untried, non-stuck row of that pool.
+ * @why 314: team a opened the door and ran to team b's weapons while its own
+ *      hall had crates; 313: the 311 ranking put an unreachable crate first and
+ *      the stuck loop held the same goal for 60 s.
+ */
+export function armCandidate(
+  pool: readonly Prop[],
+  armHere: string,
+  pin: string | undefined,
+  tried: ReadonlySet<string>,
+  stuck: ReadonlySet<string>,
+): Prop | undefined {
+  const local = armHere === "" ? [] : pool.filter((row) => row.place === armHere);
+  const consult = local.length > 0 ? local : pool;
+  const pinned = pin === undefined ? undefined : consult.find((row) => row.item.id === pin && !tried.has(row.item.id) && !stuck.has(row.item.id));
+  return pinned ?? consult.find((row) => !tried.has(row.item.id) && !stuck.has(row.item.id));
+}
+
+/**
  * Create the command host for one connected session.
  * @pre The session is connected and owns a pawn.
  * @post The projectile's trace/attempts/rows come back on the result's
@@ -675,16 +700,20 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
   // building walks the seat out (307-match4: arm 57 s, then the wrong hall, then
   // the assembly failed) — the local crate wins whenever the hall has one.
   const armHere = world.self() === undefined ? "" : world.placeOf(world.self()!)?.id ?? "";
+  // 313: a single crate must not burn the whole mission. The 311 ranking put the
+  // unreachable `alien-weapon-1-20` (behind the cbake-5 elevator) first for seat 4;
+  // the stuck loop kept the same goal for 60 s and the seat aborted after 69 s.
+  // Bound each crate to PER_CRATE_MS and blacklist a crate that reports a stuck
+  // avoid, so the loop advances to the next candidate.
+  const PER_CRATE_MS = Math.min(doctrine.executors.arm.missionMs, 15_000);
+  const stuckCrates = new Set<string>();
   for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
     const armPool = availableProps(world, "weapon", record);
-    const armLocal = armHere === "" ? [] : armPool.filter((row) => row.place === armHere);
-    // 307: local-first, but never let a spent local pool starve the seat — when
-    // every local candidate was already tried, fall back to the whole pool
-    // (307-match8: seat 6 tried five hall crates, then broke instead of leaving).
-    const pinned = armPin === undefined ? undefined : armPool.find((row) => row.item.id === armPin && !tried.has(row.item.id));
-    const candidate = pinned
-      ?? armLocal.find((row) => !tried.has(row.item.id))
-      ?? armPool.find((row) => !tried.has(row.item.id));
+    // 314: the weapon id is opaque — only the location matters (the operator).
+    // Every weapon placement is a candidate; no prefix/set-base heuristics.
+    // The hall-lock lives in armCandidate (the wider pool only when this place
+    // has no weapon crate at all).
+    const candidate = armCandidate(armPool, armHere, armPin, tried, stuckCrates);
     if (!candidate) break;
     tried.add(candidate.item.id);
     record(`arm: try ${candidate.item.id}@${candidate.place} d=${candidate.d.toFixed(1)}`);
@@ -693,15 +722,34 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
       failures.push(`${candidate.item.id}:bad-mission`);
       continue;
     }
-    const code = await runMission(session, mission, {
-      timeoutMs: doctrine.executors.arm.missionMs,
+    let sawStuck = false;
+    let code = await runMission(session, mission, {
+      timeoutMs: PER_CRATE_MS,
       doctrine,
       policy,
       claim: opts?.claim, operatorId: opts?.operatorId,
       onTick: abortTick,
-      log: (line) => record(`  arm ${line}`),
+      log: (line) => {
+        record(`  arm ${line}`);
+        if (line.includes("stuck: avoid")) sawStuck = true;
+      },
       error: (line) => record(`  arm ERROR ${line}`),
     });
+    // 320: a `met` that granted nothing is an interaction miss at the item (the
+    // pawn is there) — retry the SAME crate once before moving on.
+    if (code === 0 && (world.weapon() ?? "") === "") {
+      record(`arm retry-grant id=${candidate.item.id} at=${candidate.place}`);
+      code = await runMission(session, mission, {
+        timeoutMs: PER_CRATE_MS,
+        doctrine,
+        policy,
+        claim: opts?.claim, operatorId: opts?.operatorId,
+        onTick: abortTick,
+        log: (line) => record(`  arm ${line}`),
+        error: (line) => record(`  arm ERROR ${line}`),
+      });
+    }
+    if (sawStuck) stuckCrates.add(candidate.item.id);
     record(`arm: ${candidate.item.id} code=${code} weapon=${world.weapon() ?? "none"}`);
     if ((world.weapon() ?? "") === "") failures.push(`${candidate.item.id}:code${code}`);
   }

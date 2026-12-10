@@ -451,6 +451,31 @@ export function teamAssignedCrate(world: BotSession["world"], avail: ReadonlySet
 }
 
 /**
+ * 314: the arm's hall-lock candidate rule — a seat whose own place still has a
+ * weapon crate must not leave it; the wider pool is consulted only when the
+ * local pool is empty. 313: a crate that reported a `stuck: avoid` is skipped so
+ * one unreachable crate cannot burn the mission.
+ * @internal Exported for test/bot-brain-arm.test.ts.
+ * @post The pinned crate when it is untried, not stuck, and in the consulted
+ *       pool; otherwise the first untried, non-stuck row of that pool.
+ * @why 314: team a opened the door and ran to team b's weapons while its own
+ *      hall had crates; 313: the 311 ranking put an unreachable crate first and
+ *      the stuck loop held the same goal for 60 s.
+ */
+export function armCandidate(
+  pool: readonly Prop[],
+  armHere: string,
+  pin: string | undefined,
+  tried: ReadonlySet<string>,
+  stuck: ReadonlySet<string>,
+): Prop | undefined {
+  const local = armHere === "" ? [] : pool.filter((row) => row.place === armHere);
+  const consult = local.length > 0 ? local : pool;
+  const pinned = pin === undefined ? undefined : consult.find((row) => row.item.id === pin && !tried.has(row.item.id) && !stuck.has(row.item.id));
+  return pinned ?? consult.find((row) => !tried.has(row.item.id) && !stuck.has(row.item.id));
+}
+
+/**
  * Create the command host for one connected session.
  * @pre The session is connected and owns a pawn.
  * @post The projectile's trace/attempts/rows come back on the result's
@@ -683,22 +708,12 @@ const armHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions): 
   const PER_CRATE_MS = Math.min(doctrine.executors.arm.missionMs, 15_000);
   const stuckCrates = new Set<string>();
   for (let attempt = 0; attempt < doctrine.executors.arm.attempts && (world.weapon() ?? "") === ""; attempt += 1) {
+    const armPool = availableProps(world, "weapon", record);
     // 314: the weapon id is opaque — only the location matters (the operator).
     // Every weapon placement is a candidate; no prefix/set-base heuristics.
-    const armPool = availableProps(world, "weapon", record);
-    // 314: hall-locked. A seat whose hall still has weapon crates must not leave
-    // it (the operator: team a opened the door and ran to team b to steal their
-    // weapons while weapons lay in front of them). The wider pool is used ONLY
-    // when the seat's own place has no weapon crate at all.
-    const allLocal = armHere === "" ? [] : armPool.filter((row) => row.place === armHere);
-    const localHasCrates = allLocal.length > 0;
-    const pinned = armPin === undefined
-      ? undefined
-      : (localHasCrates ? allLocal : armPool).find((row) => row.item.id === armPin && !tried.has(row.item.id) && !stuckCrates.has(row.item.id));
-    const candidate = pinned
-      ?? (localHasCrates
-        ? allLocal.find((row) => !tried.has(row.item.id) && !stuckCrates.has(row.item.id))
-        : armPool.find((row) => !tried.has(row.item.id) && !stuckCrates.has(row.item.id)));
+    // The hall-lock lives in armCandidate (the wider pool only when this place
+    // has no weapon crate at all).
+    const candidate = armCandidate(armPool, armHere, armPin, tried, stuckCrates);
     if (!candidate) break;
     tried.add(candidate.item.id);
     record(`arm: try ${candidate.item.id}@${candidate.place} d=${candidate.d.toFixed(1)}`);
