@@ -2010,7 +2010,10 @@ async function main(): Promise<void> {
         // exits; each member steps off 4 s behind it in rank order, so the team
         // walks out in file (the lead never waits at the door while the rest mill
         // in the hall). The claim queue still serialises the actual crossing.
-        const MARCH_STAGGER_MS = 4_000;
+        // 326b: 0 dispatches the whole file at once — the operator's `team goto-at`
+        // shape, where the rank 2/3 step-up is crowded (default keeps the 4 s column).
+        const staggerArg = Number(args.get("march-stagger") ?? 4_000);
+        const MARCH_STAGGER_MS = Number.isFinite(staggerArg) ? Math.max(0, staggerArg) : 4_000;
         const byTeam = [ta, tb].map((team) => [...seats.values()]
           .filter((seat) => teamOfSeat(seat.index) === team)
           .sort((l, r) => l.index - r.index));

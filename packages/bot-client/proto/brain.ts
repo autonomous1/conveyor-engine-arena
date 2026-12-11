@@ -83,6 +83,7 @@ import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
+import { portalQueue } from "./portal-queue.js";
 import {
   DEFAULT_DOCTRINE,
   observeCombat,
@@ -734,7 +735,7 @@ export function walkCell(route: { steps: ReadonlyArray<{ portal: { kind: string 
  *            (test: pickupHeld_holds_a_door_or_outside_step).
  */
 export function pickupHeld(exec: { kind: string; arg?: string } | undefined): boolean {
-  return exec !== undefined && (exec.kind === "goToDoor" || (exec.kind === "goTo" && exec.arg === "outside"));
+  return exec !== undefined && (exec.kind === "goToDoor" || exec.kind === "crossPortal" || (exec.kind === "goTo" && exec.arg === "outside"));
 }
 
 /**
@@ -1978,7 +1979,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
       const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
       if (self0 && team && hall !== undefined && hall !== "outside") {
-        const c = teamCentroid(session, opts.operatorId) ?? { x: self0.x, z: self0.z };
+        // 327: the goal's own stand is the destination; the exit nearest it keeps
+        // the crossing on the side the team must reach. The b team's arm/reload
+        // centroid sat at the south crates, so the 325 pin chose the -0-7 leaf,
+        // whose hall-side use volume is only 0.75 m — the 1.45 m align could not
+        // press it. With no stand (arm/reload), keep the team centroid.
+        const c = stand !== undefined
+          ? { x: stand.x, z: stand.z }
+          : (teamCentroid(session, opts.operatorId) ?? { x: self0.x, z: self0.z });
         const pin = teamDoorPin(graph.portals, hall, "outside", c.x, c.z);
         if (pin) {
           teamDoorId = pin.door;
@@ -2926,6 +2934,210 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     };
   };
 
+  /**
+   * 327: the CrossPortal macro step — one reservation token covers approach →
+   * press → cross → clear, so a capacity-1 door is never shared.
+   * @pre The step is forced as the team plan's first step; the token is the
+   *      in-process `portalQueue` until the host-authoritative service lands.
+   * @post The token is released only after the far place changed and the pawn is
+   *       >=1.5 m beyond the aperture; a hard timeout requeues at the back once.
+   * @invariant At most one bot in the aperture zone (the token)
+   *            (test: portal_queue_grants_one_at_a_time).
+   */
+  const beginCrossPortal = (id: string, arg: string, pose: Pose): Running | undefined => {
+    const cut = arg.indexOf(":");
+    const doorId = cut < 0 ? arg : arg.slice(0, cut);
+    const farPlace = cut < 0 ? undefined : arg.slice(cut + 1);
+    const body = session.world.doorBody(doorId);
+    const graph = session.world.sceneGraph();
+    const portal = graph?.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === doorId);
+    const selfNow = session.world.self();
+    if (!body || !graph || !portal || !selfNow) return undefined;
+    const here = session.world.placeOf(selfNow)?.id;
+    const nearPlace = here === portal.a ? portal.a : here === portal.b ? portal.b : undefined;
+    if (nearPlace === undefined) return undefined;
+    const farSide = nearPlace === portal.a ? portal.b : portal.a;
+    if (farPlace !== undefined && farPlace !== farSide) return undefined;
+    const a = portal.at.a;
+    const b = portal.at.b;
+    const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+    if (!(len > 1e-6)) return undefined;
+    const ux = (b[0] - a[0]) / len;
+    const uz = (b[2] - a[2]) / len;
+    // Near-side sign of the aperture axis at the creation pose.
+    const side = (selfNow.x - body.position[0]) * ux + (selfNow.z - body.position[2]) * uz <= 0 ? 1 : -1;
+    const signed = (x: number, z: number): number => ((x - body.position[0]) * ux + (z - body.position[2]) * uz) * side;
+    const sA = signed(a[0], a[2]);
+    const at = (s: number): { x: number; y: number; z: number } => {
+      const delta = s - sA;
+      return { x: a[0] + ux * side * delta, y: pose.y, z: a[2] + uz * side * delta };
+    };
+    // The alignment point: 1.45 m before the wall plane, on the aperture centreline.
+    // The thread enters within 1.5 m, and the wall face sits ~0.7 m before the
+    // door body on the a door — at 1.2 m the capsule clipped the wall and the
+    // align walk never planned (327's first run: the a lead timed out aligning).
+    const align = at(-1.45);
+    // Keep-right of the approach direction (f = u*side): right = (f.z, -f.x).
+    const rx = uz * side;
+    const rz = -ux * side;
+    /** The stable queue slot for a ticket index: a line behind the alignment, keep-right. */
+    const slotAt = (index: number): { x: number; y: number; z: number } => {
+      // 2 m spacing: the plan-time pawn cost is a 0.65 m box, so 1.6 m slots
+      // would block each other's walks (the research's 1.2-2 m range, upper end).
+      const back = 1.2 + 2.0 * index;
+      return { x: align.x - ux * side * back + rx * 0.5, y: pose.y, z: align.z - uz * side * back + rz * 0.5 };
+    };
+    const clear = at(1.5);
+    const gap = portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }, log) ?? portal.width;
+    const threadGeom = doorThreadGeometry({
+      doorId,
+      atA: a,
+      atB: b,
+      wall: { x: body.position[0], z: body.position[2] },
+      gap,
+      radius: session.world.pawnRadius,
+      from: { x: pose.x, z: pose.z },
+    });
+    if (!threadGeom) return undefined;
+    const thread = createDoorThread(threadGeom);
+    const selfId = selfNow.id;
+    const team = session.world.teamOf?.(selfId);
+    let ticket = portalQueue.request(doorId, selfId, 0);
+    let waitStart = ticket.granted ? 0 : clock();
+    let waitS = 0;
+    let phase: "slot" | "align" | "press" | "cross" | "clear" = "slot";
+    let follow: ReturnType<typeof makeFollow> | undefined;
+    let use: UseState | undefined;
+    let requeued = 0;
+    let released = false;
+    const phaseSeen = new Set<string>();
+    const phaseLog = (name: string, extra = ""): void => {
+      if (phaseSeen.has(name)) return;
+      phaseSeen.add(name);
+      log(`CROSS seat=${selfId} door=${doorId} phase=${name}${extra}`);
+    };
+    const started = clock();
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      portalQueue.release(doorId, selfId);
+    };
+    const planSlot = (from: Pose): void => {
+      const w = walkToPoint(from, slotAt(ticket.index), new Set());
+      follow = w ? makeFollow(w) : undefined;
+    };
+    planSlot(pose);
+    const requeue = (why: string): void => {
+      portalQueue.release(doorId, selfId);
+      requeued += 1;
+      ticket = portalQueue.request(doorId, selfId, 0);
+      phase = "slot";
+      const self = session.world.self();
+      if (self) planSlot({ x: self.x, y: self.y, z: self.z, vx: 0, vz: 0, yaw: pose.yaw });
+      log(`CROSS seat=${selfId} door=${doorId} requeue why=${why} index=${ticket.index} n=${requeued}`);
+    };
+    log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
+    return {
+      id,
+      kind: "crossPortal",
+      arg,
+      moving: true,
+      started,
+      tick(current, tickNo, now) {
+        if (requeued > 1) return "failed";
+        if (now - started > 30_000) {
+          requeue("timeout");
+          return requeued > 1 ? "failed" : "running";
+        }
+        portalQueue.expire(now, D.team.doorClaimTtlMs);
+        if (portalQueue.granted(doorId, selfId)) portalQueue.touch(doorId, selfId, now);
+        /** Walk to `target`; "arrived" is the arrival, the caller changes phase. */
+        const walk = (target: { x: number; y: number; z: number }): TickStatus | "arrived" => {
+          if (!follow) {
+            const w = walkToPoint(current, target, new Set());
+            if (!w) return "failed";
+            follow = makeFollow(w);
+          }
+          const step = follow.step(current, otherPawns(session), tickNo);
+          send(step.input);
+          if (step.status === "arrived") return "arrived";
+          return step.status === "stuck" ? "stuck" : "running";
+        };
+        if (phase === "slot") {
+          if (!portalQueue.granted(doorId, selfId)) {
+            const status = walk(slotAt(ticket.index));
+            if (status === "failed") return "failed";
+            // A stuck slot walk is a mate's plan-time box: hold and re-plan from
+            // the current pose next tick (the mate ahead moves when granted).
+            if (status === "stuck") follow = undefined;
+            this.moving = false;
+            return "running";
+          }
+          if (waitStart !== 0) {
+            waitS = (now - waitStart) / 1000;
+            log(`CROSS seat=${selfId} door=${doorId} phase=granted wait=${waitS.toFixed(2)}s index=${ticket.index}`);
+            waitStart = 0;
+          }
+          phase = "align";
+          follow = undefined;
+        }
+        if (phase === "align") {
+          this.moving = true;
+          phaseLog("align", ` at=${align.x.toFixed(2)},${align.z.toFixed(2)}`);
+          const status = walk(align);
+          if (status === "arrived" && Math.hypot(current.x - align.x, current.z - align.z) <= 0.35) {
+            phase = "press";
+            use = { started: now, sent: false, second: false, secondAt: 0 };
+            return "running";
+          }
+          if (status === "failed") phaseLog("align-fail");
+          if (status === "failed" || status === "stuck") follow = undefined;
+          return "running";
+        }
+        if (phase === "press") {
+          this.moving = false;
+          phaseLog("press");
+          const status = pressDoor(
+            session, doorId, use ?? { started: now, sent: false, second: false, secondAt: 0 },
+            current, now, send, D.movement.useWaitMs, false,
+          );
+          if (status === "running") return "running";
+          if (status === "failed") {
+            requeue("press");
+            return "running";
+          }
+          phase = "cross";
+          return "running";
+        }
+        if (phase === "cross") {
+          this.moving = true;
+          phaseLog("cross");
+          const t = thread.tick({ x: current.x, z: current.z });
+          if (t.failed !== undefined) {
+            requeue(t.failed);
+            return "running";
+          }
+          if (t.done) {
+            phase = "clear";
+            follow = undefined;
+            return "running";
+          }
+          send({ moveX: t.moveX, moveZ: t.moveZ, yaw: t.yaw });
+          return "running";
+        }
+        this.moving = true;
+        const status = walk(clear);
+        const crossed = (session.world.placeOf(current)?.id ?? "") !== nearPlace && signed(current.x, current.z) >= 1.5;
+        if (status === "arrived" || crossed || status === "failed" || status === "stuck") {
+          release();
+          log(`CROSS seat=${selfId} door=${doorId} phase=done wait=${waitS.toFixed(2)}s t=${((now - started) / 1000).toFixed(2)}s`);
+          return "done";
+        }
+        return "running";
+      },
+    };
+  };
+
   const beginUnlock = (id: string, doorId: string, pose: Pose): Running | undefined => {
     const body = session.world.doorBody(doorId);
     if (!body) return undefined;
@@ -3331,6 +3543,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
    */
   const STEP_BINDERS = new Map<string, StepBinder>([
     ["goTo", beginGoTo],
+    ["crossPortal", beginCrossPortal],
     ["standAt", beginStand],
     ["ride", (id, arg, pose) => beginRide(id, arg, pose)],
     ["rideTo", (id, arg, pose) => beginRide(id, arg, pose, true)],
@@ -3445,13 +3658,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // 213: a door step owns its door. While it walks to the stand, a door state
     // flip is not a replan cause; otherwise every flip re-issues the step and
     // the bot exits and re-enters the hall (the 15:31 loop).
-    if (reason === "door" && (exec?.kind === "goToDoor" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
+    // 327: the CrossPortal macro owns the whole traversal; a door/safety/threat
+    // tick must never replace it (the token's release-on-clear is the only exit).
+    if (reason === "door" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
     // 220: the 5 s safety tick must not re-plan a gated follower out of its queue
     // slot; the gate completes on the leader's hand-off, not on a safety tick.
-    if (reason === "safety" && exec?.kind === "goToDoor") reason = "";
+    if (reason === "safety" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
     // 221: the 1.5 s threat tick must not restart the leader's door press/cross;
     // it re-issued DOOROPEN every second and the door never completed (goap-tasks-15).
-    if (reason === "threat" && (exec?.kind === "goToDoor" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
+    if (reason === "threat" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
     // 259: a teammate's pickup change must not abandon an active door/outside
     // step (run 29: `replan pickup` replaced `goTo:outside` mid-crossing).
     if (reason === "pickup" && pickupHeld(exec)) {
@@ -3563,11 +3778,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const pin = farWanted !== undefined && hall !== undefined && graphNow && c
           ? teamDoorPin(graphNow.portals, hall, farWanted, c.x, c.z)
           : undefined;
-        const doorStep = farWanted !== undefined ? teamDoorStep(first, hall, pin) : undefined;
-        // 285b: after the door step completes, `pendingDoor` names it; do not
-        // unshift it again or the pawn re-steps forever instead of crossing.
-        const doorAlreadyStepped = pin !== undefined && pendingDoor?.id === pin.door;
-        if (doorStep !== undefined && pin !== undefined && !doorAlreadyStepped && plan.steps[0] !== doorStep) {
+        // 327: the forced step is the CrossPortal macro — one token covers the
+        // approach, press, crossing and clear; the plan's own `goTo:outside`
+        // follows and completes immediately on the far side.
+        const doorStep = pin !== undefined && hall !== undefined && farWanted !== undefined && pin.far === farWanted
+          ? `crossPortal:${pin.door}:${farWanted}`
+          : undefined;
+        if (doorStep !== undefined && pin !== undefined && plan.steps[0] !== doorStep) {
           if (teamDoorId !== pin.door || teamDoorFar !== pin.far) {
             const teamNow = selfNow ? session.world.teamOf?.(selfNow.id) : undefined;
             log(`TEAMDOOR team=${teamNow ?? "-"} door=${pin.door} side=${hall} far=${pin.far} why=repin`);
@@ -3576,7 +3793,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           teamDoorFar = pin.far;
           plan.steps.unshift(doorStep);
           log(`TEAMSTEP ${doorStep} before=${first} door=${pin.door} side=${hall} far=${pin.far}`);
-        } else if (farWanted !== undefined && doorStep === undefined && hall !== undefined && hall !== "outside" && !doorAlreadyStepped && !teamStepSkipped) {
+        } else if (farWanted !== undefined && doorStep === undefined && hall !== undefined && hall !== "outside" && !teamStepSkipped) {
           teamStepSkipped = true;
           log(`TEAMSTEP skip why=no-exit-door hall=${hall} first=${first}`);
         }
