@@ -2972,11 +2972,20 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const delta = s - sA;
       return { x: a[0] + ux * side * delta, y: pose.y, z: a[2] + uz * side * delta };
     };
-    // The alignment point: 1.45 m before the wall plane, on the aperture centreline.
-    // The thread enters within 1.5 m, and the wall face sits ~0.7 m before the
-    // door body on the a door — at 1.2 m the capsule clipped the wall and the
-    // align walk never planned (327's first run: the a lead timed out aligning).
-    const align = at(-1.45);
+    // 328: stand as close to the leaf as the capsule allows before pressing —
+    // the use volume is only 0.75 m on some doors' approach side, so a fixed
+    // offset can press from outside its reach (the -0-7 leaf never opened).
+    // Search the aperture centreline from the leaf outward for the first
+    // capsule-clear point inside the near place (0.1 m steps, -0.5 → -1.5),
+    // then fall back to the thread's enter band.
+    const align = (() => {
+      for (let s = -0.5; s >= -1.5; s -= 0.1) {
+        const p = at(s);
+        if (placeAt(graph, p.x, p.y, p.z).id !== nearPlace) continue;
+        if (standFree(session, p.x, p.z, p.y, D.movement.walkClearanceM)) return p;
+      }
+      return at(-1.45);
+    })();
     // Keep-right of the approach direction (f = u*side): right = (f.z, -f.x).
     const rx = uz * side;
     const rz = -ux * side;
@@ -3120,6 +3129,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           if (t.done) {
             phase = "clear";
             follow = undefined;
+            return "running";
+          }
+          if (!t.entered) {
+            // 328: the align stopped just outside the thread's 1.5 m enter band
+            // (the arrive tolerance). Walk the last stretch toward the leaf
+            // instead of idling at zero wish inside the use volume.
+            const status = walk(at(-1.0));
+            if (status === "failed" || status === "stuck") follow = undefined;
             return "running";
           }
           send({ moveX: t.moveX, moveZ: t.moveZ, yaw: t.yaw });
