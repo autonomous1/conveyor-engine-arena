@@ -3,7 +3,7 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navCtx` gives the `nav/navigate.ts` seam the session/doctrine/clock/log/send/walk, `crossPortal` is a STEP_BINDERS entry, and the `onGoal`/`onAbort` hooks release the crossing token; `pressDoor` is imported from the seam.
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
@@ -83,6 +83,8 @@ import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
+import { navigateCrossPortal, pressDoor, type NavContext } from "./nav/navigate.js";
+import type { NavFailureReason } from "./nav/failures.js";
 import {
   DEFAULT_DOCTRINE,
   observeCombat,
@@ -191,11 +193,11 @@ export function stuckOutcome(signature: string, previous: string, retries: numbe
   return retries + 1 >= 2 ? { action: "giveup", retries: retries + 1 } : { action: "avoid", retries: retries + 1 };
 }
 
-type TickStatus = "running" | "done" | "failed" | "stuck";
+export type TickStatus = "running" | "done" | "failed" | "stuck";
 
 type Triple = [number, number, number];
 
-type Running = {
+export type Running = {
   id: string;
   /** The binder that built it, and its raw argument: the executor's typed binding (177). */
   kind: string;
@@ -204,6 +206,12 @@ type Running = {
   started: number;
   tick(pose: Pose, tick: number, now: number): TickStatus;
   onDone?: () => void;
+  /** R1: the crossing's token is released when the brain's goal completes. */
+  onGoal?: () => void;
+  /** R1: the crossing's token is released when the mission aborts/times out. */
+  onAbort?: () => void;
+  /** R1: the typed failure the seam reported (the log line is emitted by the seam). */
+  failure?: NavFailureReason;
 };
 
 /** One plan-step kind to its binder. `arg` is everything after the first `:`. */
@@ -267,7 +275,7 @@ export function portalGap(
   return portal.width;
 }
 
-type Walk = {
+export type Walk = {
   points: Triple[];
   grid: Grid;
   doorId?: string;
@@ -279,7 +287,7 @@ type Walk = {
   thread?: DoorThreadGeometry;
 };
 
-type UseState = {
+export type UseState = {
   started: number;
   sent: boolean;
   second: boolean;
@@ -728,13 +736,13 @@ export function walkCell(route: { steps: ReadonlyArray<{ portal: { kind: string 
  * Is the active exec a door or outside step that a pickup replan must not
  * abandon?
  * @internal Exported for test/bot-brain-team.test.ts.
- * @post True for a `goToDoor` or a `goTo` with arg `outside`; false otherwise.
+ * @post True for a `goToDoor`, a `crossPortal`, or a `goTo` with arg `outside`; false otherwise.
  * @why 259 run 29: a teammate's pickup change replaced `goTo:outside` mid-crossing.
  * @invariant A pickup replan is held during a door/outside step
  *            (test: pickupHeld_holds_a_door_or_outside_step).
  */
 export function pickupHeld(exec: { kind: string; arg?: string } | undefined): boolean {
-  return exec !== undefined && (exec.kind === "goToDoor" || (exec.kind === "goTo" && exec.arg === "outside"));
+  return exec !== undefined && (exec.kind === "goToDoor" || exec.kind === "crossPortal" || (exec.kind === "goTo" && exec.arg === "outside"));
 }
 
 /**
@@ -1978,7 +1986,14 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
       const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
       if (self0 && team && hall !== undefined && hall !== "outside") {
-        const c = teamCentroid(session, opts.operatorId) ?? { x: self0.x, z: self0.z };
+        // 327: the goal's own stand is the destination; the exit nearest it keeps
+        // the crossing on the side the team must reach. The b team's arm/reload
+        // centroid sat at the south crates, so the 325 pin chose the -0-7 leaf,
+        // whose hall-side use volume is only 0.75 m — the 1.45 m align could not
+        // press it. With no stand (arm/reload), keep the team centroid.
+        const c = stand !== undefined
+          ? { x: stand.x, z: stand.z }
+          : (teamCentroid(session, opts.operatorId) ?? { x: self0.x, z: self0.z });
         const pin = teamDoorPin(graph.portals, hall, "outside", c.x, c.z);
         if (pin) {
           teamDoorId = pin.door;
@@ -3320,6 +3335,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     };
   };
 
+  const navCtx: NavContext = { session, doctrine: D, clock, log, send, walkToPoint };
   /**
    * @why The typed map is the executor's action binding (177): a new plan-step
    *      kind is one entry here and one grounded action in actions.ts — no
@@ -3331,6 +3347,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
    */
   const STEP_BINDERS = new Map<string, StepBinder>([
     ["goTo", beginGoTo],
+    ["crossPortal", (id, arg, pose) => navigateCrossPortal(navCtx, id, arg, pose)],
     ["standAt", beginStand],
     ["ride", (id, arg, pose) => beginRide(id, arg, pose)],
     ["rideTo", (id, arg, pose) => beginRide(id, arg, pose, true)],
@@ -3429,7 +3446,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       lastPlace = placeNow;
     }
     const state = worldState();
-    if (satisfies(state, goal.want)) return 0;
+    if (satisfies(state, goal.want)) {
+      exec?.onGoal?.();
+      return 0;
+    }
 
     const parts = watchParts(session, opts.enemies);
     let reason = "";
@@ -3445,13 +3465,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // 213: a door step owns its door. While it walks to the stand, a door state
     // flip is not a replan cause; otherwise every flip re-issues the step and
     // the bot exits and re-enters the hall (the 15:31 loop).
-    if (reason === "door" && (exec?.kind === "goToDoor" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
+    // 327: the CrossPortal macro owns the whole traversal; a door/safety/threat
+    // tick must never replace it (the token's release-on-clear is the only exit).
+    if (reason === "door" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
     // 220: the 5 s safety tick must not re-plan a gated follower out of its queue
     // slot; the gate completes on the leader's hand-off, not on a safety tick.
-    if (reason === "safety" && exec?.kind === "goToDoor") reason = "";
+    if (reason === "safety" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
     // 221: the 1.5 s threat tick must not restart the leader's door press/cross;
     // it re-issued DOOROPEN every second and the door never completed (goap-tasks-15).
-    if (reason === "threat" && (exec?.kind === "goToDoor" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
+    if (reason === "threat" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
     // 259: a teammate's pickup change must not abandon an active door/outside
     // step (run 29: `replan pickup` replaced `goTo:outside` mid-crossing).
     if (reason === "pickup" && pickupHeld(exec)) {
@@ -3563,11 +3585,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const pin = farWanted !== undefined && hall !== undefined && graphNow && c
           ? teamDoorPin(graphNow.portals, hall, farWanted, c.x, c.z)
           : undefined;
-        const doorStep = farWanted !== undefined ? teamDoorStep(first, hall, pin) : undefined;
-        // 285b: after the door step completes, `pendingDoor` names it; do not
-        // unshift it again or the pawn re-steps forever instead of crossing.
-        const doorAlreadyStepped = pin !== undefined && pendingDoor?.id === pin.door;
-        if (doorStep !== undefined && pin !== undefined && !doorAlreadyStepped && plan.steps[0] !== doorStep) {
+        // 327: the forced step is the CrossPortal macro — one token covers the
+        // approach, press, crossing and clear; the plan's own `goTo:outside`
+        // follows and completes immediately on the far side.
+        const doorStep = pin !== undefined && hall !== undefined && farWanted !== undefined && pin.far === farWanted
+          ? `crossPortal:${pin.door}:${farWanted}`
+          : undefined;
+        if (doorStep !== undefined && pin !== undefined && plan.steps[0] !== doorStep) {
           if (teamDoorId !== pin.door || teamDoorFar !== pin.far) {
             const teamNow = selfNow ? session.world.teamOf?.(selfNow.id) : undefined;
             log(`TEAMDOOR team=${teamNow ?? "-"} door=${pin.door} side=${hall} far=${pin.far} why=repin`);
@@ -3576,7 +3600,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           teamDoorFar = pin.far;
           plan.steps.unshift(doorStep);
           log(`TEAMSTEP ${doorStep} before=${first} door=${pin.door} side=${hall} far=${pin.far}`);
-        } else if (farWanted !== undefined && doorStep === undefined && hall !== undefined && hall !== "outside" && !doorAlreadyStepped && !teamStepSkipped) {
+        } else if (farWanted !== undefined && doorStep === undefined && hall !== undefined && hall !== "outside" && !teamStepSkipped) {
           teamStepSkipped = true;
           log(`TEAMSTEP skip why=no-exit-door hall=${hall} first=${first}`);
         }
@@ -3711,6 +3735,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     await sleepRest(loopStart);
   }
   } finally {
+    exec?.onAbort?.();
     if (doorClaim) {
       log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released reason=mission-end`);
       session.claims.release(doorClaim);
@@ -3742,53 +3767,6 @@ async function waitForGraph(session: BotSession, deadline: number, error: (line:
 }
 
 /** Face the leaf with `wishTo` (scale 0 holds) and press use. The host opens a lock in one press; a shut unlocked leaf gets a second press. */
-function pressDoor(
-  session: BotSession,
-  doorId: string,
-  use: UseState,
-  pose: Pose,
-  now: number,
-  send: (command: FollowInput) => void,
-  useWaitMs: number,
-  unlock: boolean,
-): TickStatus {
-  const body = session.world.doorBody(doorId);
-  const door = session.world.door(doorId);
-  if (!body || !door) return "failed";
-  send(wishTo(pose, { x: body.position[0], z: body.position[2] }, 0));
-  const press = (): boolean => session.input.use();
-  if (unlock) {
-    if (!door.locked && door.open) return "done";
-    if (door.locked) {
-      if (!use.sent) {
-        if (press()) use.sent = true;
-        else if (now - use.started > useWaitMs) return "failed";
-        return "running";
-      }
-      if (now - use.started > useWaitMs) return "failed";
-      return "running";
-    }
-    if (door.open) return "done";
-    if (!use.second) {
-      if (press()) {
-        use.second = true;
-        use.secondAt = now;
-      } else if (now - use.started > useWaitMs) return "failed";
-      return "running";
-    }
-    if (now - use.secondAt > useWaitMs) return "failed";
-    return "running";
-  }
-  if (door.open) return "done";
-  if (!use.sent) {
-    if (press()) use.sent = true;
-    else if (now - use.started > useWaitMs) return "failed";
-    return "running";
-  }
-  if (now - use.started > useWaitMs) return "failed";
-  return "running";
-}
-
 function watchParts(
   session: BotSession,
   enemies?: ReadonlySet<number>,
