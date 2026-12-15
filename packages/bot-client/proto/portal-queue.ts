@@ -1,7 +1,7 @@
 // ARCHITECTURE: In-process reservation queue for one capacity-1 door: FIFO tickets, one active
 // traversal token, release-on-clear, TTL for a lost holder.
-// Wiring: proto/brain.ts's CrossPortal executor requests/releases; the coder's host-authoritative
-// `doorQueue` service will replace this class behind the same four verbs.
+// Wiring: `nav/navigate.ts`'s crossPortal macro requests/releases through the seam; the
+// host-authoritative `doorQueue` service will replace this class behind the same four verbs.
 // Order: a ticket is requested once per crossing attempt; `release` is the only way the token
 // moves to the next ticket; `expire` is the TTL safety net, never a normal path.
 // Invariants: at most one `granted` bot per door; a granted bot is the queue head; a released

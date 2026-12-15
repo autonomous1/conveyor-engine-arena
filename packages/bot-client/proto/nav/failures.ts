@@ -7,7 +7,7 @@
  * `door-shut`, `token-timeout`).
  *
  * ARCHITECTURE: The navigation seam's failure vocabulary.
- * Wiring: `proto/nav/navigate.ts` returns a step whose `failure` is one of these;
+ * Wiring: `nav/navigate.ts` returns a step whose `failure` is one of these;
  *   the brain's step loop logs it and applies the one-retry policy.
  * Order: no state; the reason is assigned at the seam's failure point.
  * Invariants: a failed crossing releases its portal token before the failure is

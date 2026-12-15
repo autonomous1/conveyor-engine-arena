@@ -6,12 +6,12 @@
  * cross (267 thread) -> clear -> release`. The seam owns the typed failure and
  * the token release; the brain's step loop owns the one retry.
  *
- * ARCHITECTURE: The proto navigation seam's `crossPortal` target and the moved
+ * ARCHITECTURE: The navigation seam's `crossPortal` target and the moved
  *   `pressDoor` primitive.
- * Wiring: `proto/brain.ts` builds the `NavContext` and its `crossPortal` step
+ * Wiring: `brain.ts` builds the `NavContext` and its `crossPortal` step
  *   binder calls `navigateCrossPortal`; the brain's other door steps still call
  *   `pressDoor` from here. The 327 queue is `../portal-queue.ts`; the 267 thread
- *   and the door-use helper are the existing proto brain exports (wrapped, not
+ *   and the door-use helper are the existing brain exports (wrapped, not
  *   re-derived).
  * Order: the context is built after `walkToPoint`/`send` exist and before
  *   `STEP_BINDERS`; a step's token is released on its goal completion, its

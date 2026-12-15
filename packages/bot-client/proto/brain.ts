@@ -3,7 +3,7 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navCtx` gives the `nav/navigate.ts` seam the session/doctrine/clock/log/send/walk, `crossPortal` is a STEP_BINDERS entry, and the `onGoal`/`onAbort` hooks release the crossing token; `pressDoor` is imported from the seam.
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
@@ -736,7 +736,7 @@ export function walkCell(route: { steps: ReadonlyArray<{ portal: { kind: string 
  * Is the active exec a door or outside step that a pickup replan must not
  * abandon?
  * @internal Exported for test/bot-brain-team.test.ts.
- * @post True for a `goToDoor` or a `goTo` with arg `outside`; false otherwise.
+ * @post True for a `goToDoor`, a `crossPortal`, or a `goTo` with arg `outside`; false otherwise.
  * @why 259 run 29: a teammate's pickup change replaced `goTo:outside` mid-crossing.
  * @invariant A pickup replan is held during a door/outside step
  *            (test: pickupHeld_holds_a_door_or_outside_step).
