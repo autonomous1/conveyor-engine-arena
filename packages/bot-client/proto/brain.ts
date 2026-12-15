@@ -83,7 +83,8 @@ import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
-import { portalQueue } from "./portal-queue.js";
+import { navigateCrossPortal, pressDoor, type NavContext } from "./nav/navigate.js";
+import type { NavFailureReason } from "./nav/failures.js";
 import {
   DEFAULT_DOCTRINE,
   observeCombat,
@@ -192,11 +193,11 @@ export function stuckOutcome(signature: string, previous: string, retries: numbe
   return retries + 1 >= 2 ? { action: "giveup", retries: retries + 1 } : { action: "avoid", retries: retries + 1 };
 }
 
-type TickStatus = "running" | "done" | "failed" | "stuck";
+export type TickStatus = "running" | "done" | "failed" | "stuck";
 
 type Triple = [number, number, number];
 
-type Running = {
+export type Running = {
   id: string;
   /** The binder that built it, and its raw argument: the executor's typed binding (177). */
   kind: string;
@@ -205,6 +206,12 @@ type Running = {
   started: number;
   tick(pose: Pose, tick: number, now: number): TickStatus;
   onDone?: () => void;
+  /** R1: the crossing's token is released when the brain's goal completes. */
+  onGoal?: () => void;
+  /** R1: the crossing's token is released when the mission aborts/times out. */
+  onAbort?: () => void;
+  /** R1: the typed failure the seam reported (the log line is emitted by the seam). */
+  failure?: NavFailureReason;
 };
 
 /** One plan-step kind to its binder. `arg` is everything after the first `:`. */
@@ -268,7 +275,7 @@ export function portalGap(
   return portal.width;
 }
 
-type Walk = {
+export type Walk = {
   points: Triple[];
   grid: Grid;
   doorId?: string;
@@ -280,7 +287,7 @@ type Walk = {
   thread?: DoorThreadGeometry;
 };
 
-type UseState = {
+export type UseState = {
   started: number;
   sent: boolean;
   second: boolean;
@@ -2934,227 +2941,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     };
   };
 
-  /**
-   * 327: the CrossPortal macro step — one reservation token covers approach →
-   * press → cross → clear, so a capacity-1 door is never shared.
-   * @pre The step is forced as the team plan's first step; the token is the
-   *      in-process `portalQueue` until the host-authoritative service lands.
-   * @post The token is released only after the far place changed and the pawn is
-   *       >=1.5 m beyond the aperture; a hard timeout requeues at the back once.
-   * @invariant At most one bot in the aperture zone (the token)
-   *            (test: portal_queue_grants_one_at_a_time).
-   */
-  const beginCrossPortal = (id: string, arg: string, pose: Pose): Running | undefined => {
-    const cut = arg.indexOf(":");
-    const doorId = cut < 0 ? arg : arg.slice(0, cut);
-    const farPlace = cut < 0 ? undefined : arg.slice(cut + 1);
-    const body = session.world.doorBody(doorId);
-    const graph = session.world.sceneGraph();
-    const portal = graph?.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === doorId);
-    const selfNow = session.world.self();
-    if (!body || !graph || !portal || !selfNow) return undefined;
-    const here = session.world.placeOf(selfNow)?.id;
-    const nearPlace = here === portal.a ? portal.a : here === portal.b ? portal.b : undefined;
-    if (nearPlace === undefined) return undefined;
-    const farSide = nearPlace === portal.a ? portal.b : portal.a;
-    if (farPlace !== undefined && farPlace !== farSide) return undefined;
-    const a = portal.at.a;
-    const b = portal.at.b;
-    const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
-    if (!(len > 1e-6)) return undefined;
-    const ux = (b[0] - a[0]) / len;
-    const uz = (b[2] - a[2]) / len;
-    // Near-side sign of the aperture axis at the creation pose.
-    const side = (selfNow.x - body.position[0]) * ux + (selfNow.z - body.position[2]) * uz <= 0 ? 1 : -1;
-    const signed = (x: number, z: number): number => ((x - body.position[0]) * ux + (z - body.position[2]) * uz) * side;
-    const sA = signed(a[0], a[2]);
-    const at = (s: number): { x: number; y: number; z: number } => {
-      const delta = s - sA;
-      return { x: a[0] + ux * side * delta, y: pose.y, z: a[2] + uz * side * delta };
-    };
-    // 328: stand as close to the leaf as the capsule allows before pressing —
-    // the use volume is only 0.75 m on some doors' approach side, so a fixed
-    // offset can press from outside its reach (the -0-7 leaf never opened).
-    // Search the aperture centreline from the leaf outward for the first
-    // capsule-clear point inside the near place (0.1 m steps, -0.5 → -1.5),
-    // then fall back to the thread's enter band.
-    const align = (() => {
-      for (let s = -0.5; s >= -1.5; s -= 0.1) {
-        const p = at(s);
-        if (placeAt(graph, p.x, p.y, p.z).id !== nearPlace) continue;
-        if (standFree(session, p.x, p.z, p.y, D.movement.walkClearanceM)) return p;
-      }
-      return at(-1.45);
-    })();
-    // Keep-right of the approach direction (f = u*side): right = (f.z, -f.x).
-    const rx = uz * side;
-    const rz = -ux * side;
-    /** The stable queue slot for a ticket index: a line behind the alignment, keep-right. */
-    const slotAt = (index: number): { x: number; y: number; z: number } => {
-      // 2 m spacing: the plan-time pawn cost is a 0.65 m box, so 1.6 m slots
-      // would block each other's walks (the research's 1.2-2 m range, upper end).
-      const back = 1.2 + 2.0 * index;
-      return { x: align.x - ux * side * back + rx * 0.5, y: pose.y, z: align.z - uz * side * back + rz * 0.5 };
-    };
-    const clear = at(1.5);
-    const gap = portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }, log) ?? portal.width;
-    const threadGeom = doorThreadGeometry({
-      doorId,
-      atA: a,
-      atB: b,
-      wall: { x: body.position[0], z: body.position[2] },
-      gap,
-      radius: session.world.pawnRadius,
-      from: { x: pose.x, z: pose.z },
-    });
-    if (!threadGeom) return undefined;
-    const thread = createDoorThread(threadGeom);
-    const selfId = selfNow.id;
-    const team = session.world.teamOf?.(selfId);
-    let ticket = portalQueue.request(doorId, selfId, 0);
-    let waitStart = ticket.granted ? 0 : clock();
-    let waitS = 0;
-    let phase: "slot" | "align" | "press" | "cross" | "clear" = "slot";
-    let follow: ReturnType<typeof makeFollow> | undefined;
-    let use: UseState | undefined;
-    let requeued = 0;
-    let released = false;
-    const phaseSeen = new Set<string>();
-    const phaseLog = (name: string, extra = ""): void => {
-      if (phaseSeen.has(name)) return;
-      phaseSeen.add(name);
-      log(`CROSS seat=${selfId} door=${doorId} phase=${name}${extra}`);
-    };
-    const started = clock();
-    const release = (): void => {
-      if (released) return;
-      released = true;
-      portalQueue.release(doorId, selfId);
-    };
-    const planSlot = (from: Pose): void => {
-      const w = walkToPoint(from, slotAt(ticket.index), new Set());
-      follow = w ? makeFollow(w) : undefined;
-    };
-    planSlot(pose);
-    const requeue = (why: string): void => {
-      portalQueue.release(doorId, selfId);
-      requeued += 1;
-      ticket = portalQueue.request(doorId, selfId, 0);
-      phase = "slot";
-      const self = session.world.self();
-      if (self) planSlot({ x: self.x, y: self.y, z: self.z, vx: 0, vz: 0, yaw: pose.yaw });
-      log(`CROSS seat=${selfId} door=${doorId} requeue why=${why} index=${ticket.index} n=${requeued}`);
-    };
-    log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
-    return {
-      id,
-      kind: "crossPortal",
-      arg,
-      moving: true,
-      started,
-      tick(current, tickNo, now) {
-        if (requeued > 1) return "failed";
-        if (now - started > 30_000) {
-          requeue("timeout");
-          return requeued > 1 ? "failed" : "running";
-        }
-        portalQueue.expire(now, D.team.doorClaimTtlMs);
-        if (portalQueue.granted(doorId, selfId)) portalQueue.touch(doorId, selfId, now);
-        /** Walk to `target`; "arrived" is the arrival, the caller changes phase. */
-        const walk = (target: { x: number; y: number; z: number }): TickStatus | "arrived" => {
-          if (!follow) {
-            const w = walkToPoint(current, target, new Set());
-            if (!w) return "failed";
-            follow = makeFollow(w);
-          }
-          const step = follow.step(current, otherPawns(session), tickNo);
-          send(step.input);
-          if (step.status === "arrived") return "arrived";
-          return step.status === "stuck" ? "stuck" : "running";
-        };
-        if (phase === "slot") {
-          if (!portalQueue.granted(doorId, selfId)) {
-            const status = walk(slotAt(ticket.index));
-            if (status === "failed") return "failed";
-            // A stuck slot walk is a mate's plan-time box: hold and re-plan from
-            // the current pose next tick (the mate ahead moves when granted).
-            if (status === "stuck") follow = undefined;
-            this.moving = false;
-            return "running";
-          }
-          if (waitStart !== 0) {
-            waitS = (now - waitStart) / 1000;
-            log(`CROSS seat=${selfId} door=${doorId} phase=granted wait=${waitS.toFixed(2)}s index=${ticket.index}`);
-            waitStart = 0;
-          }
-          phase = "align";
-          follow = undefined;
-        }
-        if (phase === "align") {
-          this.moving = true;
-          phaseLog("align", ` at=${align.x.toFixed(2)},${align.z.toFixed(2)}`);
-          const status = walk(align);
-          if (status === "arrived" && Math.hypot(current.x - align.x, current.z - align.z) <= 0.35) {
-            phase = "press";
-            use = { started: now, sent: false, second: false, secondAt: 0 };
-            return "running";
-          }
-          if (status === "failed") phaseLog("align-fail");
-          if (status === "failed" || status === "stuck") follow = undefined;
-          return "running";
-        }
-        if (phase === "press") {
-          this.moving = false;
-          phaseLog("press");
-          const status = pressDoor(
-            session, doorId, use ?? { started: now, sent: false, second: false, secondAt: 0 },
-            current, now, send, D.movement.useWaitMs, false,
-          );
-          if (status === "running") return "running";
-          if (status === "failed") {
-            requeue("press");
-            return "running";
-          }
-          phase = "cross";
-          return "running";
-        }
-        if (phase === "cross") {
-          this.moving = true;
-          phaseLog("cross");
-          const t = thread.tick({ x: current.x, z: current.z });
-          if (t.failed !== undefined) {
-            requeue(t.failed);
-            return "running";
-          }
-          if (t.done) {
-            phase = "clear";
-            follow = undefined;
-            return "running";
-          }
-          if (!t.entered) {
-            // 328: the align stopped just outside the thread's 1.5 m enter band
-            // (the arrive tolerance). Walk the last stretch toward the leaf
-            // instead of idling at zero wish inside the use volume.
-            const status = walk(at(-1.0));
-            if (status === "failed" || status === "stuck") follow = undefined;
-            return "running";
-          }
-          send({ moveX: t.moveX, moveZ: t.moveZ, yaw: t.yaw });
-          return "running";
-        }
-        this.moving = true;
-        const status = walk(clear);
-        const crossed = (session.world.placeOf(current)?.id ?? "") !== nearPlace && signed(current.x, current.z) >= 1.5;
-        if (status === "arrived" || crossed || status === "failed" || status === "stuck") {
-          release();
-          log(`CROSS seat=${selfId} door=${doorId} phase=done wait=${waitS.toFixed(2)}s t=${((now - started) / 1000).toFixed(2)}s`);
-          return "done";
-        }
-        return "running";
-      },
-    };
-  };
-
   const beginUnlock = (id: string, doorId: string, pose: Pose): Running | undefined => {
     const body = session.world.doorBody(doorId);
     if (!body) return undefined;
@@ -3549,6 +3335,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     };
   };
 
+  const navCtx: NavContext = { session, doctrine: D, clock, log, send, walkToPoint };
   /**
    * @why The typed map is the executor's action binding (177): a new plan-step
    *      kind is one entry here and one grounded action in actions.ts — no
@@ -3560,7 +3347,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
    */
   const STEP_BINDERS = new Map<string, StepBinder>([
     ["goTo", beginGoTo],
-    ["crossPortal", beginCrossPortal],
+    ["crossPortal", (id, arg, pose) => navigateCrossPortal(navCtx, id, arg, pose)],
     ["standAt", beginStand],
     ["ride", (id, arg, pose) => beginRide(id, arg, pose)],
     ["rideTo", (id, arg, pose) => beginRide(id, arg, pose, true)],
@@ -3659,7 +3446,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       lastPlace = placeNow;
     }
     const state = worldState();
-    if (satisfies(state, goal.want)) return 0;
+    if (satisfies(state, goal.want)) {
+      exec?.onGoal?.();
+      return 0;
+    }
 
     const parts = watchParts(session, opts.enemies);
     let reason = "";
@@ -3945,6 +3735,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     await sleepRest(loopStart);
   }
   } finally {
+    exec?.onAbort?.();
     if (doorClaim) {
       log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released reason=mission-end`);
       session.claims.release(doorClaim);
@@ -3976,53 +3767,6 @@ async function waitForGraph(session: BotSession, deadline: number, error: (line:
 }
 
 /** Face the leaf with `wishTo` (scale 0 holds) and press use. The host opens a lock in one press; a shut unlocked leaf gets a second press. */
-function pressDoor(
-  session: BotSession,
-  doorId: string,
-  use: UseState,
-  pose: Pose,
-  now: number,
-  send: (command: FollowInput) => void,
-  useWaitMs: number,
-  unlock: boolean,
-): TickStatus {
-  const body = session.world.doorBody(doorId);
-  const door = session.world.door(doorId);
-  if (!body || !door) return "failed";
-  send(wishTo(pose, { x: body.position[0], z: body.position[2] }, 0));
-  const press = (): boolean => session.input.use();
-  if (unlock) {
-    if (!door.locked && door.open) return "done";
-    if (door.locked) {
-      if (!use.sent) {
-        if (press()) use.sent = true;
-        else if (now - use.started > useWaitMs) return "failed";
-        return "running";
-      }
-      if (now - use.started > useWaitMs) return "failed";
-      return "running";
-    }
-    if (door.open) return "done";
-    if (!use.second) {
-      if (press()) {
-        use.second = true;
-        use.secondAt = now;
-      } else if (now - use.started > useWaitMs) return "failed";
-      return "running";
-    }
-    if (now - use.secondAt > useWaitMs) return "failed";
-    return "running";
-  }
-  if (door.open) return "done";
-  if (!use.sent) {
-    if (press()) use.sent = true;
-    else if (now - use.started > useWaitMs) return "failed";
-    return "running";
-  }
-  if (now - use.started > useWaitMs) return "failed";
-  return "running";
-}
-
 function watchParts(
   session: BotSession,
   enemies?: ReadonlySet<number>,

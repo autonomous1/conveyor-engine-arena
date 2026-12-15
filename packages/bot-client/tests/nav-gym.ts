@@ -56,6 +56,8 @@ export type GymOptions = {
   brainPath?: string;
   logDir?: string;
   verbose?: boolean;
+  /** R1: `rally` is the R0 door goal; `place` is the reach:outside threshold (the finding 7 leak). */
+  doorGoal?: "rally" | "place";
 };
 
 export type BotRow = {
@@ -79,6 +81,11 @@ export type BotRow = {
   stateResets: number;
   crossingStateResets: number;
   committedReplans: number;
+  /** R1 observables: typed failure counts, alternate-target fallbacks, step retries. */
+  typedFailures: Record<string, number>;
+  alternateTargets: number;
+  navRetries: number;
+  maxRetriesPerStep: number;
   logLines: number;
   lastLog: string;
 };
@@ -115,6 +122,12 @@ export type ScenarioResult = {
   firstCrossS: number | null;
   lastCrossS: number | null;
   hostWarnings: number;
+  /** R1: the door goal variant (rally point vs the place threshold). */
+  doorGoal: "rally" | "place";
+  typedFailures: Record<string, number>;
+  alternateTargets: number;
+  navRetries: number;
+  maxRetriesPerStep: number;
   botsDetail: BotRow[];
   logFile: string | null;
 };
@@ -554,8 +567,9 @@ function startPoints(loaded: LoadedArena, spec: ScenarioSpec): Point[] {
   return spot.spread(spot.points(def.start.rect, def.start.place), spec.bots, def.start.gap);
 }
 
-function makeGoal(loaded: LoadedArena, spec: ScenarioSpec, index: number): Goal {
+function makeGoal(loaded: LoadedArena, spec: ScenarioSpec, index: number, doorGoal: "rally" | "place" = "rally"): Goal {
   const def = SCENARIO_DEFS[spec.name];
+  if (spec.name === "door" && doorGoal === "place") return reach("outside");
   if (def.goal.kind === "place") return reach(def.goal.place);
   const spot = spotter(loaded);
   const target = def.goal.kind === "point" ? def.goal.target : def.goal.targets(spec.bots)[index]!;
@@ -580,6 +594,10 @@ type LogCounts = {
   stateResets: number;
   crossingStateResets: number;
   committedReplans: number;
+  typedFailures: Record<string, number>;
+  alternateTargets: number;
+  navRetries: number;
+  maxRetriesPerStep: number;
 };
 
 /**
@@ -595,10 +613,27 @@ function logCounts(lines: readonly string[]): LogCounts {
   let stateResets = 0;
   let crossingStateResets = 0;
   let committedReplans = 0;
+  let alternateTargets = 0;
+  let navRetries = 0;
+  let maxRetriesPerStep = 0;
+  const typedFailures: Record<string, number> = {};
+  const failedIds = new Set<string>();
+  const retriesById = new Map<string, number>();
   let open: string | undefined;
   for (const line of lines) {
+    if (line.startsWith("NAV fail ")) {
+      const reason = /reason=([a-z-]+)/.exec(line)?.[1];
+      if (reason) typedFailures[reason] = (typedFailures[reason] ?? 0) + 1;
+      continue;
+    }
     if (line.startsWith("start ")) {
       const id = line.slice("start ".length).split(" ", 1)[0] ?? "";
+      if (failedIds.has(id)) {
+        navRetries += 1;
+        const next = (retriesById.get(id) ?? 0) + 1;
+        retriesById.set(id, next);
+        if (next > maxRetriesPerStep) maxRetriesPerStep = next;
+      }
       if (open !== undefined) {
         stateResets += 1;
         if (isCrossingStep(open)) crossingStateResets += 1;
@@ -608,7 +643,12 @@ function logCounts(lines: readonly string[]): LogCounts {
     }
     if (line.startsWith("finish ")) {
       const id = line.slice("finish ".length).split(" ", 1)[0] ?? "";
-      if (/ failed\b/.test(line)) retries += 1;
+      if (/ failed\b/.test(line)) {
+        retries += 1;
+        failedIds.add(id);
+      } else {
+        failedIds.delete(id);
+      }
       if (open !== undefined && id === open) open = undefined;
       continue;
     }
@@ -621,10 +661,24 @@ function logCounts(lines: readonly string[]): LogCounts {
       continue;
     }
     if (line.startsWith("PRESS retry")) retries += 1;
-    else if (/\brequeue\b/.test(line)) retries += 1;
-    else if (line.startsWith("stuck:")) stuck += 1;
+    else if (/\brequeue\b/.test(line)) {
+      retries += 1;
+      alternateTargets += 1;
+    } else if (line.startsWith("stuck:")) stuck += 1;
+    if (line.startsWith("STAND ") && line.includes(" why=queue-unreachable")) alternateTargets += 1;
   }
-  return { retries, replans, stuck, stateResets, crossingStateResets, committedReplans };
+  return {
+    retries,
+    replans,
+    stuck,
+    stateResets,
+    crossingStateResets,
+    committedReplans,
+    typedFailures,
+    alternateTargets,
+    navRetries,
+    maxRetriesPerStep,
+  };
 }
 
 type Seat = {
@@ -766,7 +820,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
     const timeoutMs = timeoutS * 1000;
     const results = new Map<number, MissionResult>();
     for (const seat of seats) {
-      const goal = makeGoal(loaded, spec, seats.indexOf(seat));
+      const goal = makeGoal(loaded, spec, seats.indexOf(seat), opts.doorGoal ?? "rally");
       const id = seat.id;
       void runBrain(seat.session, goal, {
         now: () => clock.now,
@@ -902,6 +956,10 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
         stateResets: counts.stateResets,
         crossingStateResets: counts.crossingStateResets,
         committedReplans: counts.committedReplans,
+        typedFailures: counts.typedFailures,
+        alternateTargets: counts.alternateTargets,
+        navRetries: counts.navRetries,
+        maxRetriesPerStep: counts.maxRetriesPerStep,
         logLines: seat.logs.length,
         lastLog: seat.logs[seat.logs.length - 1] ?? "",
       };
@@ -933,6 +991,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       : null;
     const failed: Record<string, number> = {};
     for (const row of rows) if (row.code !== 0) failed[String(row.code)] = (failed[String(row.code)] ?? 0) + 1;
+    const typedFailures: Record<string, number> = {};
+    for (const row of rows) for (const [reason, count] of Object.entries(row.typedFailures)) typedFailures[reason] = (typedFailures[reason] ?? 0) + count;
+    const alternateTargets = rows.reduce((sum, row) => sum + row.alternateTargets, 0);
+    const navRetries = rows.reduce((sum, row) => sum + row.navRetries, 0);
+    const maxRetriesPerStep = rows.reduce((best, row) => Math.max(best, row.maxRetriesPerStep), 0);
 
     const scenario = spec.name;
     if (opts.logDir) {
@@ -989,6 +1052,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       firstCrossS: firstCross === null ? null : Number(firstCross.toFixed(3)),
       lastCrossS: lastCross === null ? null : Number(lastCross.toFixed(3)),
       hostWarnings: hostLogs.length,
+      doorGoal: opts.doorGoal ?? "rally",
+      typedFailures,
+      alternateTargets,
+      navRetries,
+      maxRetriesPerStep,
       botsDetail: rows,
       logFile,
     };
@@ -1024,7 +1092,18 @@ export async function runMatrix(specs: readonly ScenarioSpec[], opts: GymOptions
 
 /** The deterministic part of a result: the golden trace a refactor must preserve. */
 export function fingerprint(result: ScenarioResult): Record<string, unknown> {
-  const { realMs: _realMs, logFile: _logFile, hostWarnings: _hostWarnings, botsDetail, ...rest } = result;
+  const {
+    realMs: _realMs,
+    logFile: _logFile,
+    hostWarnings: _hostWarnings,
+    doorGoal: _doorGoal,
+    typedFailures: _typedFailures,
+    alternateTargets: _alternateTargets,
+    navRetries: _navRetries,
+    maxRetriesPerStep: _maxRetriesPerStep,
+    botsDetail,
+    ...rest
+  } = result;
   return {
     ...rest,
     botsDetail: botsDetail.map(({ lastLog: _lastLog, ...row }) => row),
@@ -1050,6 +1129,10 @@ export function resultLine(result: ScenarioResult): string {
     `throughput=${result.doorThroughputBotPerS ?? "-"}`,
     `back/forth=${result.backAndForth}`,
     `resets=${result.stateResets}/${result.crossingStateResets}`,
+    `typed=${Object.entries(result.typedFailures).map(([reason, count]) => `${reason}:${count}`).join(",") || "-"}`,
+    `alt=${result.alternateTargets}`,
+    `navRetries=${result.navRetries}/${result.maxRetriesPerStep}`,
+    `doorGoal=${result.doorGoal}`,
     `sim=${result.simSeconds}s`,
     `real=${result.realMs}ms`,
   ].join(" ");
@@ -1084,7 +1167,7 @@ function parseSpecs(argv: readonly string[]): ScenarioSpec[] {
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv.includes("--help")) {
-    console.log("usage: nav-gym.ts [--scenario name|all] [--bots 2,4,8,16] [--timeout s] [--seed n] [--brain path] [--baseline] [--quick] [--out file] [--logdir dir] [--verbose]");
+    console.log("usage: nav-gym.ts [--scenario name|all] [--bots 2,4,8,16] [--timeout s] [--seed n] [--brain path] [--baseline] [--quick] [--door-goal rally|place] [--out file] [--logdir dir] [--verbose]");
     return;
   }
   const specs = parseSpecs(argv);
@@ -1096,6 +1179,7 @@ async function main(): Promise<void> {
     brainPath: argOf(argv, "brain") ?? "brains/soldier-default.json",
     logDir,
     verbose: argv.includes("--verbose"),
+    doorGoal: argOf(argv, "door-goal") === "place" ? "place" : "rally",
   });
   for (const result of results) console.log(resultLine(result));
   const table = results.map((result) => ({

@@ -1,0 +1,360 @@
+/**
+ * Task 329 R1 — the navigation seam's cross-portal macro.
+ *
+ * The 327 `PortalQueue` and the 328 align search are wrapped here as the first
+ * `Navigate` target: `request -> stable slot -> granted -> align -> press ->
+ * cross (267 thread) -> clear -> release`. The seam owns the typed failure and
+ * the token release; the brain's step loop owns the one retry.
+ *
+ * ARCHITECTURE: The proto navigation seam's `crossPortal` target and the moved
+ *   `pressDoor` primitive.
+ * Wiring: `proto/brain.ts` builds the `NavContext` and its `crossPortal` step
+ *   binder calls `navigateCrossPortal`; the brain's other door steps still call
+ *   `pressDoor` from here. The 327 queue is `../portal-queue.ts`; the 267 thread
+ *   and the door-use helper are the existing proto brain exports (wrapped, not
+ *   re-derived).
+ * Order: the context is built after `walkToPoint`/`send` exist and before
+ *   `STEP_BINDERS`; a step's token is released on its goal completion, its
+ *   abort, its failure, or its clear.
+ * Invariants: a hard failure releases the token and reports one typed reason;
+ *   the seam never retries a hard failure internally (the brain's
+ *   `failedGiveUp` is the one retry per step); the goal-completion hook releases
+ *   the token even at the place threshold (the R0 finding 7 leak).
+ */
+import type { BotSession } from "../connection.js";
+import type { BrainDoctrine } from "../brain-json.js";
+import {
+  createFollower,
+  wishTo,
+  type FollowInput,
+  type FollowPawn,
+  type Pose,
+} from "../../../../src/shared/nav/follow.js";
+import { placeAt } from "../../../../src/shared/scene-graph.js";
+import { portalQueue } from "../portal-queue.js";
+import {
+  createDoorThread,
+  doorThreadGeometry,
+  portalGap,
+  standFree,
+  type Running,
+  type TickStatus,
+  type UseState,
+  type Walk,
+} from "../brain.js";
+import { failureLine, type NavFailureReason } from "./failures.js";
+
+export type NavContext = {
+  session: BotSession;
+  doctrine: BrainDoctrine;
+  clock: () => number;
+  log: (line: string) => void;
+  send: (input: FollowInput) => void;
+  walkToPoint: (
+    pose: Pose,
+    target: { x: number; y: number; z: number },
+    omit: ReadonlySet<string>,
+  ) => Walk | undefined;
+};
+
+/** The current pose's other pawns, in the follower's input shape. */
+function otherPawns(session: BotSession): FollowPawn[] {
+  const radius = session.world.pawnRadius;
+  return session.world.others().map((pawn) => ({ id: pawn.id, x: pawn.x, z: pawn.z, radius }));
+}
+
+/** The follower for one walk (the 327 `makeFollow`; R2 owns the follower itself). */
+function makeFollow(session: BotSession, walked: Walk): ReturnType<typeof createFollower> {
+  return createFollower(walked.points, walked.grid, {
+    radius: session.world.pawnRadius,
+    passages: walked.passages,
+    selfId: session.world.self()?.id,
+  });
+}
+
+/**
+ * Move the door press helper behind the seam (R1). The function is the 327
+ * implementation verbatim; the brain's other door steps import it from here.
+ * @post `done` when the leaf is open (or the lock is cleared), `failed` on the
+ *       use wait; `running` otherwise.
+ */
+export function pressDoor(
+  session: BotSession,
+  doorId: string,
+  use: UseState,
+  pose: Pose,
+  now: number,
+  send: (command: FollowInput) => void,
+  useWaitMs: number,
+  unlock: boolean,
+): TickStatus {
+  const body = session.world.doorBody(doorId);
+  const door = session.world.door(doorId);
+  if (!body || !door) return "failed";
+  send(wishTo(pose, { x: body.position[0], z: body.position[2] }, 0));
+  const press = (): boolean => session.input.use();
+  if (unlock) {
+    if (!door.locked && door.open) return "done";
+    if (door.locked) {
+      if (!use.sent) {
+        if (press()) use.sent = true;
+        else if (now - use.started > useWaitMs) return "failed";
+        return "running";
+      }
+      if (now - use.started > useWaitMs) return "failed";
+      return "running";
+    }
+    if (door.open) return "done";
+    if (!use.second) {
+      if (press()) {
+        use.second = true;
+        use.secondAt = now;
+      } else if (now - use.started > useWaitMs) return "failed";
+      return "running";
+    }
+    if (now - use.secondAt > useWaitMs) return "failed";
+    return "running";
+  }
+  if (door.open) return "done";
+  if (!use.sent) {
+    if (press()) use.sent = true;
+    else if (now - use.started > useWaitMs) return "failed";
+    return "running";
+  }
+  if (now - use.started > useWaitMs) return "failed";
+  return "running";
+}
+
+/**
+ * `Navigate({ kind: "crossPortal", doorId, farPlace })`: the 327 macro, wrapped.
+ * @post The returned step's `tick` reports `done` only after the clear; it
+ *       reports a typed `failure` (and releases the token) on a hard failure.
+ *       The `onGoal` hook releases the token when the brain's goal completes at
+ *       the place threshold; `onAbort` releases it when the mission ends.
+ */
+export function navigateCrossPortal(
+  ctx: NavContext,
+  id: string,
+  arg: string,
+  pose: Pose,
+): Running | undefined {
+  const { session, doctrine: D, clock, log, send, walkToPoint } = ctx;
+  const cut = arg.indexOf(":");
+  const doorId = cut < 0 ? arg : arg.slice(0, cut);
+  const farPlace = cut < 0 ? undefined : arg.slice(cut + 1);
+  const body = session.world.doorBody(doorId);
+  const graph = session.world.sceneGraph();
+  const portal = graph?.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === doorId);
+  const selfNow = session.world.self();
+  if (!body || !graph || !portal || !selfNow) {
+    log(`NAV fail seat=${selfNow?.id ?? "?"} door=${doorId} reason=no-path`);
+    return undefined;
+  }
+  const here = session.world.placeOf(selfNow)?.id;
+  const nearPlace = here === portal.a ? portal.a : here === portal.b ? portal.b : undefined;
+  if (nearPlace === undefined) {
+    log(`NAV fail seat=${selfNow.id} door=${doorId} reason=no-path`);
+    return undefined;
+  }
+  const farSide = nearPlace === portal.a ? portal.b : portal.a;
+  if (farPlace !== undefined && farPlace !== farSide) {
+    log(`NAV fail seat=${selfNow.id} door=${doorId} reason=no-path`);
+    return undefined;
+  }
+  const a = portal.at.a;
+  const b = portal.at.b;
+  const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  if (!(len > 1e-6)) {
+    log(`NAV fail seat=${selfNow.id} door=${doorId} reason=blocked`);
+    return undefined;
+  }
+  const ux = (b[0] - a[0]) / len;
+  const uz = (b[2] - a[2]) / len;
+  // Near-side sign of the aperture axis at the creation pose.
+  const side = (selfNow.x - body.position[0]) * ux + (selfNow.z - body.position[2]) * uz <= 0 ? 1 : -1;
+  const signed = (x: number, z: number): number => ((x - body.position[0]) * ux + (z - body.position[2]) * uz) * side;
+  const sA = signed(a[0], a[2]);
+  const at = (s: number): { x: number; y: number; z: number } => {
+    const delta = s - sA;
+    return { x: a[0] + ux * side * delta, y: pose.y, z: a[2] + uz * side * delta };
+  };
+  // 328: stand as close to the leaf as the capsule allows before pressing —
+  // the use volume is only 0.75 m on some doors' approach side, so a fixed
+  // offset can press from outside its reach (the -0-7 leaf never opened).
+  const align = (() => {
+    for (let s = -0.5; s >= -1.5; s -= 0.1) {
+      const p = at(s);
+      if (placeAt(graph, p.x, p.y, p.z).id !== nearPlace) continue;
+      if (standFree(session, p.x, p.z, p.y, D.movement.walkClearanceM)) return p;
+    }
+    return at(-1.45);
+  })();
+  // Keep-right of the approach direction (f = u*side): right = (f.z, -f.x).
+  const rx = uz * side;
+  const rz = -ux * side;
+  /** The stable queue slot for a ticket index: a line behind the alignment, keep-right. */
+  const slotAt = (index: number): { x: number; y: number; z: number } => {
+    const back = 1.2 + 2.0 * index;
+    return { x: align.x - ux * side * back + rx * 0.5, y: pose.y, z: align.z - uz * side * back + rz * 0.5 };
+  };
+  const clear = at(1.5);
+  const gap = portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }, log) ?? portal.width;
+  const threadGeom = doorThreadGeometry({
+    doorId,
+    atA: a,
+    atB: b,
+    wall: { x: body.position[0], z: body.position[2] },
+    gap,
+    radius: session.world.pawnRadius,
+    from: { x: pose.x, z: pose.z },
+  });
+  if (!threadGeom) {
+    log(`NAV fail seat=${selfNow.id} door=${doorId} reason=blocked`);
+    return undefined;
+  }
+  const thread = createDoorThread(threadGeom);
+  const selfId = selfNow.id;
+  const team = session.world.teamOf?.(selfId);
+  let ticket = portalQueue.request(doorId, selfId, 0);
+  let waitStart = ticket.granted ? 0 : clock();
+  let waitS = 0;
+  let phase: "slot" | "align" | "press" | "cross" | "clear" = "slot";
+  let follow: ReturnType<typeof createFollower> | undefined;
+  let use: UseState | undefined;
+  let released = false;
+  const phaseSeen = new Set<string>();
+  const phaseLog = (name: string, extra = ""): void => {
+    if (phaseSeen.has(name)) return;
+    phaseSeen.add(name);
+    log(`CROSS seat=${selfId} door=${doorId} phase=${name}${extra}`);
+  };
+  const started = clock();
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    portalQueue.release(doorId, selfId);
+  };
+  const planSlot = (from: Pose): void => {
+    const w = walkToPoint(from, slotAt(ticket.index), new Set());
+    follow = w ? makeFollow(session, w) : undefined;
+  };
+  planSlot(pose);
+  log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
+
+  let step: Running;
+  const fail = (reason: NavFailureReason, detail: string): TickStatus => {
+    if (step.failure === undefined) {
+      step.failure = reason;
+      log(failureLine(selfId, doorId, { reason, detail }));
+    }
+    release();
+    return "failed";
+  };
+  step = {
+    id,
+    kind: "crossPortal",
+    arg,
+    moving: true,
+    started,
+    onGoal: () => {
+      if (released) return;
+      release();
+      log(`CROSS seat=${selfId} door=${doorId} phase=done reason=goal wait=${waitS.toFixed(2)}s t=${((clock() - started) / 1000).toFixed(2)}s`);
+    },
+    onAbort: () => {
+      if (released) return;
+      release();
+      log(`CROSS seat=${selfId} door=${doorId} phase=aborted reason=mission-end wait=${waitS.toFixed(2)}s t=${((clock() - started) / 1000).toFixed(2)}s`);
+    },
+    tick(current, tickNo, now) {
+      if (now - started > 30_000) {
+        return fail(portalQueue.granted(doorId, selfId) ? "timeout" : "token-timeout", "timeout");
+      }
+      portalQueue.expire(now, D.team.doorClaimTtlMs);
+      if (portalQueue.granted(doorId, selfId)) portalQueue.touch(doorId, selfId, now);
+      /** Walk to `target`; "arrived" is the arrival, the caller changes phase. */
+      const walk = (target: { x: number; y: number; z: number }): TickStatus | "arrived" => {
+        if (!follow) {
+          const w = walkToPoint(current, target, new Set());
+          if (!w) return "failed";
+          follow = makeFollow(session, w);
+        }
+        const stepTick = follow.step(current, otherPawns(session), tickNo);
+        send(stepTick.input);
+        if (stepTick.status === "arrived") return "arrived";
+        return stepTick.status === "stuck" ? "stuck" : "running";
+      };
+      if (phase === "slot") {
+        if (!portalQueue.granted(doorId, selfId)) {
+          const status = walk(slotAt(ticket.index));
+          if (status === "failed") return fail("busy", "slot");
+          // A stuck slot walk is a mate's plan-time box: hold and re-plan from
+          // the current pose next tick (the mate ahead moves when granted).
+          if (status === "stuck") follow = undefined;
+          step.moving = false;
+          return "running";
+        }
+        if (waitStart !== 0) {
+          waitS = (now - waitStart) / 1000;
+          log(`CROSS seat=${selfId} door=${doorId} phase=granted wait=${waitS.toFixed(2)}s index=${ticket.index}`);
+          waitStart = 0;
+        }
+        phase = "align";
+        follow = undefined;
+      }
+      if (phase === "align") {
+        step.moving = true;
+        phaseLog("align", ` at=${align.x.toFixed(2)},${align.z.toFixed(2)}`);
+        const status = walk(align);
+        if (status === "arrived" && Math.hypot(current.x - align.x, current.z - align.z) <= 0.35) {
+          phase = "press";
+          use = { started: now, sent: false, second: false, secondAt: 0 };
+          return "running";
+        }
+        if (status === "failed") phaseLog("align-fail");
+        if (status === "failed" || status === "stuck") follow = undefined;
+        return "running";
+      }
+      if (phase === "press") {
+        step.moving = false;
+        phaseLog("press");
+        const status = pressDoor(
+          session, doorId, use ?? { started: now, sent: false, second: false, secondAt: 0 },
+          current, now, send, D.movement.useWaitMs, false,
+        );
+        if (status === "running") return "running";
+        if (status === "failed") return fail("door-shut", "press");
+        phase = "cross";
+        return "running";
+      }
+      if (phase === "cross") {
+        step.moving = true;
+        phaseLog("cross");
+        const t = thread.tick({ x: current.x, z: current.z });
+        if (t.failed !== undefined) return fail("blocked", t.failed);
+        if (t.done) {
+          phase = "clear";
+          follow = undefined;
+          return "running";
+        }
+        if (!t.entered) {
+          const status = walk(at(-1.0));
+          if (status === "failed" || status === "stuck") follow = undefined;
+          return "running";
+        }
+        send({ moveX: t.moveX, moveZ: t.moveZ, yaw: t.yaw });
+        return "running";
+      }
+      step.moving = true;
+      const status = walk(clear);
+      const crossed = (session.world.placeOf(current)?.id ?? "") !== nearPlace && signed(current.x, current.z) >= 1.5;
+      if (status === "arrived" || crossed || status === "failed" || status === "stuck") {
+        release();
+        log(`CROSS seat=${selfId} door=${doorId} phase=done wait=${waitS.toFixed(2)}s t=${((now - started) / 1000).toFixed(2)}s`);
+        return "done";
+      }
+      return "running";
+    },
+  };
+  return step;
+}
