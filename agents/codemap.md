@@ -24,9 +24,9 @@ packages/bot-client/src/ (15 files, 10223 lines)
   socket.ts 21L 2x
   team-json.ts 199L 8x — The team JSON: a team's identity, friends/foes/objective, and its per-seat members (the arena model and the brain each seat connects with).
   world.ts 559L 10x — Arena world model for a connected bot.
-packages/bot-client/src/nav/ (2 files, 394 lines)
+packages/bot-client/src/nav/ (2 files, 438 lines)
   failures.ts 34L 3x
-  navigate.ts 360L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
+  navigate.ts 404L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
 src/ (6 files, 441 lines)
   app.ts 254L 3x
   arena-assets.ts 59L 8x
@@ -755,7 +755,7 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/nav/navigate.
 - `NavFailure` type :24 `= { reason: NavFailureReason; detail?: string; }`
 - `failureLine` fn :31 `(seat: number | undefined, doorId: string, failure: NavFailure): string` — One constructor for the seam's failure log line.
 
-### packages/bot-client/src/nav/navigate.ts (360)
+### packages/bot-client/src/nav/navigate.ts (404)
 Task 329 R1 — the navigation seam's cross-portal macro.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/failures.ts, packages/bot-client/src/portal-queue.ts, src/shared/nav/follow.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/brain.ts

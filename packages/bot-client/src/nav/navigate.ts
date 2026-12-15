@@ -240,8 +240,14 @@ export function navigateCrossPortal(
   };
   planSlot(pose);
   log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
+  log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)}`);
 
   let step: Running;
+  let alignTicks = 0;
+  let lastAlignStatus: string | undefined;
+  let lastAlignFollow: string | undefined;
+  let lastWalk: { status: string; reason?: "aperture" | "pawn"; plan: string } = { status: "none", plan: "none" };
+  let walkPlan = "none";
   const fail = (reason: NavFailureReason, detail: string): TickStatus => {
     if (step.failure === undefined) {
       step.failure = reason;
@@ -276,11 +282,25 @@ export function navigateCrossPortal(
       const walk = (target: { x: number; y: number; z: number }): TickStatus | "arrived" => {
         if (!follow) {
           const w = walkToPoint(current, target, new Set());
-          if (!w) return "failed";
+          if (!w) {
+            walkPlan = "none";
+            lastWalk = { status: "failed", plan: walkPlan };
+            return "failed";
+          }
           follow = makeFollow(session, w);
+          let len = 0;
+          for (let i = 1; i < w.points.length; i += 1) {
+            const a0 = w.points[i - 1]!;
+            const b0 = w.points[i]!;
+            len += Math.hypot(b0[0] - a0[0], b0[2] - a0[2]);
+          }
+          const end = w.points[w.points.length - 1]!;
+          walkPlan = `len=${len.toFixed(2)} end=${end[0].toFixed(2)},${end[2].toFixed(2)} cell=${w.grid.cell}`;
         }
         const stepTick = follow.step(current, otherPawns(session), tickNo);
         send(stepTick.input);
+        const status = stepTick.status === "stuck" ? "stuck" : stepTick.status === "arrived" ? "arrived" : "running";
+        lastWalk = { status, ...(stepTick.reason === undefined ? {} : { reason: stepTick.reason }), plan: walkPlan };
         if (stepTick.status === "arrived") return "arrived";
         return stepTick.status === "stuck" ? "stuck" : "running";
       };
@@ -304,15 +324,39 @@ export function navigateCrossPortal(
       }
       if (phase === "align") {
         step.moving = true;
-        phaseLog("align", ` at=${align.x.toFixed(2)},${align.z.toFixed(2)}`);
+        const hadFollow = follow !== undefined;
         const status = walk(align);
-        if (status === "arrived" && Math.hypot(current.x - align.x, current.z - align.z) <= 0.35) {
+        alignTicks += 1;
+        const dist = Math.hypot(current.x - align.x, current.z - align.z);
+        const willReset = status === "failed" || status === "stuck";
+        const followState = willReset ? (hadFollow ? "reset" : "none") : follow ? "kept" : "none";
+        const changed = status !== lastAlignStatus || followState !== lastAlignFollow;
+        if (changed || alignTicks % 10 === 1) {
+          const near = otherPawns(session)
+            .map((pawn) => ({ id: pawn.id, d: Math.hypot(pawn.x - align.x, pawn.z - align.z) }))
+            .sort((left, right) => left.d - right.d)
+            .slice(0, 3)
+            .map((row) => `${row.id ?? "?"}@${row.d.toFixed(1)}`)
+            .join(",");
+          log(`ALIGN seat=${selfId} door=${doorId} tick=${tickNo} at=${current.x.toFixed(2)},${current.z.toFixed(2)} target=${align.x.toFixed(2)},${align.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status} follow=${followState} reason=${lastWalk.reason ?? "-"} plan=${lastWalk.plan} index=${ticket.index} granted=${portalQueue.granted(doorId, selfId) ? 1 : 0} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} others=${near || "-"}`);
+        }
+        lastAlignStatus = status;
+        lastAlignFollow = followState;
+        phaseLog("align", ` at=${align.x.toFixed(2)},${align.z.toFixed(2)} pose=${current.x.toFixed(2)},${current.z.toFixed(2)} status=${status} index=${ticket.index} granted=${portalQueue.granted(doorId, selfId) ? 1 : 0}`);
+        // 336: the follower's `arrived` is the align arrival contract. The align
+        // target sits up to ~0.2 m beyond the path's snapped end (planPath snaps
+        // the goal to a free cell), and the follower's own 0.2 m arrival ball
+        // stops the bot at ~0.36 m from the target. The old `dist <= 0.35` gate
+        // rejected a legitimate arrival: the 1-bot control stopped at exactly
+        // 0.35 (pass) and the 2-bot at 0.36 (fail by 0.01 m). Do not add a
+        // second distance gate here; the follower's `arrived` is the arrival.
+        if (status === "arrived") {
           phase = "press";
           use = { started: now, sent: false, second: false, secondAt: 0 };
           return "running";
         }
         if (status === "failed") phaseLog("align-fail");
-        if (status === "failed" || status === "stuck") follow = undefined;
+        if (willReset) follow = undefined;
         return "running";
       }
       if (phase === "press") {
