@@ -33,6 +33,35 @@ the hypothesis, the telemetry, and the boundaries. Timebox a task design; if the
 root cause is unknown or too complex to model statically, write the spike
 instead of a task.
 
+**The architecture is the designer's deliverable, and it follows the research.**
+Read the research that owns the area (`agents/research/<date>-<slug>.md`) before
+drafting; if none covers it, the spike is the next step, not a guessed design.
+The task's Architecture note names the target architecture and the design
+pattern / OOP boundary — a service or seam, typed contracts, strategy/adapter,
+queue/reservation, data-driven policy — not a list of patches. The current case
+is `agents/research/2026-12-14-brain-refactor.md`: a layered hybrid — JSON policy
++ GOAP (goal choice), a typed step runtime, a navigation service with
+`Navigate(target)` and typed failures, an ORCA follower, the host as the
+portal-queue authority — built as a Strangler Fig, navigation first, with the old
+path deleted as each seam lands. No new planner, no new behavior-tree runtime;
+`src/shared/bots/goap.ts` stays frozen.
+
+**Heuristics are JSON data for the GA; the code owns the mechanism.** A tunable
+threshold (route/stand/retry, avoidance weight, portal/queue timing, fire/cover
+policy) belongs in `brains/*.json` (policy/doctrine) and, where the GA should tune
+it, in the `brains/brain-search.json` genome with bounds/step — not a new magic
+number in a step loop. The design names the JSON keys, the gene bounds and the
+gate/metric the GA optimizes; the prototype edits a brain variant and the coder
+migrates the mechanism.
+
+**The R-series is prototyped by the bot before the coder refactors.** R0–R4 are
+bot tasks on `packages/bot-client/proto/` (or the tracked probe) and the coder
+takes the published diff as a migration; the migration number is reserved after
+the diff (R1 → 335). The designer templates the prototype with
+`agents/bot-task-template.md`; a coder-templated R-series prototype is a lane
+violation (the 328/329 correction; 330–332 still await re-scoping, D32). The coder
+does not design bot behavior and the bot does not migrate `src/`.
+
 **A proven POC is a task.** When the ledger has a `proven` row whose behaviour is
 wanted, draft the coder task from it in one pass: cite the script and its report
 in the Architecture note and the Files table, and set the row to `proposed`.

@@ -36,6 +36,7 @@ build is required, the operator runs it.
 <The one hypothesis the run resolves, and the decision it informs. Make it falsifiable: “does X happen when Y”, “before A / after B”. If there is no decision, there is no task.>
 
 **Knowledge base:** <the KB file(s) and section(s) this run depends on, with the reason: `agents/host-flow.md` §…, `agents/host-model.md` §…, `agents/client-kb.md` §…, `agents/shared-flow.md` §2–§3 and `agents/shared-model.md` §11; the lane itself is `agents/bot-kb.md` §13. Name one half, not both. Query them with `node packages/modev/cli.mjs query section <layer> <§N>` before the run; the slot is the entry point, not the limit — query any further section the run needs. Do not edit the KB; the report's mechanism fit may cite them. If this slot is missing or names no section, stop.>
+**Architecture (the designer's research):** <the research report and its target architecture; the design pattern / OOP boundary and the seam/contract this run prototypes; the tunable heuristics that stay in `brains/*.json` and the GA genome (`brains/brain-search.json`, bounds/step), and the mechanisms that stay code; the coder migration this POC feeds.>
 
 ## Setup
 

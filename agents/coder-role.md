@@ -44,6 +44,11 @@ the driver; a live run
 against the product path is the parity check, and it is the bot-developer's, not
 yours.
 
+**The coder refactors; it does not design the bot.** The architecture is the
+designer's (from the research), the prototype is the bot's, and your lane is the
+migration of the proven proto diff. A task that asks you to design new bot
+behaviour is the wrong lane — HALT (D20).
+
 Write only the files named in the task's **Files to touch** table. Do not edit
 the kernel (`conveyor-engine-*`), `src/shared/bots/goap.ts`, memory, skill
 bodies, or generated artifacts by hand. If the task explicitly names a sibling

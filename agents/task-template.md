@@ -1,5 +1,13 @@
 # Task NN — <one-line title, imperative: "Extract X", "Add Y", "Fix Z">
 
+> **Lane check (D20/D32).** This is the coder/migration template. If the task
+> designs or prototypes a new bot/brain/nav behaviour, it is a **bot task**:
+> use `agents/bot-task-template.md`, leave `src/` out of the Files table, and let
+> the bot prototype publish the `proto/` diff first. A coder-templated R-series
+> prototype is the 328/329 lane violation; R1's migration is 335. This template
+> is for the migration of a published diff, or a pure shared-tree change with no
+> bot behaviour.
+
 Read `agents/AGENTS.md` first. Then this file. Then the KB sections named in **Knowledge base**: `node packages/modev/cli.mjs query section <layer> <§N>` (the map; do not edit it). Then `query symbol <name>` for each symbol in the Files table and open the source file it names — never read `agents/codemap.md`.
 
 **Prohibitions:** `agents/AGENTS.md` (memory/skills, sibling repos).

@@ -746,3 +746,33 @@ failure is a finding, not a missing validation.
 **In practice:** the task's Test scope names the command, the budget and the stop
 rule; the 324 task is the first to carry them. A task without the budget is a
 designer finding; the coder applies D31 anyway.
+
+
+## D32 — The designer's architecture and the R-series lane (2026-12-15)
+
+The designer's deliverable is an architecture, not a patch list. It follows the
+research that owns the area: the target architecture, the design patterns / OOP
+boundaries, and a Strangler Fig order. The 2026-12-14 brain refactor is the
+current case — layered hybrid (JSON policy + GOAP, typed step runtime, navigation
+service `Navigate(target)` with typed failures, ORCA follower, host-authoritative
+portal reservation), navigation first, no new planner or behavior-tree runtime,
+GOAP frozen. Tunable heuristics (route/stand/retry, avoidance weights,
+portal/queue timings, fire/cover policy) are `brains/*.json` data and, where the
+GA tunes them, `brains/brain-search.json` genome entries with bounds; the code
+owns the mechanism.
+
+The R-series is bot-first: R0 gym, R1 nav seam, R2 ORCA, R3 step runtime and R4
+brain split are bot tasks on the proto/probe; the coder migration follows the
+published diff and is a separate number (R1 → 335). A coder-templated R-series
+prototype is a lane violation: 328 was coder-templated but bot-executed, and 329
+was coder-templated and halted (the code was not in `src/`, D20). Both were
+reissued as bot tasks; 330–332 (R2–R4) are still coder-templated and must be
+re-scoped before dispatch. The coder's migration is the refactor of a proven
+prototype, not a new design.
+
+**In practice:** use `agents/bot-task-template.md` for prototypes and its new
+Architecture slot; the coder template's lane check rejects a bot prototype; the
+designer's task names the research, the pattern/OOP boundary and the JSON/GA
+plan. The POCS row 53 wording ("the R1–R4 refactor is the coder's next") was
+corrected by the bot lane to name R1–R4 as bot tasks on proto (the ledger is the
+bot lane's surface; the model does not edit it).
