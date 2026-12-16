@@ -1,4 +1,4 @@
-// ARCHITECTURE: R2 — the bot-local reciprocal local-avoidance follower.
+// ARCHITECTURE: R2c — the bot-local full ORCA follower (the RVO2 linearProgram3 feasibility).
 //   A strategy behind the R1 `Navigate` seam, not a new planner: the preferred velocity comes from the
 //   path lookahead, ORCA half-planes adjust it against the visible neighbours, and the 327 portal token
 //   still owns the capacity-1 door. The robot plans its velocity from the deterministic velocity book
@@ -11,7 +11,7 @@
 //   the service creates one `VelocityBook` per brain run and passes it to both; the brain log carries the
 //   bounded `ORCA` summary (ticks, constraints, accepted, jumps, contacts).
 // Order: `observe` the current poses once per step -> advance the path -> arrival (the 336 contract) ->
-//   preferred velocity -> ORCA half-planes/linear program -> the local `FollowInput` -> progress/`stuck`.
+//   preferred velocity -> ORCA half-planes/linearProgram2 -> the full linearProgram3 fallback -> the local `FollowInput` -> progress/`stuck`.
 // Invariants: the `step(pose, others, nowTick)`/`arrived` contract, the 336 `ARRIVE_XZ` arrival, the
 //   fixed virtual tick, sorted peer ids, no wall-clock/random reads; no new planner/fallback/tunable/JSON/
 //   GA key; the 327 token and typed/one-retry stay; ORCA is not a queue.
@@ -70,17 +70,17 @@ const ARRIVE_XZ = 0.2;
 const STUCK_PROGRESS = 0.25;
 const APERTURE_STUCK_TICKS = 20;
 /** The R2 named constants (the review §3 starting defaults). */
-export const NEIGHBOR_DIST_M = 2.0;
-export const TIME_HORIZON_S = 1.0;
-export const PORTAL_ZONE_M = 2.0;
-export const PORTAL_SPEED_SCALE = 0.5;
+export const NEIGHBOR_DIST_M = 3.0;
+export const TIME_HORIZON_S = 2.0;
+export const PORTAL_ZONE_M = 2.5;
+export const PORTAL_SPEED_SCALE = 0.7;
 export const STUCK_TICKS = 40;
 const RVO_EPSILON = 1e-5;
 
 type Vec = { x: number; z: number };
 type OrcaLine = { point: Vec; direction: Vec };
 type Point = { x: number; y: number; z: number };
-type OrcaResult = { velocity: Vec; constraints: number; accepted: number; contacts: number };
+type OrcaResult = { velocity: Vec; constraints: number; accepted: number; lp3: number; full: number; contacts: number };
 
 const vec = (x: number, z: number): Vec => ({ x, z });
 const absSq = (a: Vec): number => a.x * a.x + a.z * a.z;
@@ -164,10 +164,60 @@ function linearProgram2(
   return { velocity: result, lineFail: lines.length };
 }
 
+/** The full ORCA feasibility fallback (RVO2's `linearProgram3`): when the nearest velocity violates a
+ * later half-plane, project the previous lines through the current one and re-solve. */
+function linearProgram3(
+  lines: readonly OrcaLine[],
+  beginLine: number,
+  radius: number,
+  optVelocity: Vec,
+  directionOpt: boolean,
+  result: Vec,
+): { velocity: Vec; lineFail: number; used: number } {
+  let velocity = result;
+  let distance = 0;
+  let used = 0;
+  for (let i = beginLine; i < lines.length; i += 1) {
+    const lineI = lines[i]!;
+    if (det(lineI.direction, vec(lineI.point.x - velocity.x, lineI.point.z - velocity.z)) > distance) {
+      const projLines: OrcaLine[] = [];
+      for (let j = 0; j < i; j += 1) {
+        const lineJ = lines[j]!;
+        const determinant = det(lineI.direction, lineJ.direction);
+        let projLine: OrcaLine;
+        if (Math.abs(determinant) <= RVO_EPSILON) {
+          if (lineI.direction.x * lineJ.direction.x + lineI.direction.z * lineJ.direction.z > 0) continue;
+          projLine = {
+            point: vec(0.5 * (lineI.point.x + lineJ.point.x), 0.5 * (lineI.point.z + lineJ.point.z)),
+            direction: normalize(vec(lineJ.direction.x - lineI.direction.x, lineJ.direction.z - lineI.direction.z)),
+          };
+        } else {
+          const detPoint = det(lineJ.direction, vec(lineI.point.x - lineJ.point.x, lineI.point.z - lineJ.point.z));
+          projLine = {
+            point: vec(
+              lineI.point.x + (detPoint / determinant) * lineI.direction.x,
+              lineI.point.z + (detPoint / determinant) * lineI.direction.z,
+            ),
+            direction: normalize(vec(lineJ.direction.x - lineI.direction.x, lineJ.direction.z - lineI.direction.z)),
+          };
+        }
+        projLines.push(projLine);
+      }
+      const tempVelocity = velocity;
+      const projected = linearProgram2(projLines, radius, optVelocity, directionOpt);
+      used += 1;
+      if (projected.lineFail >= projLines.length) velocity = projected.velocity;
+      else velocity = tempVelocity;
+      distance = det(lineI.direction, vec(lineI.point.x - velocity.x, lineI.point.z - velocity.z));
+    }
+  }
+  return { velocity, lineFail: lines.length, used };
+}
+
 /**
- * The fixed-tick ORCA-lite: build the reciprocal half-planes against the visible neighbours and take the
- * nearest feasible velocity to the preferred one. The infeasible residual falls back to the last
- * feasible result (the ORCA-lite's partial, no full `linearProgram3`); the report names the counts.
+ * The full ORCA: build the reciprocal half-planes against the visible neighbours, take the nearest
+ * feasible velocity to the preferred one (`linearProgram2`), and run the `linearProgram3` feasibility
+ * fallback when the partial result violates a later half-plane. The report names the LP counts.
  */
 function computeOrca(
   pose: Pose,
@@ -223,12 +273,18 @@ function computeOrca(
     lines.push(line);
   }
   const result = linearProgram2(lines, maxSpeed, preferred, false);
-  return {
-    velocity: result.velocity,
-    constraints: lines.length,
-    accepted: result.lineFail < lines.length ? result.lineFail : lines.length,
-    contacts,
-  };
+  let velocity = result.velocity;
+  let accepted = result.lineFail < lines.length ? result.lineFail : lines.length;
+  let lp3 = 0;
+  let full = 0;
+  if (result.lineFail < lines.length) {
+    const fallback = linearProgram3(lines, result.lineFail, maxSpeed, preferred, false, result.velocity);
+    velocity = fallback.velocity;
+    lp3 = fallback.used;
+    full = 1;
+    accepted = lines.length;
+  }
+  return { velocity, constraints: lines.length, accepted, lp3, full, contacts };
 }
 
 function segmentDistance(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
@@ -263,6 +319,8 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
   let ticks = 0;
   let constraints = 0;
   let accepted = 0;
+  let lp3 = 0;
+  let full = 0;
   let contacts = 0;
 
   function advance(pose: Pose): void {
@@ -369,7 +427,8 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
   function logSummary(pose: Pose): void {
     if (log === undefined) return;
     log(
-      `ORCA ticks=${ticks} constraints=${constraints} accepted=${accepted} jumps=${book.jumps} contacts=${contacts} ` +
+      `ORCA ticks=${ticks} constraints=${constraints} accepted=${accepted} lp3=${lp3} full=${full} jumps=${book.jumps} contacts=${contacts} ` +
+        `params=nD=${neighborDist}/tH=${timeHorizon}/pZ=${portalZone}/pS=${portalSpeedScale}/sT=${stuckTicks} ` +
         `path=${Math.min(index + 1, path.length)}/${path.length} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`,
     );
   }
@@ -406,6 +465,8 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
     );
     constraints += orca.constraints;
     accepted += orca.accepted;
+    lp3 += orca.lp3;
+    full += orca.full;
     contacts += orca.contacts;
     const forward = (orca.velocity.x * Math.sin(yaw) + orca.velocity.z * Math.cos(yaw)) / MOVE_SPEED;
     const strafe = (orca.velocity.x * Math.cos(yaw) - orca.velocity.z * Math.sin(yaw)) / MOVE_SPEED;
