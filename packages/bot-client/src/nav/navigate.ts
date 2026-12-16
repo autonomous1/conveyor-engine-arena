@@ -5,22 +5,11 @@
  * `Navigate` target: `request -> stable slot -> granted -> align -> press ->
  * cross (267 thread) -> clear -> release`. The seam owns the typed failure and
  * the token release; the brain's step loop owns the one retry.
- *
- * ARCHITECTURE: The navigation seam's `crossPortal` target and the moved
- *   `pressDoor` primitive.
- * Wiring: `brain.ts` builds the `NavContext` and its `crossPortal` step
- *   binder calls `navigateCrossPortal`; the brain's other door steps still call
- *   `pressDoor` from here. The 327 queue is `../portal-queue.ts`; the 267 thread
- *   and the door-use helper are the existing brain exports (wrapped, not
- *   re-derived).
- * Order: the context is built after `walkToPoint`/`send` exist and before
- *   `STEP_BINDERS`; a step's token is released on its goal completion, its
- *   abort, its failure, or its clear.
- * Invariants: a hard failure releases the token and reports one typed reason;
- *   the seam never retries a hard failure internally (the brain's
- *   `failedGiveUp` is the one retry per step); the goal-completion hook releases
- *   the token even at the place threshold (the R0 finding 7 leak).
  */
+// ARCHITECTURE: The navigation seam's `crossPortal` target and the moved `pressDoor` primitive.
+// Wiring: `brain.ts` builds the `NavContext` and its `crossPortal` step binder calls `navigateCrossPortal`; the brain's other door steps still call `pressDoor` from here. The 327 queue is `../portal-queue.ts`; the 267 thread and the door-use helper are the existing brain exports (wrapped, not re-derived).
+// Order: the context is built after `walkToPoint`/`send` exist and before `STEP_BINDERS`; a step's token is released on its goal completion, its abort, its failure, or its clear.
+// Invariants: a hard failure releases the token and reports one typed reason; the seam never retries a hard failure internally (the brain's `failedGiveUp` is the one retry per step); the goal-completion hook releases the token even at the place threshold (the R0 finding 7 leak).
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import {
