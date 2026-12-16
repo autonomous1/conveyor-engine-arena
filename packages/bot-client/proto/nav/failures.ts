@@ -5,14 +5,11 @@
  * reasons and decides to retry the step once or return to the planner. The
  * names are the research §4 vocabulary (`no-path`, `blocked`, `busy`, `timeout`,
  * `door-shut`, `token-timeout`).
- *
- * ARCHITECTURE: The navigation seam's failure vocabulary.
- * Wiring: `nav/navigate.ts` returns a step whose `failure` is one of these;
- *   the brain's step loop logs it and applies the one-retry policy.
- * Order: no state; the reason is assigned at the seam's failure point.
- * Invariants: a failed crossing releases its portal token before the failure is
- *   reported (the seam's `fail` does both).
  */
+// ARCHITECTURE: The navigation seam's failure vocabulary.
+// Wiring: `nav/navigate.ts` returns a step whose `failure` is one of these; the brain's step loop logs it and applies the one-retry policy.
+// Order: no state; the reason is assigned at the seam's failure point.
+// Invariants: a failed crossing releases its portal token before the failure is reported (the seam's `fail` does both).
 export type NavFailureReason =
   | "no-path"
   | "blocked"
