@@ -6,11 +6,13 @@
 //   accessors) and createNavigator(state); its STEP_BINDERS map the plan step to NavTarget and call
 //   Navigator.navigate; the 327 crossPortal seam (navigate.ts) uses the low-level service; the brain
 //   keeps the goal/plan and the one retry; the host rank chain is gone, the 327 PortalQueue
-//   token is the one crossing token; a hard target failure is the typed result the brain retries.
+//   token is the one crossing token; a hard target failure is the typed result the brain retries; the 345
+//   beginUnlock caller supplies the bot's current side (`here()`) to the named-only standFor (no fallback).
 // Order: createLowLevelNav -> the target machines -> createNavigator; the brain's accessors keep
 //   plan/stand/resolvedStand/sticky/collected in sync.
 // Invariants: the 344 full R1 gate rows (2-bot/place, 8-bot, 16-bot, cover/room/elevator), alt=0, the
-//   fallback branches are deleted; no new planner/fallback/tunable/JSON/GA key and
+//   fallback branches are deleted; the 345 beginUnlock current-side caller keeps the named-only chooseStand; no
+//   new planner/fallback/tunable/JSON/GA key and
 //   no service -> brain runtime import; `Running`/`Walk`/`UseState`/`TickStatus` are owned by
 //   `nav/types.ts`.
 import type { BotSession } from "../connection.js";
@@ -572,7 +574,10 @@ export function createNavigator(state: NavState): Navigator {
   const beginUnlock = (doorId: string, pose: Pose): Running | undefined => {
     const body = session.world.doorBody(doorId);
     if (!body) return undefined;
-    const stand = navCtx.standFor(doorId, undefined, pose);
+    // 345: the named-only 344 standFor needs the bot's current side; the 344
+    // fallback deletion left this caller passing undefined, so the unlock faced
+    // the door body centre instead of the approach stand.
+    const stand = navCtx.standFor(doorId, navCtx.here(), pose);
     const face = stand ?? { x: body.position[0], y: pose.y, z: body.position[2] };
     const use: UseState = { started: clock(), sent: false, second: false, secondAt: 0 };
     let armed = false;

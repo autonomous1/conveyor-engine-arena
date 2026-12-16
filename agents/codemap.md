@@ -24,11 +24,11 @@ packages/bot-client/src/ (15 files, 8437 lines)
   socket.ts 21L 2x
   team-json.ts 199L 8x — The team JSON: a team's identity, friends/foes/objective, and its per-seat members (the arena model and the brain each seat connects with).
   world.ts 559L 10x — Arena world model for a connected bot.
-packages/bot-client/src/nav/ (5 files, 2091 lines)
+packages/bot-client/src/nav/ (5 files, 2096 lines)
   failures.ts 31L 3x
   move.ts 854L 32x
   navigate.ts 385L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
-  service.ts 742L 7x
+  service.ts 747L 7x
   types.ts 79L 7x
 src/ (6 files, 441 lines)
   app.ts 254L 3x
@@ -775,17 +775,17 @@ used by: packages/bot-client/src/nav/service.ts
   `@post` The returned step's `tick` reports `done` only after the clear; it reports a typed `failure` (and releases the token) on a hard failure. The `onGoal` hook releases the token when the brain's goal completes at the place threshold; `onAbort` releases it when the mission ends.
   calls: `createDoorThread`, `doorThreadGeometry`, `failureLine`, `makeFollow`, `otherPawns`, `placeAt`, `portalGap`, `pressDoor`, `standFree`
 
-### packages/bot-client/src/nav/service.ts (742)
+### packages/bot-client/src/nav/service.ts (747)
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/types.ts, src/shared/bots/goap.ts, src/shared/look.ts, src/shared/nav/follow.ts, src/shared/nav/legs.ts, src/shared/nav/route.ts, src/shared/nav/stand.ts, src/shared/pickups.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/brain.ts
-- `NavStand` type :44 `= { key: string; x: number; y: number; z: number; yaw: number }` — The current goal's stand (the 338 boundary; the R1c-2a stand state).
-- `NavTarget` type :47 `= | { kind: "goTo"; place: string } | { kind: "goToDoor"; door: string; place?: string } | { kind: "crossPortal"; door: string; place: string } | { kind: "stan…` — The 338 target union.
-- `NavState` type :63 `= LowLevelState & { plan?: Plan; stand?: Stand; resolvedStand?: NavStand; standYawSet?: boolean; operatorId?: number; sticky?: string; collected?: Set<string>;…` — The explicit per-run state the 338 target implementations read.
-- `Navigator` interface :76 `{ navigate(target: NavTarget, pose: Pose): Running | undefined }` — The one movement API the brain may call; a hard failure is the brain's one retry.
-- `LowLevelNav` type :81 `= NavContext & { here: () => string | undefined; gate: (portal: ScenePortal) => Gate; cache: ReturnType<typeof createNavCache>; walkPlace: (place: string, pose…` — The low-level movement API the target implementations and the crossPortal seam call.
-- `createLowLevelNav` fn :102 `(state: NavState): LowLevelNav` — Build the low-level service for one brain run.
+- `NavStand` type :46 `= { key: string; x: number; y: number; z: number; yaw: number }` — The current goal's stand (the 338 boundary; the R1c-2a stand state).
+- `NavTarget` type :49 `= | { kind: "goTo"; place: string } | { kind: "goToDoor"; door: string; place?: string } | { kind: "crossPortal"; door: string; place: string } | { kind: "stan…` — The 338 target union.
+- `NavState` type :65 `= LowLevelState & { plan?: Plan; stand?: Stand; resolvedStand?: NavStand; standYawSet?: boolean; operatorId?: number; sticky?: string; collected?: Set<string>;…` — The explicit per-run state the 338 target implementations read.
+- `Navigator` interface :78 `{ navigate(target: NavTarget, pose: Pose): Running | undefined }` — The one movement API the brain may call; a hard failure is the brain's one retry.
+- `LowLevelNav` type :83 `= NavContext & { here: () => string | undefined; gate: (portal: ScenePortal) => Gate; cache: ReturnType<typeof createNavCache>; walkPlace: (place: string, pose…` — The low-level movement API the target implementations and the crossPortal seam call.
+- `createLowLevelNav` fn :104 `(state: NavState): LowLevelNav` — Build the low-level service for one brain run.
   calls: `createWalker`, `pressDoor`
-- `createNavigator` fn :132 `(state: NavState): Navigator` — Build the R1c-2a Navigator for one brain run.
+- `createNavigator` fn :134 `(state: NavState): Navigator` — Build the R1c-2a Navigator for one brain run.
   calls: `cabCentre`, `capsuleOverlapsAabb`, `createLowLevelNav`, `moveIntent`, `navigateCrossPortal`, `otherPawns`, `pickupBoxSource`, `pickupTaken`, `rideExitTarget`, `stopOf`, `wishTo`
 
 ### packages/bot-client/src/nav/types.ts (79)
@@ -4556,12 +4556,12 @@ used by: src/util/bake-map-page.ts
 `createInfoProbe` src/client/info-probe.ts:119 fn
 `createInfoSession` src/shared/info-probe.ts:367 fn
 `createLaserBeams` src/client/laser.ts:28 fn
-`createLowLevelNav` packages/bot-client/src/nav/service.ts:102 fn
+`createLowLevelNav` packages/bot-client/src/nav/service.ts:104 fn
 `createMatchTelemetry` src/server/telemetry.ts:62 fn
 `createMind` src/shared/bots/arbiter.ts:203 fn
 `createMotionPredictor` packages/bot-client/src/predict.ts:56 fn
 `createNavCache` src/shared/nav/legs.ts:74 fn
-`createNavigator` packages/bot-client/src/nav/service.ts:132 fn
+`createNavigator` packages/bot-client/src/nav/service.ts:134 fn
 `createOptionsDialog` src/client/options.ts:472 fn
 `createOptionsModel` src/client/options.ts:312 fn
 `createPadReader` src/shared/gamepad-map.ts:255 fn
@@ -5236,7 +5236,7 @@ used by: src/util/bake-map-page.ts
 `losGate` src/shared/hitscan.ts:390 fn
 `lowerRootToFeet` src/client/pawn-feet.ts:51 fn
 `lowestIdleSole` src/client/pawn-feet.ts:130 fn
-`LowLevelNav` packages/bot-client/src/nav/service.ts:81 type
+`LowLevelNav` packages/bot-client/src/nav/service.ts:83 type
 `LowLevelState` packages/bot-client/src/nav/move.ts:654 type
 `macroPath` src/shared/nav/path.ts:115 fn
 `Mailbox` packages/bot-client/src/mailbox.ts:63 type
@@ -5356,10 +5356,10 @@ used by: src/util/bake-map-page.ts
 `NavFailure` packages/bot-client/src/nav/failures.ts:21 type
 `NavFailureReason` packages/bot-client/src/nav/failures.ts:13 type
 `navigateCrossPortal` packages/bot-client/src/nav/navigate.ts:116 fn
-`Navigator` packages/bot-client/src/nav/service.ts:76 interface
-`NavStand` packages/bot-client/src/nav/service.ts:44 type
-`NavState` packages/bot-client/src/nav/service.ts:63 type
-`NavTarget` packages/bot-client/src/nav/service.ts:47 type
+`Navigator` packages/bot-client/src/nav/service.ts:78 interface
+`NavStand` packages/bot-client/src/nav/service.ts:46 type
+`NavState` packages/bot-client/src/nav/service.ts:65 type
+`NavTarget` packages/bot-client/src/nav/service.ts:49 type
 `navView` packages/bot-client/src/nav/move.ts:234 fn
 `NavView` src/server/game.ts:294 type
 `navView` src/server/game.ts:837 fn
