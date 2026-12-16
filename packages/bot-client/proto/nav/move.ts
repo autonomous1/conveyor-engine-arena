@@ -753,7 +753,6 @@ export function createWalker(state: LowLevelState) {
           view: navView(session, omit),
           cache,
           regions: bakedRegions(session),
-          pawns: otherPawns(session),
         });
         if (toDoor.ok) {
           const doorId = shut.portal.door ?? shut.portal.id;
@@ -771,8 +770,6 @@ export function createWalker(state: LowLevelState) {
       view: navView(session, omit),
       cache,
       regions: bakedRegions(session),
-      // 324: the plan-time pawn cost — a teammate's cells are blocked.
-      pawns: otherPawns(session),
     });
     if (!plan.ok) {
       if (plan.reason === "no-portal") {
@@ -814,7 +811,6 @@ export function createWalker(state: LowLevelState) {
             view: navView(session, omit),
             cache,
             regions: bakedRegions(session),
-            pawns: otherPawns(session),
           });
           if (alt.ok) {
             log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);

@@ -142,16 +142,6 @@ export function createNavigator(state: NavState): Navigator {
     const walked = navCtx.walkPlace(place, pose);
     if (!walked) return undefined;
     const follow = navCtx.followFor(walked);
-    // 315: bot-bot contact arbitration. Two seats converging on one door both
-    // pushed, oscillated and `stuck` (the operator's replan hypothesis). The higher
-    // id yields for ~0.4 s (a rule both pawns can compute), the lower proceeds.
-    let yieldLogged = false;
-    // 322: the hold has a budget — a stationary teammate near the door otherwise
-    // freezes the step forever (the operator's stop + re-issue workaround).
-    let holdStartedAt = 0;
-    let blockBackoffUntil = 0;
-    let blockAway = 0;
-    let blockRetried = false;
     let lastMoveAt = 0;
     let lastX = 0;
     let lastZ = 0;
@@ -171,13 +161,6 @@ export function createNavigator(state: NavState): Navigator {
       },
       tick(current, nowTick, now) {
         if (navCtx.here() === place) return "done";
-        if (blockBackoffUntil !== 0) {
-          if (now < blockBackoffUntil) {
-            send({ ...moveIntent(blockAway, 1, 0), yaw: blockAway });
-            return "running";
-          }
-          blockBackoffUntil = 0;
-        }
         if (thread === undefined) {
           if (lastX === 0 && lastZ === 0) { lastX = current.x; lastZ = current.z; lastMoveAt = now; }
           if (Math.hypot(current.x - lastX, current.z - lastZ) > 0.5) {
@@ -190,38 +173,6 @@ export function createNavigator(state: NavState): Navigator {
           if (lastMoveAt !== 0 && now - lastMoveAt > 10_000) {
             log(`WALK watchdog at=${current.x.toFixed(2)},${current.z.toFixed(2)} no-progress-ms=${Math.round(now - lastMoveAt)}`);
             return "stuck";
-          }
-          // 315: contact arbitration — a teammate inside the capsule is a squeeze;
-          // the higher id gives way (a lateral step) for 0.4 s.
-          {
-            const selfP = session.world.self();
-            const near = selfP === undefined ? undefined : session.world.others()
-              .filter((p) => p.id !== selfP.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.2)
-              .sort((l, r) => l.id - r.id)[0];
-            if (selfP !== undefined && near !== undefined) {
-              if (selfP.id > near.id) {
-                // 322: 3 s budget, then proceed anyway (the watchdog covers the rest).
-                if (holdStartedAt === 0) holdStartedAt = now;
-                if (now - holdStartedAt < 3_000) {
-                  send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-                  if (!yieldLogged) {
-                    yieldLogged = true;
-                    log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=1`);
-                  }
-                  return "running";
-                }
-                holdStartedAt = 0;
-              } else {
-                holdStartedAt = 0;
-                if (!yieldLogged) {
-                  yieldLogged = true;
-                  log(`WALK contact other=${near.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} yield=0`);
-                }
-              }
-            } else {
-              yieldLogged = false;
-              holdStartedAt = 0;
-            }
           }
         }
         if (thread !== undefined) {
@@ -247,25 +198,7 @@ export function createNavigator(state: NavState): Navigator {
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
-        if (step.status === "stuck") {
-          // 322: a blocking teammate gets ONE bounded back-off before `stuck`
-          // (a replan would take the same blocked route: the endless-replan loop).
-          if (blockBackoffUntil !== 0 && now < blockBackoffUntil) return "running";
-          blockBackoffUntil = 0;
-          const selfB = session.world.self();
-          const blocker = selfB === undefined ? undefined : session.world.others()
-            .filter((p) => p.id !== selfB.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.5)
-            .sort((l, r) => l.id - r.id)[0];
-          if (blocker !== undefined && !blockRetried) {
-            blockRetried = true;
-            blockBackoffUntil = now + 600;
-            blockAway = Math.atan2(current.x - blocker.x, current.z - blocker.z);
-            send({ ...moveIntent(blockAway, 1, 0), yaw: blockAway });
-            log(`WALK blocked other=${blocker.id} at=${current.x.toFixed(2)},${current.z.toFixed(2)} backoff=1`);
-            return "running";
-          }
-          return "stuck";
-        }
+
         if (step.status === "arrived") {
           if (navCtx.here() === place) return "done";
           return "failed";
@@ -320,9 +253,6 @@ export function createNavigator(state: NavState): Navigator {
     let doorId = walked.door?.id;
     let retried = false;
     let stopped = false;
-    // 322: the stand approach's hold budget (a stationary teammate near the slot
-    // must not freeze it forever).
-    let standHoldAt = 0;
     return {
       id: `standAt:${key}`,
       kind: "standAt",
@@ -358,38 +288,6 @@ export function createNavigator(state: NavState): Navigator {
             send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
           }
           return "done";
-        }
-        // 322: a teammate standing on the vertex — accept arrival within 1.5 m
-        // instead of circling the blocker forever (the operator's circle).
-        if (phase === "walk") {
-          const selfO = session.world.self();
-          const taken = selfO !== undefined && session.world.others()
-            .some((p) => p.id !== selfO.id && Math.hypot(p.x - goal.x, p.z - goal.z) < 1.5);
-          if (taken && Math.hypot(current.x - goal.x, current.z - goal.z) < 1.6) {
-            if (!stopped) {
-              stopped = true;
-              send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
-              log(`stand taken at=${current.x.toFixed(2)},${current.z.toFixed(2)} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)}`);
-            }
-            return "done";
-          }
-        }
-        // 315: the stand approach arbitrates too — two seats heading to adjacent
-        // slots met head-on and circled (team b). The higher id sidesteps right.
-        {
-          const selfC = session.world.self();
-          const nearC = selfC === undefined ? undefined : session.world.others()
-            .filter((p) => p.id !== selfC.id && Math.hypot(p.x - current.x, p.z - current.z) < 1.2)
-            .sort((l, r) => l.id - r.id)[0];
-          if (selfC !== undefined && nearC !== undefined && selfC.id > nearC.id) {
-            const nowS = clock();
-            if (standHoldAt === 0) standHoldAt = nowS;
-            if (nowS - standHoldAt < 3_000) {
-              send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-              return "running";
-            }
-            standHoldAt = 0;
-          }
         }
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
