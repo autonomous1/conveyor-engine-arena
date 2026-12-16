@@ -1,0 +1,420 @@
+// ARCHITECTURE: R2 — the bot-local reciprocal local-avoidance follower.
+//   A strategy behind the R1 `Navigate` seam, not a new planner: the preferred velocity comes from the
+//   path lookahead, ORCA half-planes adjust it against the visible neighbours, and the 327 portal token
+//   still owns the capacity-1 door. The robot plans its velocity from the deterministic velocity book
+//   (`nav/velocity.ts`) because the bot world exposes no peer velocity. The shared
+//   `src/shared/nav/follow.ts` (the host wanderer, its probes/slides and `shouldYield`) is not edited;
+//   the new follower has no side-probe/slide/`shouldYield`/contact-hold path. The portal speed cap
+//   (the `portalZoneM`/`portalSpeedScale` named constants) is the only door speed effect here; the queue
+//   and the typed failure/one-retry contract stay with the 327 token and the service.
+// Wiring: the two R1 `makeFollow` sites (`nav/move.ts` and `nav/navigate.ts`) call `createBotFollower`;
+//   the service creates one `VelocityBook` per brain run and passes it to both; the brain log carries the
+//   bounded `ORCA` summary (ticks, constraints, accepted, jumps, contacts).
+// Order: `observe` the current poses once per step -> advance the path -> arrival (the 336 contract) ->
+//   preferred velocity -> ORCA half-planes/linear program -> the local `FollowInput` -> progress/`stuck`.
+// Invariants: the `step(pose, others, nowTick)`/`arrived` contract, the 336 `ARRIVE_XZ` arrival, the
+//   fixed virtual tick, sorted peer ids, no wall-clock/random reads; no new planner/fallback/tunable/JSON/
+//   GA key; the 327 token and typed/one-retry stay; ORCA is not a queue.
+import type { FollowInput, FollowPawn, FollowStep, Passage, Pose } from "../../../../src/shared/nav/follow.js";
+import { INPUT_HZ, moveIntent } from "../../../../src/shared/look.js";
+import { MOVE_SPEED } from "../../../../src/shared/movements.js";
+import type { Grid } from "../../../../src/shared/nav/grid.js";
+import { createVelocityBook, type VelocityBook } from "./velocity.js";
+
+/** A path point: the R1 `Walk.points` triple or a named point. */
+export type BotPathPoint = readonly [number, number, number] | { x: number; y: number; z: number };
+
+export type BotFollowerOptions = {
+  /** Own capsule radius; default is the arena pawn. */
+  radius?: number;
+  /** Open door strips (the portal speed cap zone). */
+  passages?: readonly Passage[];
+  /** The self's pawn id for the velocity book. */
+  selfId?: number;
+  /** The one fixed-tick book per brain run; the service creates it. */
+  velocityBook?: VelocityBook;
+  /** ORCA neighbour range, meters. */
+  neighborDistM?: number;
+  /** ORCA time horizon, seconds. */
+  timeHorizonS?: number;
+  /** The portal speed-cap zone, meters. */
+  portalZoneM?: number;
+  /** The speed scale inside the portal zone. */
+  portalSpeedScale?: number;
+  /** The no-progress window, ticks. */
+  stuckTicks?: number;
+  /** The bounded ORCA/velocity summary; the brain log captures it. */
+  log?: (line: string) => void;
+};
+
+export type BotFollower = {
+  step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep;
+};
+
+/** Switch to the next waypoint inside this XZ distance (the R1 path contract). */
+const WAYPOINT_XZ = 0.5;
+/** And only when the feet are this close in Y. */
+const WAYPOINT_Y = 0.6;
+/** Pure-pursuit point, meters along the remaining path. */
+const LOOKAHEAD = 1.2;
+/** Slow inside this distance of a sharp corner. */
+const TURN_DISTANCE = 1.5;
+const TURN_ANGLE = (60 * Math.PI) / 180;
+/** Half speed on a corner, and this fraction on the last metre (the R1 contract). */
+const TURN_SCALE = 0.5;
+const GOAL_DISTANCE = 1;
+const GOAL_SCALE = 0.35;
+/** Declare the goal once the feet are inside this ball (the 336 arrival contract). */
+const ARRIVE_XZ = 0.2;
+/** The no-progress window and threshold. */
+const STUCK_PROGRESS = 0.25;
+const APERTURE_STUCK_TICKS = 20;
+/** The R2 named constants (the review §3 starting defaults). */
+export const NEIGHBOR_DIST_M = 2.0;
+export const TIME_HORIZON_S = 1.0;
+export const PORTAL_ZONE_M = 2.0;
+export const PORTAL_SPEED_SCALE = 0.5;
+export const STUCK_TICKS = 40;
+const RVO_EPSILON = 1e-5;
+
+type Vec = { x: number; z: number };
+type OrcaLine = { point: Vec; direction: Vec };
+type Point = { x: number; y: number; z: number };
+type OrcaResult = { velocity: Vec; constraints: number; accepted: number; contacts: number };
+
+const vec = (x: number, z: number): Vec => ({ x, z });
+const absSq = (a: Vec): number => a.x * a.x + a.z * a.z;
+const det = (a: Vec, b: Vec): number => a.x * b.z - a.z * b.x;
+const normalize = (a: Vec): Vec => {
+  const len = Math.sqrt(absSq(a));
+  return len > 0 ? vec(a.x / len, a.z / len) : vec(0, 0);
+};
+const xz = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
+const asPoint = (p: BotPathPoint): Point => ('x' in p ? { x: p.x, y: p.y, z: p.z } : { x: p[0], y: p[1], z: p[2] });
+const hold = (yaw: number): FollowInput => ({ moveX: 0, moveZ: 0, yaw });
+
+/** The ORCA half-plane linear program (RVO2's `linearProgram1`). */
+function linearProgram1(
+  lines: readonly OrcaLine[],
+  lineNo: number,
+  radius: number,
+  optVelocity: Vec,
+  directionOpt: boolean,
+): Vec | undefined {
+  const line = lines[lineNo]!;
+  const dotProduct = line.point.x * line.direction.x + line.point.z * line.direction.z;
+  const discriminant = dotProduct * dotProduct + radius * radius - absSq(line.point);
+  if (discriminant < 0) return undefined;
+  const sqrtDiscriminant = Math.sqrt(discriminant);
+  let tLeft = -dotProduct - sqrtDiscriminant;
+  let tRight = -dotProduct + sqrtDiscriminant;
+  for (let i = 0; i < lineNo; i += 1) {
+    const lineI = lines[i]!;
+    const denominator = det(line.direction, lineI.direction);
+    const numerator = det(vec(lineI.point.x - line.point.x, lineI.point.z - line.point.z), lineI.direction);
+    if (Math.abs(denominator) <= RVO_EPSILON) {
+      if (numerator < 0) return undefined;
+      continue;
+    }
+    const t = numerator / denominator;
+    if (denominator >= 0) tRight = Math.min(tRight, t);
+    else tLeft = Math.max(tLeft, t);
+    if (tLeft > tRight) return undefined;
+  }
+  if (directionOpt) {
+    if (optVelocity.x * line.direction.x + optVelocity.z * line.direction.z > 0) {
+      return vec(line.point.x + line.direction.x * tRight, line.point.z + line.direction.z * tRight);
+    }
+    return vec(line.point.x + line.direction.x * tLeft, line.point.z + line.direction.z * tLeft);
+  }
+  const t = line.direction.x * (optVelocity.x - line.point.x) + line.direction.z * (optVelocity.z - line.point.z);
+  if (t < tLeft) return vec(line.point.x + line.direction.x * tLeft, line.point.z + line.direction.z * tLeft);
+  if (t > tRight) return vec(line.point.x + line.direction.x * tRight, line.point.z + line.direction.z * tRight);
+  return vec(line.point.x + line.direction.x * t, line.point.z + line.direction.z * t);
+}
+
+/** The nearest velocity to `optVelocity` satisfying the half-planes (RVO2's `linearProgram2`). */
+function linearProgram2(
+  lines: readonly OrcaLine[],
+  radius: number,
+  optVelocity: Vec,
+  directionOpt: boolean,
+): { velocity: Vec; lineFail: number } {
+  let result: Vec;
+  if (directionOpt) {
+    result = vec(optVelocity.x * radius, optVelocity.z * radius);
+  } else if (absSq(optVelocity) > radius * radius) {
+    const optUnit = normalize(optVelocity);
+    result = vec(optUnit.x * radius, optUnit.z * radius);
+  } else {
+    result = optVelocity;
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (det(line.direction, vec(line.point.x - result.x, line.point.z - result.z)) > 0) {
+      const tempResult = result;
+      const candidate = linearProgram1(lines, i, radius, optVelocity, directionOpt);
+      if (candidate === undefined) {
+        result = tempResult;
+        return { velocity: result, lineFail: i };
+      }
+      result = candidate;
+    }
+  }
+  return { velocity: result, lineFail: lines.length };
+}
+
+/**
+ * The fixed-tick ORCA-lite: build the reciprocal half-planes against the visible neighbours and take the
+ * nearest feasible velocity to the preferred one. The infeasible residual falls back to the last
+ * feasible result (the ORCA-lite's partial, no full `linearProgram3`); the report names the counts.
+ */
+function computeOrca(
+  pose: Pose,
+  selfVelocity: Vec,
+  others: readonly FollowPawn[],
+  peerVelocity: (id: number | undefined) => Vec,
+  preferred: Vec,
+  radius: number,
+  maxSpeed: number,
+  neighborDist: number,
+  timeHorizon: number,
+  timeStep: number,
+): OrcaResult {
+  const lines: OrcaLine[] = [];
+  const invTimeHorizon = 1 / timeHorizon;
+  const neighborSq = neighborDist * neighborDist;
+  let contacts = 0;
+  for (const other of others) {
+    if (!(other.radius > 0) || !Number.isFinite(other.x) || !Number.isFinite(other.z)) continue;
+    const relPos = vec(other.x - pose.x, other.z - pose.z);
+    const distSq = absSq(relPos);
+    if (distSq > neighborSq) continue;
+    const otherVelocity = peerVelocity(other.id);
+    const relVel = vec(selfVelocity.x - otherVelocity.x, selfVelocity.z - otherVelocity.z);
+    const combined = radius + other.radius;
+    const combinedSq = combined * combined;
+    const line: OrcaLine = { point: vec(0, 0), direction: vec(0, 0) };
+    if (distSq > combinedSq) {
+      const w = vec(relVel.x - invTimeHorizon * relPos.x, relVel.z - invTimeHorizon * relPos.z);
+      const wLenSq = absSq(w);
+      const dot = w.x * relPos.x + w.z * relPos.z;
+      if (dot < 0 && dot * dot > combinedSq * wLenSq) continue;
+      contacts += 1;
+      const leg = Math.sqrt(Math.max(0, distSq - combinedSq));
+      if (det(relPos, w) > 0) {
+        line.direction = normalize(vec(relPos.x * leg - relPos.z * combined, relPos.x * combined + relPos.z * leg));
+      } else {
+        line.direction = normalize(vec(relPos.x * leg + relPos.z * combined, -relPos.x * combined + relPos.z * leg));
+      }
+      const dotVel = relVel.x * line.direction.x + relVel.z * line.direction.z;
+      const u = vec(dotVel * line.direction.x - relVel.x, dotVel * line.direction.z - relVel.z);
+      line.point = vec(selfVelocity.x + 0.5 * u.x, selfVelocity.z + 0.5 * u.z);
+    } else {
+      contacts += 1;
+      const invTimeStep = 1 / timeStep;
+      const w = vec(relVel.x - invTimeStep * relPos.x, relVel.z - invTimeStep * relPos.z);
+      const wLen = Math.sqrt(absSq(w));
+      const unitW = wLen > 0 ? vec(w.x / wLen, w.z / wLen) : vec(0, 0);
+      line.direction = vec(unitW.z, -unitW.x);
+      const u = vec((combined * invTimeStep - wLen) * unitW.x, (combined * invTimeStep - wLen) * unitW.z);
+      line.point = vec(selfVelocity.x + 0.5 * u.x, selfVelocity.z + 0.5 * u.z);
+    }
+    lines.push(line);
+  }
+  const result = linearProgram2(lines, maxSpeed, preferred, false);
+  return {
+    velocity: result.velocity,
+    constraints: lines.length,
+    accepted: result.lineFail < lines.length ? result.lineFail : lines.length,
+    contacts,
+  };
+}
+
+function segmentDistance(x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }): number {
+  const abx = b.x - a.x;
+  const abz = b.z - a.z;
+  const len2 = abx * abx + abz * abz;
+  if (!(len2 > 1e-8)) return Math.hypot(x - a.x, z - a.z);
+  const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / len2));
+  return Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t));
+}
+
+/**
+ * Build the bot-local follower for one walk. `_grid` keeps the R1 call shape; the path is the planned
+ * route and the peers are the ORCA constraints (no grid probes/slides — the shared host follower keeps
+ * those).
+ */
+export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, opts: BotFollowerOptions = {}): BotFollower {
+  const path = pathIn.map(asPoint);
+  const radius = opts.radius !== undefined && opts.radius > 0 ? opts.radius : 0.5;
+  const passages = opts.passages ?? [];
+  const book = opts.velocityBook ?? createVelocityBook();
+  const neighborDist = opts.neighborDistM ?? NEIGHBOR_DIST_M;
+  const timeHorizon = opts.timeHorizonS ?? TIME_HORIZON_S;
+  const portalZone = opts.portalZoneM ?? PORTAL_ZONE_M;
+  const portalSpeedScale = opts.portalSpeedScale ?? PORTAL_SPEED_SCALE;
+  const stuckTicks = opts.stuckTicks ?? STUCK_TICKS;
+  const log = opts.log;
+  let index = 0;
+  let samples: Array<{ tick: number; dist: number }> = [];
+  let stuck = false;
+  let stuckReason: "aperture" | "pawn" | undefined;
+  let ticks = 0;
+  let constraints = 0;
+  let accepted = 0;
+  let contacts = 0;
+
+  function advance(pose: Pose): void {
+    while (index < path.length - 1) {
+      const here = path[index]!;
+      const close = xz(pose, here) <= WAYPOINT_XZ && Math.abs(pose.y - here.y) < WAYPOINT_Y;
+      if (close || passed(pose)) index += 1;
+      else break;
+    }
+  }
+
+  function passed(pose: Pose): boolean {
+    if (index >= path.length - 1) return false;
+    const a = path[index]!;
+    const b = path[index + 1]!;
+    if (Math.abs(pose.y - a.y) >= WAYPOINT_Y && Math.abs(pose.y - b.y) >= WAYPOINT_Y) return false;
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const len2 = abx * abx + abz * abz;
+    if (!(len2 > 1e-8)) return false;
+    const t = ((pose.x - a.x) * abx + (pose.z - a.z) * abz) / len2;
+    if (!(t > 0)) return false;
+    const u = Math.min(t, 1);
+    const lateral = Math.hypot(pose.x - (a.x + abx * u), pose.z - (a.z + abz * u));
+    return lateral <= WAYPOINT_XZ;
+  }
+
+  function remaining(pose: Pose): number {
+    let total = xz(pose, path[index]!);
+    for (let i = index; i < path.length - 1; i += 1) total += xz(path[i]!, path[i + 1]!);
+    return total;
+  }
+
+  function sharpTurn(pose: Pose): boolean {
+    for (let i = Math.max(1, index); i < path.length - 1; i += 1) {
+      const a = path[i - 1]!;
+      const b = path[i]!;
+      const c = path[i + 1]!;
+      const incoming = xz(a, b);
+      const outgoing = xz(b, c);
+      if (incoming < 1e-6 || outgoing < 1e-6) continue;
+      const dot = ((b.x - a.x) / incoming) * ((c.x - b.x) / outgoing) + ((b.z - a.z) / incoming) * ((c.z - b.z) / outgoing);
+      const angle = Math.acos(Math.min(1, Math.max(-1, dot)));
+      if (angle > TURN_ANGLE && xz(pose, b) <= TURN_DISTANCE) return true;
+    }
+    return false;
+  }
+
+  function lookahead(pose: Pose): { x: number; z: number } {
+    let left = LOOKAHEAD;
+    let prevX = pose.x;
+    let prevZ = pose.z;
+    for (let i = index; i < path.length; i += 1) {
+      const next = path[i]!;
+      const seg = Math.hypot(next.x - prevX, next.z - prevZ);
+      if (seg >= left) {
+        const t = seg > 0 ? left / seg : 0;
+        return { x: prevX + (next.x - prevX) * t, z: prevZ + (next.z - prevZ) * t };
+      }
+      left -= seg;
+      prevX = next.x;
+      prevZ = next.z;
+    }
+    const goal = path[path.length - 1]!;
+    return { x: goal.x, z: goal.z };
+  }
+
+  function nearPortal(pose: Pose): boolean {
+    for (const passage of passages) {
+      if (segmentDistance(pose.x, pose.z, passage.a, passage.b) <= portalZone) return true;
+    }
+    return false;
+  }
+
+  function atAperture(pose: Pose): boolean {
+    for (const passage of passages) {
+      if (segmentDistance(pose.x, pose.z, passage.a, passage.b) <= passage.halfWidth + 0.6) return true;
+    }
+    return false;
+  }
+
+  function pawnNear(pose: Pose, others: readonly FollowPawn[]): boolean {
+    for (const other of others) {
+      if (Math.hypot(pose.x - other.x, pose.z - other.z) <= radius + other.radius + 0.3) return true;
+    }
+    return false;
+  }
+
+  function noteProgress(pose: Pose, tick: number, others: readonly FollowPawn[]): void {
+    if (stuck) return;
+    const aperture = atAperture(pose);
+    const dynamic = pawnNear(pose, others);
+    const window = aperture ? APERTURE_STUCK_TICKS : stuckTicks;
+    const dist = xz(pose, path[index]!);
+    samples.push({ tick, dist });
+    while (samples.length >= 2 && tick - samples[1]!.tick >= window) samples.shift();
+    const anchor = samples[0]!;
+    if (tick - anchor.tick >= window && anchor.dist - dist < STUCK_PROGRESS) {
+      stuck = true;
+      stuckReason = dynamic ? "pawn" : aperture ? "aperture" : undefined;
+    }
+  }
+
+  function logSummary(pose: Pose): void {
+    if (log === undefined) return;
+    log(
+      `ORCA ticks=${ticks} constraints=${constraints} accepted=${accepted} jumps=${book.jumps} contacts=${contacts} ` +
+        `path=${Math.min(index + 1, path.length)}/${path.length} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`,
+    );
+  }
+
+  function step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep {
+    ticks += 1;
+    book.observe(nowTick, { id: opts.selfId, x: pose.x, z: pose.z }, others);
+    if (path.length === 0) return { input: hold(pose.yaw), status: "arrived" };
+    const before = index;
+    advance(pose);
+    if (index !== before) samples = [];
+    const goal = path[path.length - 1]!;
+    if (index === path.length - 1 && xz(pose, goal) <= ARRIVE_XZ && Math.abs(pose.y - goal.y) < WAYPOINT_Y) {
+      logSummary(pose);
+      return { input: hold(pose.yaw), status: "arrived" };
+    }
+    const scale = remaining(pose) <= GOAL_DISTANCE ? GOAL_SCALE : sharpTurn(pose) ? TURN_SCALE : 1;
+    const look = lookahead(pose);
+    const yaw = Math.atan2(look.x - pose.x, look.z - pose.z);
+    const maxSpeed = MOVE_SPEED * scale * (nearPortal(pose) ? portalSpeedScale : 1);
+    const preferred = vec(Math.sin(yaw) * maxSpeed, Math.cos(yaw) * maxSpeed);
+    const selfVelocity = book.selfVelocity();
+    const orca = computeOrca(
+      pose,
+      selfVelocity,
+      others,
+      (id) => book.velocityOf(id),
+      preferred,
+      radius,
+      maxSpeed,
+      neighborDist,
+      timeHorizon,
+      1 / INPUT_HZ,
+    );
+    constraints += orca.constraints;
+    accepted += orca.accepted;
+    contacts += orca.contacts;
+    const forward = (orca.velocity.x * Math.sin(yaw) + orca.velocity.z * Math.cos(yaw)) / MOVE_SPEED;
+    const strafe = (orca.velocity.x * Math.cos(yaw) - orca.velocity.z * Math.sin(yaw)) / MOVE_SPEED;
+    const command = moveIntent(yaw, forward, strafe);
+    const input: FollowInput = { moveX: command.moveX, moveZ: command.moveZ, yaw };
+    noteProgress(pose, nowTick, others);
+    if (stuck || ticks % STUCK_TICKS === 0) logSummary(pose);
+    return { input, status: stuck ? "stuck" : "running", ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}) };
+  }
+
+  return { step };
+}

@@ -13,7 +13,6 @@
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import {
-  createFollower,
   wishTo,
   type FollowInput,
   type FollowPawn,
@@ -24,6 +23,8 @@ import { portalQueue } from "../portal-queue.js";
 import { createDoorThread, doorThreadGeometry, portalGap, standFree } from "./move.js";
 import type { Running, TickStatus, UseState, Walk } from "./types.js";
 import { failureLine, type NavFailureReason } from "./failures.js";
+import { createBotFollower, type BotFollower } from "./follow.js";
+import type { VelocityBook } from "./velocity.js";
 
 export type NavContext = {
   session: BotSession;
@@ -31,6 +32,7 @@ export type NavContext = {
   clock: () => number;
   log: (line: string) => void;
   send: (input: FollowInput) => void;
+  velocityBook: VelocityBook;
   walkToPoint: (
     pose: Pose,
     target: { x: number; y: number; z: number },
@@ -45,11 +47,18 @@ function otherPawns(session: BotSession): FollowPawn[] {
 }
 
 /** The follower for one walk (the 327 `makeFollow`; R2 owns the follower itself). */
-function makeFollow(session: BotSession, walked: Walk): ReturnType<typeof createFollower> {
-  return createFollower(walked.points, walked.grid, {
+function makeFollow(
+  session: BotSession,
+  walked: Walk,
+  book: VelocityBook,
+  log: (line: string) => void,
+): BotFollower {
+  return createBotFollower(walked.points, walked.grid, {
     radius: session.world.pawnRadius,
     passages: walked.passages,
     selfId: session.world.self()?.id,
+    velocityBook: book,
+    log,
   });
 }
 
@@ -200,7 +209,7 @@ export function navigateCrossPortal(
   let waitStart = ticket.granted ? 0 : clock();
   let waitS = 0;
   let phase: "slot" | "align" | "press" | "cross" | "clear" = "slot";
-  let follow: ReturnType<typeof createFollower> | undefined;
+  let follow: BotFollower | undefined;
   let use: UseState | undefined;
   let released = false;
   const phaseSeen = new Set<string>();
@@ -217,7 +226,7 @@ export function navigateCrossPortal(
   };
   const planSlot = (from: Pose): void => {
     const w = walkToPoint(from, slotAt(ticket.index), new Set());
-    follow = w ? makeFollow(session, w) : undefined;
+    follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log) : undefined;
   };
   planSlot(pose);
   log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
@@ -268,7 +277,7 @@ export function navigateCrossPortal(
             lastWalk = { status: "failed", plan: walkPlan };
             return "failed";
           }
-          follow = makeFollow(session, w);
+          follow = makeFollow(session, w, ctx.velocityBook, ctx.log);
           let len = 0;
           for (let i = 1; i < w.points.length; i += 1) {
             const a0 = w.points[i - 1]!;

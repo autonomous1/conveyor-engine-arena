@@ -4,7 +4,9 @@
 // Invariants: the 344 full R1 gate rows are the measured baseline; the 327/328/267 constants remain; the 344 fallback deletion removed the chooseStand fallback and the walkToPlace special cases; no new planner, fallback, tunable or JSON/GA key.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
-import { createFollower, doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
+import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
+import { createBotFollower, type BotFollower } from "./follow.js";
+import type { VelocityBook } from "./velocity.js";
 import { buildGrid, navBoxes, specForPlace, type Grid } from "../../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/shared/nav/legs.js";
 import { planPath } from "../../../../src/shared/nav/path.js";
@@ -660,6 +662,7 @@ export type LowLevelState = {
   here: () => string | undefined;
   gate: (portal: ScenePortal) => Gate;
   cache: ReturnType<typeof createNavCache>;
+  velocityBook?: VelocityBook;
 };
 
 /**
@@ -847,8 +850,14 @@ export function createWalker(state: LowLevelState) {
     return undefined;
   };
 
-  function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
-    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages, selfId: session.world.self()?.id });
+  function makeFollow(walked: Walk): BotFollower {
+    return createBotFollower(walked.points, walked.grid, {
+      radius: session.world.pawnRadius,
+      passages: walked.passages,
+      selfId: session.world.self()?.id,
+      velocityBook: state.velocityBook,
+      log,
+    });
   }
   return { walkToPlace, walkToPoint, chooseStand, makeFollow };
 }

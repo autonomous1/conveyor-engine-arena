@@ -18,6 +18,7 @@
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { navigateCrossPortal, pressDoor, type NavContext } from "./navigate.js";
+import { createVelocityBook } from "./velocity.js";
 import type { FollowInput, Pose } from "../../../../src/shared/nav/follow.js";
 import { wishTo } from "../../../../src/shared/nav/follow.js";
 import type { Gate } from "../../../../src/shared/nav/route.js";
@@ -102,8 +103,10 @@ export type LowLevelNav = NavContext & {
  * `createDoorThread`. No target-union wiring and no beginDoor rank chain.
  */
 export function createLowLevelNav(state: NavState): LowLevelNav {
-  const walker = createWalker(state);
+  const velocityBook = createVelocityBook();
+  const walker = createWalker({ ...state, velocityBook });
   return {
+    velocityBook,
     session: state.session,
     doctrine: state.doctrine,
     clock: state.clock,
