@@ -1,14 +1,18 @@
-// ARCHITECTURE: R1c-2a — the 338 target union, the typed NavState and the low-level movement service.
-//   Navigator target implementations own the begin* machines (goTo/standAt/ride/goToDoor/unlock/pickup/
-//   walkPoint/crossPortal); the beginDoor rank chain and fallbacks remain for R1c-2b (task 344).
+// ARCHITECTURE: R1c-2b — the 338 target union, the typed NavState, the low-level movement service and
+//   the full R1 target implementations (goTo/standAt/ride/goToDoor/unlock/pickup/walkPoint/crossPortal).
+//   The 344 fallback deletion removed the beginDoor rank chain, the chooseStand named/fallback and the
+//   walkToPlace alternate-target/direct-landing/stairwell cases; the 327 token and 336 arrival remain.
 // Wiring: the brain builds one NavState (the low-level state plus the goal/door/sticky/collected
 //   accessors) and createNavigator(state); its STEP_BINDERS map the plan step to NavTarget and call
 //   Navigator.navigate; the 327 crossPortal seam (navigate.ts) uses the low-level service; the brain
-//   keeps the goal/plan and the one retry.
+//   keeps the goal/plan and the one retry; the host rank chain is gone, the 327 PortalQueue
+//   token is the one crossing token; a hard target failure is the typed result the brain retries; the 345
+//   beginUnlock caller supplies the bot's current side (`here()`) to the named-only standFor (no fallback).
 // Order: createLowLevelNav -> the target machines -> createNavigator; the brain's accessors keep
-//   plan/stand/resolvedStand/doorClaim/sticky/collected in sync.
-// Invariants: the 337/341 rows, committedReplans=0, typed=busy:10, navRetries=6 max 1, one crossing,
-//   alt=0; the fallback branches remain (task 344); no new planner/fallback/tunable/JSON/GA key and
+//   plan/stand/resolvedStand/sticky/collected in sync.
+// Invariants: the 344 full R1 gate rows (2-bot/place, 8-bot, 16-bot, cover/room/elevator), alt=0, the
+//   fallback branches are deleted; the 345 beginUnlock current-side caller keeps the named-only chooseStand; no
+//   new planner/fallback/tunable/JSON/GA key and
 //   no service -> brain runtime import; `Running`/`Walk`/`UseState`/`TickStatus` are owned by
 //   `nav/types.ts`.
 import type { BotSession } from "../connection.js";
@@ -25,19 +29,14 @@ import { moveIntent } from "../../../../src/shared/look.js";
 import { pickupBoxSource, capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
 import type { createNavCache } from "../../../../src/shared/nav/legs.js";
 import {
-  approachStalled,
   createDoorThread,
   createWalker,
   landingStand,
   shutNearStand,
   standFree,
   cabCentre,
-  doneClaimKey,
-  nearestFreeCell,
   otherPawns,
   pickupTaken,
-  pursuitStalled,
-  queueGate,
   rideExitTarget,
   type LowLevelState,
 } from "./move.js";
@@ -68,7 +67,6 @@ export type NavState = LowLevelState & {
   stand?: Stand;
   resolvedStand?: NavStand;
   standYawSet?: boolean;
-  doorClaim?: string;
   operatorId?: number;
   sticky?: string;
   collected?: Set<string>;
@@ -138,20 +136,9 @@ export function createNavigator(state: NavState): Navigator {
   const navCtx = createLowLevelNav(state);
 
   const beginGoTo = (place: string, pose: Pose): Running | undefined => {
-    const firstWalk = navCtx.walkPlace(place, pose);
-    if (!firstWalk) return undefined;
-    let walked: Walk = firstWalk;
-    let phase: "walk" | "use" = "walk";
-    let use: UseState | undefined;
-    let follow = navCtx.followFor(walked);
-    // 314: the walk stall — a plain goTo had no recovery, so a wall corner made the
-    // GOAP re-plan the same route (313-arm/312-cover: 0/7 staged, seats on the hall
-    // corners). Same path/net window as the door approach, then a de-wedge / re-plan.
-    const WALK_STALL_MS = 6_000;
-    const walkSamples: Array<{ x: number; z: number; at: number }> = [];
-    let walkReroutes = 0;
-    let dewedge: { x: number; z: number } | undefined;
-    let dewedgeTicks = 0;
+    const walked = navCtx.walkPlace(place, pose);
+    if (!walked) return undefined;
+    const follow = navCtx.followFor(walked);
     // 315: bot-bot contact arbitration. Two seats converging on one door both
     // pushed, oscillated and `stuck` (the operator's replan hypothesis). The higher
     // id yields for ~0.4 s (a rule both pawns can compute), the lower proceeds.
@@ -170,30 +157,17 @@ export function createNavigator(state: NavState): Navigator {
     let thread = walked.thread ? navCtx.threadFor(walked.thread) : undefined;
     let threadEntered = false;
     let threadTicks = 0;
-    // 297: a press that never opens the door (no door frame) used to fail the
-    // step after one 1 s window. Re-send the use once before giving up; the
-    // retry is logged so a genuinely stuck door stays visible.
-    let pressTries = 0;
-    const releaseDoor = (): void => {
-      if (!state.doorClaim) return;
-      log(`door claim=${state.doorClaim} owner=${session.world.self()?.id ?? "?"} event=released`);
-      session.claims.release(state.doorClaim);
-      state.doorClaim = undefined;
-    };
     return {
       id: `goTo:${place}`,
       kind: "goTo",
       arg: place,
-      moving: phase === "walk",
+      moving: true,
       started: clock(),
       onDone() {
         state.sticky = undefined;
       },
       tick(current, nowTick, now) {
-        if (phase === "walk" && !walked.doorId && navCtx.here() === place) {
-          releaseDoor();
-          return "done";
-        }
+        if (navCtx.here() === place) return "done";
         if (blockBackoffUntil !== 0) {
           if (now < blockBackoffUntil) {
             send({ ...moveIntent(blockAway, 1, 0), yaw: blockAway });
@@ -201,14 +175,7 @@ export function createNavigator(state: NavState): Navigator {
           }
           blockBackoffUntil = 0;
         }
-        if (dewedge !== undefined && dewedgeTicks > 0) {
-          dewedgeTicks -= 1;
-          const yawD = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
-          send({ ...moveIntent(yawD, 1, 0), yaw: yawD });
-          if (Math.hypot(dewedge.x - current.x, dewedge.z - current.z) < 0.4) dewedge = undefined;
-          return "running";
-        }
-        if (phase === "walk" && thread === undefined && dewedge === undefined) {
+        if (thread === undefined) {
           if (lastX === 0 && lastZ === 0) { lastX = current.x; lastZ = current.z; lastMoveAt = now; }
           if (Math.hypot(current.x - lastX, current.z - lastZ) > 0.5) {
             lastX = current.x;
@@ -253,41 +220,6 @@ export function createNavigator(state: NavState): Navigator {
               holdStartedAt = 0;
             }
           }
-          walkSamples.push({ x: current.x, z: current.z, at: now });
-          while (walkSamples.length > 2 && now - walkSamples[0]!.at > 7_000) walkSamples.shift();
-          if (walkReroutes < 3 && pursuitStalled(walkSamples, now, WALK_STALL_MS, 3, 0.5)) {
-            walkReroutes += 1;
-            walkSamples.length = 0;
-            const g = walked.grid;
-            const cell = nearestFreeCell(g, current.x, current.z, 1.5, current.y);
-            log(`WALK noprogress at=${current.x.toFixed(2)},${current.z.toFixed(2)} reroute=${cell ? "dewedge" : "replan"}`);
-            if (cell) {
-              dewedge = { x: cell.x, z: cell.z };
-              dewedgeTicks = 15;
-              return "running";
-            }
-            const rewalked = navCtx.walkPlace(place, current);
-            if (rewalked) {
-              walked = rewalked;
-              follow = navCtx.followFor(rewalked);
-              thread = rewalked.thread ? navCtx.threadFor(rewalked.thread) : undefined;
-            }
-            return "running";
-          }
-        }
-        if (phase === "use" && walked.doorId && use) {
-          this.moving = false;
-          if (!use.sent) log(`DOOROPEN id=${walked.doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} reason=claim ms=0`);
-          const status = navCtx.useDoor(walked.doorId, use, current, now, false);
-          // One retry only: the fork's `pressTries < 2` allowed two, contradicting
-          // its own "re-send the use once" comment and the task's bound.
-          if (status === "failed" && pressTries < 1) {
-            pressTries += 1;
-            log(`PRESS retry door=${walked.doorId} try=${pressTries}`);
-            use = { started: now, sent: false, second: false, secondAt: 0 };
-            return "running";
-          }
-          return status;
         }
         if (thread !== undefined) {
           const t = thread.tick({ x: current.x, z: current.z });
@@ -332,16 +264,7 @@ export function createNavigator(state: NavState): Navigator {
           return "stuck";
         }
         if (step.status === "arrived") {
-          if (walked.doorId) {
-            phase = "use";
-            this.moving = false;
-            use = { started: now, sent: false, second: false, secondAt: 0 };
-            return "running";
-          }
-          if (navCtx.here() === place) {
-            releaseDoor();
-            return "done";
-          }
+          if (navCtx.here() === place) return "done";
           return "failed";
         }
         return "running";
@@ -612,7 +535,8 @@ export function createNavigator(state: NavState): Navigator {
 
   const beginDoor = (arg: string, pose: Pose): Running | undefined => {
     // `goToDoor:<door>:<place>` names the side; the door is the part before it.
-    // 213: the named place is the stand side — never the nearest/current side.
+    // 344: the rank chain and the stand fallbacks are gone — the named side
+    // only; a failure is the typed step result the brain's one retry/planner sees.
     const cut = arg.indexOf(":");
     const baseId = cut < 0 ? arg : arg.slice(0, cut);
     // 307: the step may name the door-SET base (`…-22`); the crossings and the
@@ -621,194 +545,11 @@ export function createNavigator(state: NavState): Navigator {
       ? baseId
       : session.world.doorBody(`${baseId}-0`) !== undefined ? `${baseId}-0` : baseId;
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
-    let stand = navCtx.standFor(doorId, named, pose);
+    const stand = navCtx.standFor(doorId, named, pose);
     if (!stand) return undefined;
-    // 269: a shut leaf must be pressed from the pawn's side. The plan can name the
-    // far side (the -0-7 step names the hall while the pawn is outside); the walk
-    // to that stand then has to cross the shut leaf (path=no-portal) and wedges.
-    {
-      const graph0 = session.world.sceneGraph();
-      const row0 = session.world.door(doorId);
-      const self0 = session.world.self();
-      const herePlace = self0 ? session.world.placeOf(self0)?.id : undefined;
-      const standPlace = graph0 ? placeAt(graph0, stand.x, stand.y, stand.z).id : undefined;
-      if (row0 && !row0.open && graph0 && herePlace !== undefined && standPlace !== undefined && standPlace !== herePlace) {
-        const near = navCtx.standFor(doorId, herePlace, pose);
-        const nearPlace = near ? placeAt(graph0, near.x, near.y, near.z).id : undefined;
-        const nearStand = navCtx.shutNearStand(!row0.open, herePlace, standPlace, near, nearPlace);
-        if (nearStand) {
-          log(`STAND door=${doorId} at=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} place=${herePlace} why=shut-near-side`);
-          stand = nearStand;
-        }
-      }
-    }
-    // 287: the approach stand must be capsule-clear at the walk margin. The
-    // b1-5 default stand is not (the 285 253-stuck loop), so fall to the landing
-    // stand; the STAND line names both points and the result.
-    const standClearAt = (p: { x: number; y: number; z: number }): boolean =>
-      navCtx.standFree(session, p.x, p.z, p.y, D.movement.walkClearanceM);
-    let standClear = standClearAt(stand);
-    let standWhy = "-";
-    const graph287 = session.world.sceneGraph();
-    if (!standClear && graph287) {
-      const landing = navCtx.landingStand(session, doorId, placeAt(graph287, stand.x, stand.y, stand.z).id);
-      if (landing) {
-        stand = landing;
-        standClear = standClearAt(stand);
-        standWhy = "landing";
-      }
-    }
-    // 218: the leader takes the near stand; the followers wait 2 m behind it so
-    // they cannot crowd the doorway and stall the leader.
-    const self0 = session.world.self();
-    const team0 = self0 ? session.world.teamOf(self0.id) : undefined;
-    const ids0 = team0 !== undefined
-      ? [...session.world.playerIds()].filter((id) => session.world.teamOf(id) === team0 && id !== state.operatorId).sort((a, b) => a - b)
-      : [];
-    const rank0 = self0 ? ids0.indexOf(self0.id) : -1;
-    let queue = stand;
-    let nearStand = stand;
-    if (rank0 > 0) {
-      const body0 = session.world.doorBody(doorId);
-      if (body0) {
-        const dx = stand.x - body0.position[0];
-        const dz = stand.z - body0.position[2];
-        const len = Math.hypot(dx, dz) || 1;
-        const dist = D.movement.teamQueueM * rank0;
-        const nx = dx / len;
-        const nz = dz / len;
-        // 222: the queue is behind the door (normal); the follower's own near
-        // offset is sideways (tangent) so it never walks back to the leader's stand.
-        queue = { x: stand.x + nx * dist, y: stand.y, z: stand.z + nz * dist };
-        nearStand = { x: stand.x - nz * dist, y: stand.y, z: stand.z + nx * dist };
-      }
-    }
-    const graph = session.world.sceneGraph();
-    const standPlace = graph ? placeAt(graph, stand.x, stand.y, stand.z).id : "?";
-    const self = session.world.self();
-    const here = self ? session.world.placeOf(self)?.id : undefined;
-    const team = self ? session.world.teamOf(self.id) : undefined;
-    const teamIds = team !== undefined
-      ? [...session.world.playerIds()]
-          .filter((id) => session.world.teamOf(id) === team && id !== state.operatorId)
-          .sort((a, b) => a - b)
-      : [];
-    const rank = self ? teamIds.indexOf(self.id) : -1;
-    const leaderId = teamIds[0];
-    const isLeader = self !== undefined && self.id === leaderId;
-    const claimKey = `door:${team ?? "-"}:${doorId}`;
-    // 287: the crossing's release marker. The seat that crosses acquires
-    // `door:<team>:<door>:done:<rank>`; the next rank reads it. Unlike the 285
-    // position check it survives a step re-creation and a late follower.
-    const doneKey = (r: number): string => doneClaimKey(team, doorId, r);
-    const stepStarted = clock();
-    /** 246 instrumentation: the door step lifecycle, with the failure branch named. */
-    const doorStep = (phase: "start" | "done" | "failed", why: string, at?: Pose): void => {
-      const s1 = session.world.self();
-      const pl = s1 ? session.world.placeOf(s1)?.id ?? "?" : "?";
-      log(`DOORSTEP seat=${s1?.id ?? "?"} rank=${rank} door=${doorId} named=${named ?? "-"} side=${here !== undefined && standPlace === here ? "near" : "far"} phase=${phase} why=${why} at=${at ? `${at.x.toFixed(2)},${at.z.toFixed(2)}` : "-"} place=${pl} dt=${((clock() - stepStarted) / 1000).toFixed(2)}`);
-    };
-    if (isLeader) session.claims.acquire(claimKey, D.team.doorClaimTtlMs);
-    let owned = false;
-    let ownedLogged = false;
-    // 245: rank-chain the claim. A follower only contends for the door once the
-    // previous rank's pawn has owned and released it; without this the step that
-    // happens to be created first owns the first-come claim and the queue
-    // inverts. `queueGate` keeps the report's two 12 s timeout branches.
-    let prevSeen = false;
-    let gateWait = 0;
-    // 259: latch the 12 s timeout line; run 29 logged it every tick.
-    let timeoutLogged = false;
-    // 287: the claim release is logged once per seat.
-    let releaseLogged = false;
-    // 325b: a queue-mate in the capsule is a hold, not a path failure. Bounded
-    // by `queueHoldMs` so a genuinely blocked queue still fails and replans.
-    let contactHoldAt = 0;
-    let contactHoldLogged = false;
-    // 325b: the previous rank still owns the stand; step up only once it has left
-    // (bounded by `queueHoldMs`).
-    let standWaitAt = 0;
-    let standHoldLogged = false;
-    const prevId = rank > 0 ? teamIds[rank - 1] : undefined;
-    const releaseClaim = (): void => {
-      if (state.doorClaim !== claimKey) return;
-      log(`door claim=${claimKey} owner=${session.world.self()?.id ?? "?"} event=released reason=door-step-done`);
-      session.claims.release(claimKey);
-      state.doorClaim = undefined;
-    };
-    log(`STAND seat=${self?.id ?? "?"} door=${doorId} stand=${stand.x.toFixed(2)},${stand.z.toFixed(2)} near=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} clear=${standClear ? 1 : 0} why=${standWhy}`);
-    log(`door ${doorId} named=${named ?? "-"} stand=${standPlace} side=${here !== undefined && standPlace === here ? "near" : "far"} claim=${claimKey} lead=${leaderId ?? "-"} rank=${rank}`);
-    /** 245 instrumentation: the queue/step-up geometry, per seat, once per phase. */
-    const queueLine = (phase: string, at?: Pose): void => {
-      const body1 = session.world.doorBody(doorId);
-      const self1 = session.world.self();
-      const dx1 = stand.x - (body1?.position[0] ?? 0);
-      const dz1 = stand.z - (body1?.position[2] ?? 0);
-      const len1 = Math.hypot(dx1, dz1) || 1;
-      const dDoor = Math.hypot(stand.x - (body1?.position[0] ?? 0), stand.z - (body1?.position[2] ?? 0));
-      log(`QUEUE seat=${self1?.id ?? "?"} rank=${rank} phase=${phase} door=${body1 ? `${body1.position[0].toFixed(2)},${body1.position[2].toFixed(2)}` : "?"} n=${(dx1 / len1).toFixed(3)},${(dz1 / len1).toFixed(3)} stand=${stand.x.toFixed(2)},${stand.z.toFixed(2)} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} near=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} dDoor=${dDoor.toFixed(2)}${at ? ` at=${at.x.toFixed(2)},${at.z.toFixed(2)}` : ""}`);
-    };
-    /**
-     * 325b: the wait/queue walk must not turn a queue-mate in the capsule into a
-     * `stuck` (the outer avoid-retry leaves the queue and the seat churns on the
-     * walls). Hold in place for at most `queueHoldMs`, then let the caller fail.
-     * @post True when a teammate is within the contact radius and the hold has
-     *       budget left; sends a zero wish (the host holds the last input).
-     */
-    const holdOnContact = (current: Pose, now: number): boolean => {
-      const mate = otherPawns(session).some((pawn) => Math.hypot(pawn.x - current.x, pawn.z - current.z) < 1.2);
-      if (!mate) {
-        contactHoldAt = 0;
-        return false;
-      }
-      if (contactHoldAt === 0) contactHoldAt = now;
-      if (now - contactHoldAt >= D.movement.queueHoldMs) return false;
-      send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-      if (!contactHoldLogged) {
-        contactHoldLogged = true;
-        log(`QUEUE wait seat=${session.world.self()?.id ?? "?"} rank=${rank} at=${current.x.toFixed(2)},${current.z.toFixed(2)} hold=1`);
-      }
-      return true;
-    };
-    queueLine("create");
-    let walked = navCtx.walkPoint(pose, queue, new Set());
-    if (!walked) {
-      // 261: the rank-2/3 queue point can be unreachable (run 29/259: rank 3 in
-      // a building, rank 2 target-blocked); the 264 live proof is stand-first
-      // (the near stand only if the stand itself cannot plan).
-      walked = navCtx.walkPoint(pose, stand, new Set()) ?? navCtx.walkPoint(pose, nearStand, new Set());
-      if (walked) log(`STAND door=${doorId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} place=${standPlace} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} why=queue-unreachable`);
-    }
-    if (!walked) {
-      doorStep("failed", "walk");
-      return undefined;
-    }
-    doorStep("start", "create", pose);
-    // 269: if the pawn's own cell is blocked, the follower cannot leave it (the
-    // -0-7 stuck pose -22.25,27.28). A short host-resolved de-wedge moves it to
-    // the nearest free cell before the follower resumes.
-    let dewedge: { x: number; z: number } | undefined;
-    {
-      const g = walked.grid;
-      const i = Math.floor((pose.x - g.minX) / g.cell);
-      const j = Math.floor((pose.z - g.minZ) / g.cell);
-      const blocked = i < 0 || j < 0 || i >= g.w || j >= g.h || g.blocked[j * g.w + i] !== 0;
-      if (blocked) {
-        dewedge = nearestFreeCell(g, pose.x, pose.z, 1.5, pose.y);
-        log(`APPROACH door=${doorId} pose=${pose.x.toFixed(2)},${pose.z.toFixed(2)} startBlocked=1 dewedge=${dewedge ? `${dewedge.x.toFixed(2)},${dewedge.z.toFixed(2)}` : "none"}`);
-      }
-    }
-    let dewedgeTicks = dewedge ? 15 : 0;
-    let follow = navCtx.followFor(walked);
-    // 308: the approach's stall window. The walk to the queue/stand re-plans to the
-    // same corner every 200 ms and the seat slides on the hall wall for tens of
-    // seconds (307-match9: 46 s to stage; 4-20 collisions/seat). The queue/gate WAIT
-    // is not a stall — `waitingGate` suppresses the window there.
-    const STALL_WIN_MS = 6_000;
-    const stallSamples: Array<{ d: number; at: number }> = [];
-    let reroutes = 0;
-    let waitingGate = false;
-    let atQueue = rank0 > 0;
+    const walked = navCtx.walkPoint(pose, stand, new Set());
+    if (!walked) return undefined;
+    const follow = navCtx.followFor(walked);
     return {
       id: `goToDoor:${arg}`,
       kind: "goToDoor",
@@ -817,165 +558,14 @@ export function createNavigator(state: NavState): Navigator {
       started: clock(),
       onDone() {
         state.sticky = `door:${doorId}`;
-        // 287: record the crossing for the next rank (the TTL covers a slow walk).
-        session.claims.acquire(doneKey(rank), D.team.doneClaimTtlMs);
       },
-      tick(current, nowTick, now) {
-        waitingGate = false;
-        if (dewedge !== undefined && dewedgeTicks > 0) {
-          const dg = walked!.grid;
-          const di = Math.floor((current.x - dg.minX) / dg.cell);
-          const dj = Math.floor((current.z - dg.minZ) / dg.cell);
-          const stillBlocked = di < 0 || dj < 0 || di >= dg.w || dj >= dg.h || dg.blocked[dj * dg.w + di] !== 0;
-          if (!stillBlocked) {
-            dewedgeTicks = 0;
-          } else {
-            dewedgeTicks -= 1;
-            const yaw = Math.atan2(dewedge.x - current.x, dewedge.z - current.z);
-            send({ ...moveIntent(yaw, 1, 0), yaw });
-            return "running";
-          }
-        }
-        // 308: the approach stall — distance closure to the stand/queue point.
-        if (!waitingGate) {
-          const lastPoint = walked!.points[walked!.points.length - 1];
-          const tgt = lastPoint ? { x: lastPoint[0], z: lastPoint[2] } : stand;
-          const dNow = Math.hypot(current.x - tgt.x, current.z - tgt.z);
-          stallSamples.push({ d: dNow, at: now });
-          while (stallSamples.length > 2 && now - stallSamples[0]!.at > STALL_WIN_MS) stallSamples.shift();
-          const firstS = stallSamples[0]!;
-          if (reroutes < 3 && dNow > 1 && now - firstS.at >= STALL_WIN_MS && approachStalled(stallSamples, now, STALL_WIN_MS, 0.5)) {
-            reroutes += 1;
-            stallSamples.length = 0;
-            const target = reroutes % 2 === 1 ? nearStand : stand;
-            const rewalked = navCtx.walkPoint(current, target, new Set());
-            log(`door noprogress at=${current.x.toFixed(2)},${current.z.toFixed(2)} d=${dNow.toFixed(2)} best=${Math.min(...[dNow]).toFixed(2)} win=${(STALL_WIN_MS / 1000).toFixed(1)}`);
-            if (rewalked) {
-              walked = rewalked;
-              follow = navCtx.followFor(rewalked);
-              log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=${reroutes % 2 === 1 ? "side" : "waypoint"}`);
-            } else {
-              log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=no-plan`);
-            }
-          }
-        }
+      tick(current, nowTick) {
         const self = session.world.self();
-        if (!owned) {
-          const row0 = session.world.claims().get(claimKey);
-          const gate = queueGate(rank, prevId, row0?.owner, prevSeen, gateWait, now, D.movement.queueHoldMs);
-          prevSeen = gate.prevSeen;
-          gateWait = gate.gateWait;
-          // 287: the release is the previous rank's done CLAIM (host table). It
-          // survives a step re-creation and a follower that starts late; the hold
-          // clock still only names the hold.
-          const prevDone = rank > 0 ? session.world.claims().get(doneKey(rank - 1)) !== undefined : false;
-          if (prevDone && !gate.pass && !releaseLogged) {
-            releaseLogged = true;
-            const rel = session.world.self();
-            log(`QUEUE release seat=${rel?.id ?? "?"} rank=${rank} via=claim key=${doneKey(rank - 1)}`);
-          }
-          if (gate.timeout !== undefined && !timeoutLogged && !prevDone) {
-            timeoutLogged = true;
-            const hold = session.world.self();
-            log(`QUEUE hold seat=${hold?.id ?? "?"} rank=${rank} at=${hold ? `${hold.x.toFixed(1)},${hold.z.toFixed(1)}` : "?"} reason=${gate.timeout}`);
-          }
-          if (!gate.pass && !prevDone) {
-            waitingGate = true;
-            const stepGate = follow.step(current, otherPawns(session), nowTick);
-            send(stepGate.input);
-            if (stepGate.status === "stuck") {
-              if (holdOnContact(current, now)) return "running";
-              releaseClaim();
-              return "stuck";
-            }
-            return "running";
-          }
-          const row = row0;
-          // 227: the leader retries too. The host table is first-come
-          // (`claims.ts` ignores a claim while another pawn owns the key); a
-          // follower whose beginDoor ran first can hold the door, and the old
-          // `!isLeader` guard left the leader waiting on its own follower's
-          // whole mission. 225: seat 1 (leader) stalled 160 s at the hall door
-          // and only the `stuck` recovery at 162.5 s freed it.
-          if (row === undefined) session.claims.acquire(claimKey, D.team.doorClaimTtlMs);
-          owned = self !== undefined && session.world.claims().get(claimKey)?.owner === self.id;
-          if (owned && !ownedLogged) {
-            ownedLogged = true;
-            log(`door claim=${claimKey} owner=${self?.id ?? "?"} rank=${rank} event=acquired`);
-          }
-          if (!owned) {
-            const step = follow.step(current, otherPawns(session), nowTick);
-            send(step.input);
-            if (step.status === "stuck") {
-              if (holdOnContact(current, now)) return "running";
-              releaseClaim();
-              return "stuck";
-            }
-            // 216/217: the gate holds at the near side until the leader passes and
-            // releases; then the next follower owns and the step completes.
-            return "running";
-          }
-          state.doorClaim = claimKey;
-        }
-        if (atQueue && rank0 > 0 && (self === undefined || Math.hypot(self.x - queue.x, self.z - queue.z) > D.movement.queueArrivalM)) {
-          const stepQueue = follow.step(current, otherPawns(session), nowTick);
-          send(stepQueue.input);
-          if (stepQueue.status === "stuck") {
-            if (holdOnContact(current, now)) return "running";
-            releaseClaim();
-            return "stuck";
-          }
-          return "running";
-        }
-        if (atQueue && rank0 > 0) {
-          // 325b: do not step onto the stand while the previous rank is still on
-          // it. The 325-pin run's lead pressed from the stand while rank 1
-          // stepped up into it (16 s to walk 3 m, `WALK contact other=14` on the
-          // lead) and the lead gave up `no-plan:unknown`.
-          // `otherPawns` is a follow probe (x/z/radius only) — the id lookup needs
-          // the world rows, or `prevNear` is silently always false (325-queue: rank
-          // 1 stepped onto the lead's stand and the lead then stuck at the door).
-          const prevPawn = prevId === undefined ? undefined : session.world.others().find((pawn) => pawn.id === prevId);
-          const prevNear = prevPawn !== undefined && Math.hypot(prevPawn.x - stand.x, prevPawn.z - stand.z) <= D.movement.teamQueueM;
-          if (prevNear) {
-            if (standWaitAt === 0) standWaitAt = now;
-            if (now - standWaitAt < D.movement.queueHoldMs) {
-              send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-              if (!standHoldLogged) {
-                standHoldLogged = true;
-                log(`QUEUE stand-wait seat=${session.world.self()?.id ?? "?"} rank=${rank} prev=${prevId} at=${current.x.toFixed(2)},${current.z.toFixed(2)}`);
-              }
-              return "running";
-            }
-          } else {
-            standWaitAt = 0;
-          }
-          // 245: step up along the door normal to the stand itself. The tangent
-          // offset fanned the line sideways (rank 2 landed in the hall wall) and
-          // let a follower finish beside the leader instead of behind it.
-          queueLine("stepup", current);
-          const near = navCtx.walkPoint(current, stand, new Set());
-          if (!near) {
-            doorStep("failed", "step-up", current);
-            return "failed";
-          }
-          follow = navCtx.followFor(near);
-          atQueue = false;
-          return "running";
-        }
-        if (self && Math.hypot(self.x - stand.x, self.z - stand.z) <= 0.3) {
-          releaseClaim();
-          doorStep("done", "-", current);
-          return "done";
-        }
+        if (self && Math.hypot(self.x - stand.x, self.z - stand.z) <= 0.3) return "done";
         const step = follow.step(current, otherPawns(session), nowTick);
         send(step.input);
         if (step.status === "stuck") return "stuck";
-        if (step.status === "arrived") {
-          releaseClaim();
-          doorStep("done", "-", current);
-          return "done";
-        }
+        if (step.status === "arrived") return "done";
         return "running";
       },
     };
@@ -984,7 +574,10 @@ export function createNavigator(state: NavState): Navigator {
   const beginUnlock = (doorId: string, pose: Pose): Running | undefined => {
     const body = session.world.doorBody(doorId);
     if (!body) return undefined;
-    const stand = navCtx.standFor(doorId, undefined, pose);
+    // 345: the named-only 344 standFor needs the bot's current side; the 344
+    // fallback deletion left this caller passing undefined, so the unlock faced
+    // the door body centre instead of the approach stand.
+    const stand = navCtx.standFor(doorId, navCtx.here(), pose);
     const face = stand ?? { x: body.position[0], y: pose.y, z: body.position[2] };
     const use: UseState = { started: clock(), sent: false, second: false, secondAt: 0 };
     let armed = false;

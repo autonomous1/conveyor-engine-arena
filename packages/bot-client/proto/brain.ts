@@ -3,7 +3,7 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/doorClaim/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the `returnFire` binder and the beginDoor rank chain/fallbacks remain.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted.
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
@@ -19,9 +19,7 @@
 //   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
 //   action set and `max(estimate, combatHeuristic)`; a goal whose first step
 //   failed twice is demoted for the next plan;
-//   a follower defers to the previous rank via the host claim table (the 12 s
-//   clock only names the hold — a follower never crosses out of rank); the step-up
-//   walks the door normal to the stand; a failed
+//   a failed
 //   signature gives up after two; a finished crossing is not reversed within
 //   10 s; the direct-steering attack paths slide along a wall (cornered →
 //   straight → hold); every non-moving attack branch sends a zero wish (the
@@ -30,27 +28,20 @@
 //   door (the pinned `teamDoorId`, matched to its hall); the forced march step
 //   is built from the same pin in the same invocation (door + the pawn's own
 //   place, far side = the plan's destination; no far-side door → no step); a
-//   queue-mate in the capsule holds (bounded by `queueHoldMs`) instead of
-//   failing; a follower steps up only after the previous rank leaves the stand;
-//   a plain walk watchdogs 10 s and re-routes once per stall; the walk leg grid is
+//   plain walk watchdogs 10 s; the walk leg grid is
 //   0.1 on a door route and 0.25 otherwise;
-//   the crossing guard arms on the far-side place change, not the near-stand
-//   door-step done; a pickup replan is held during a door/outside step; the
-//   queue timeout logs once; a door whose stand is past a short landing uses a
-//   capsule-free landing stand; a one-door route within 3 m of the near endpoint
-//   crosses directly to the landing at 0.1; an unreachable queue point falls
-//   back to the stand, then the near stand; a door thread enters within 1.5 m
+//   the crossing guard arms on the far-side place change; a pickup replan is held
+//   during a door/outside step; a door thread enters within 1.5 m
 //   of the wall plane and exits 0.25 m past it with a 0.4 m centerline
 //   lookahead, a 0.27 scale and no side probes/slide/avoid; a 20-tick stall
 //   backs off 0.5 m and re-threads at most 3 times; the passage half-width is
-//   the exact wall gap minus the 5 mm inset; a shut door's stand is on the
-//   pawn's side; a blocked start cell is de-wedged to the nearest free cell
-//   before the follower resumes;
+//   the exact wall gap minus the 5 mm inset; a blocked start cell is de-wedged
+//   to the nearest free cell before the follower resumes;
 //   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
 //   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
 //   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
 //   0.25 m (the portal crosses the door);
-//   the walk clearance, the queue hold/arrival, the probes, the claim TTLs and the
+//   the walk clearance, the probes, the claim TTLs and the
 //   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
 //   local literal; every plan/replan/safety/deadline decision reads the injected
 //   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
@@ -58,10 +49,8 @@
 //   the attack's no-fire set is the self and the operator — a friend is kept out by
 //   the enemies set/corridor, not this backstop (test: the_305_no_fire_set_is_the_self_and_the_operator);
 //   a pursue that slides 6 s under 0.5 net/path aborts as no-progress
-//   (test: pursuitStalled_fires_on_a_corner_slide); the door approach re-routes
-//   (the stand side, then the near stand) after a 6 s stall whose distance stops
-//   closing (test: approachStalled_fires_when_the_distance_stops_closing), and a
-//   door-set id resolves to its leaf when the base has no body;
+//   (test: pursuitStalled_fires_on_a_corner_slide); a door-set id resolves to its
+//   leaf when the base has no body;
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
@@ -93,24 +82,17 @@ import {
   THREAD_EXIT_M,
   THREAD_MAX_RETHREAD,
   THREAD_MIN_HALF,
-  approachStalled,
   bakedRegions,
   createDoorThread,
-  doneClaimKey,
   doorGate,
   doorThreadGeometry,
   gridFor,
-  landingStand,
-  nearestFreeCell,
   navView,
   otherPawns,
   pickupTaken,
   placeY,
   portalGap,
   pursuitStalled,
-  queueGate,
-  shutNearStand,
-  standFree,
   triple,
   walkCell,
 } from "./nav/move.js";
@@ -1544,7 +1526,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let teamStepSkipped = false;
   let plan: Plan | undefined;
   let exec: Running | undefined;
-  let doorClaim: string | undefined;
   /** Stops the `returnFire` executor's background `runAttack` on a replan. */
   let stopAttack: (() => void) | undefined;
   let pending = "";
@@ -1816,8 +1797,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     get stand() { return stand; },
     get resolvedStand() { return resolvedStand; },
     get standYawSet() { return standYawSet; },
-    get doorClaim() { return doorClaim; },
-    set doorClaim(value) { doorClaim = value; },
     get sticky() { return sticky; },
     set sticky(value) { sticky = value; },
     collected,
@@ -2059,13 +2038,13 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // the bot exits and re-enters the hall (the 15:31 loop).
     // 327: the CrossPortal macro owns the whole traversal; a door/safety/threat
     // tick must never replace it (the token's release-on-clear is the only exit).
-    if (reason === "door" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
+    if (reason === "door" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
     // 220: the 5 s safety tick must not re-plan a gated follower out of its queue
     // slot; the gate completes on the leader's hand-off, not on a safety tick.
     if (reason === "safety" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
     // 221: the 1.5 s threat tick must not restart the leader's door press/cross;
     // it re-issued DOOROPEN every second and the door never completed (goap-tasks-15).
-    if (reason === "threat" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal" || (exec?.kind === "goTo" && doorClaim !== undefined))) reason = "";
+    if (reason === "threat" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
     // 259: a teammate's pickup change must not abandon an active door/outside
     // step (run 29: `replan pickup` replaced `goTo:outside` mid-crossing).
     if (reason === "pickup" && pickupHeld(exec)) {
@@ -2328,11 +2307,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   }
   } finally {
     exec?.onAbort?.();
-    if (doorClaim) {
-      log(`door claim=${doorClaim} owner=${session.world.self()?.id ?? "?"} event=released reason=mission-end`);
-      session.claims.release(doorClaim);
-      doorClaim = undefined;
-    }
   }
   return 3;
 

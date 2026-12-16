@@ -1,7 +1,7 @@
 // ARCHITECTURE: The R1c-2a low-level movement helpers: the walk/stand/thread constants, the moved geometry and pure guard/pursuit/pickup/elevator helpers, and `createWalker`.
 // Wiring: `service.ts` wraps `createWalker` in `LowLevelNav` and calls the guards from the target machines; `navigate.ts` imports the seam helpers; `brain.ts` imports the attack/loop helpers and re-exports the test surface.
 // Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed state/portals; no walk is started here.
-// Invariants: the 337 2-bot/place/8-bot/16-bot rows and the 327/328/267 constants are unchanged; no new planner, fallback, tunable or JSON/GA key.
+// Invariants: the 344 full R1 gate rows are the measured baseline; the 327/328/267 constants remain; the 344 fallback deletion removed the chooseStand fallback and the walkToPlace special cases; no new planner, fallback, tunable or JSON/GA key.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { createFollower, doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
@@ -674,51 +674,12 @@ export function createWalker(state: LowLevelState) {
     const route = planRoute(graph, pose, place, gate);
     if (!route.ok) return undefined;
     if (route.steps.length > 0 && route.steps.every((step) => step.portal.kind === "elevator")) return undefined;
-    const cut = route.steps.findIndex((step) => step.portal.kind === "door" && gate(step.portal) === "closed-unlocked");
-    if (cut >= 0) {
-      const step = route.steps[cut]!;
-      const doorId = step.portal.door ?? step.portal.id;
-      const stand = chooseStand(doorId, step.from, pose);
-      if (!stand) return undefined;
-      const walked = walkToPoint(pose, stand, new Set());
-      if (!walked) return undefined;
-      return { ...walked, doorId };
-    }
     if (route.steps.length === 0) {
       if (here() === place) {
         const points: Triple[] = [[pose.x, pose.y, pose.z]];
         return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
       }
       return undefined;
-    }
-    // 261: the s1 stairwell door's default inward stand is on the first step and
-    // the leg path climbs to the portal at.a then back. From the near stand,
-    // cross the leaf directly to a landing stand instead.
-    const only = route.steps.length === 1 ? route.steps[0] : undefined;
-    if (only !== undefined && only.portal.kind === "door" && only.to === place && here() === only.from) {
-      const portal = only.portal;
-      const near = portal.a === here() ? portal.at.a : portal.at.b;
-      const farPlace = portal.a === here() ? portal.b : portal.a;
-      if (farPlace === place && Math.hypot(pose.x - near[0], pose.z - near[2]) <= 3) {
-        const landing = landingStand(session, portal.door ?? portal.id, place);
-        if (landing) {
-          log(`STAND door=${portal.door ?? portal.id} at=${near[0].toFixed(2)},${near[2].toFixed(2)} place=${place} stand=${landing.x.toFixed(2)},${landing.z.toFixed(2)} why=landing`);
-          const direct: Triple[] = [[pose.x, pose.y, pose.z], [near[0], near[1], near[2]], [landing.x, landing.y, landing.z]];
-          const body = session.world.doorBody(portal.door ?? portal.id);
-          const thread = body
-            ? doorThreadGeometry({
-                doorId: portal.door ?? portal.id,
-                atA: portal.at.a,
-                atB: portal.at.b,
-                wall: { x: body.position[0], z: body.position[2] },
-                gap: portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }, log),
-                radius: session.world.pawnRadius,
-                from: { x: pose.x, z: pose.z },
-              })
-            : undefined;
-          return { points: direct, grid: gridFor(session, graph, direct, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL), passages: [], ...(thread ? { thread } : {}) };
-        }
-      }
     }
     const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
@@ -873,37 +834,17 @@ export function createWalker(state: LowLevelState) {
   ): { x: number; y: number; z: number } | undefined => {
     const body = session.world.doorBody(doorId);
     const graph = session.world.sceneGraph();
-    if (!body || !graph) return undefined;
-    let namedBest: { x: number; y: number; z: number } | undefined;
-    let namedScore = Infinity;
-    let fallback: { x: number; y: number; z: number } | undefined;
-    let fallbackScore = Infinity;
-    const around = otherPawns(session);
+    if (!body || !graph || want === undefined) return undefined;
     for (const side of ["in", "out"] as const) {
       const stand = doorStand(body, side);
       const place = placeAt(graph, stand.x, stand.y, stand.z).id;
+      if (place !== want) continue;
       const route = planRoute(graph, pose, place, gate);
-      if (!route.ok) continue;
-      if (route.steps.some((step) => step.portal.kind === "door" && gate(step.portal) !== "open")) continue;
-      // 217: a pawn standing on the stand is a blocked door; prefer the free side.
-      const nearest = around.reduce(
-        (best, pawn) => Math.min(best, Math.hypot(stand.x - pawn.x, stand.z - pawn.z) - (pawn.radius ?? 0.35)),
-        Infinity,
-      );
-      const blocked = nearest < 0.9 ? 8 : 0;
-      const score = route.cost + Math.hypot(stand.x - pose.x, stand.z - pose.z) + blocked;
-      if (want !== undefined && place === want) {
-        // The named side wins even when the other side is nearer (213).
-        if (score < namedScore) {
-          namedScore = score;
-          namedBest = { x: stand.x, y: stand.y, z: stand.z };
-        }
-      } else if (score < fallbackScore) {
-        fallbackScore = score;
-        fallback = { x: stand.x, y: stand.y, z: stand.z };
-      }
+      if (!route.ok) return undefined;
+      if (route.steps.some((step) => step.portal.kind === "door" && gate(step.portal) !== "open")) return undefined;
+      return { x: stand.x, y: stand.y, z: stand.z };
     }
-    return namedBest ?? fallback;
+    return undefined;
   };
 
   function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
