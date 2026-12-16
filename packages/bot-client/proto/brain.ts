@@ -71,20 +71,66 @@ import { buildWorldState, STAND, type WorldSnapshot } from "../../../src/shared/
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { EYE_HEIGHT, INPUT_HZ, moveIntent } from "../../../src/shared/look.js";
 import { MOVE_SPEED, type FloorBox } from "../../../src/shared/movements.js";
-import { createFollower, doorPassage, doorStand, wishTo, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../src/shared/nav/follow.js";
+import { createFollower, doorStand, wishTo, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../src/shared/nav/follow.js";
 import { buildGrid, findLocalPath, navBoxes, specForPlace, type Grid } from "../../../src/shared/nav/grid.js";
-import { createNavCache, planLegs, type PlanLegsOptions } from "../../../src/shared/nav/legs.js";
+import { createNavCache } from "../../../src/shared/nav/legs.js";
 import { planPath } from "../../../src/shared/nav/path.js";
 import { resolveStand, type DoorView, type Stand } from "../../../src/shared/nav/stand.js";
-import type { BakedRegionsFile } from "../../../src/shared/nav/regions.js";
 import { planRoute, type Gate, type PortalPreference } from "../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../src/shared/pickups.js";
 import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src/shared/scene-graph.js";
 import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createMotionPredictor } from "./predict.js";
-import { navigateCrossPortal, pressDoor, type NavContext } from "./nav/navigate.js";
+import { navigateCrossPortal } from "./nav/navigate.js";
+import { createLowLevelNav, type LowLevelNav } from "./nav/service.js";
+import type { Running, TickStatus, Walk, UseState, DoorThreadGeometry, DoorThreadStep, Triple } from "./nav/types.js";
+import {
+  APPROACH_GRID_CELL,
+  WALK_GRID_CELL,
+  THREAD_LOOKAHEAD,
+  THREAD_SPEED_SCALE,
+  THREAD_ENTER_M,
+  THREAD_EXIT_M,
+  THREAD_MAX_RETHREAD,
+  THREAD_MIN_HALF,
+  bakedRegions,
+  createDoorThread,
+  doorGate,
+  doorThreadGeometry,
+  gridFor,
+  landingStand,
+  nearestFreeCell,
+  navView,
+  otherPawns,
+  placeY,
+  portalGap,
+  shutNearStand,
+  standFree,
+  triple,
+  walkCell,
+} from "./nav/move.js";
 import type { NavFailureReason } from "./nav/failures.js";
+export type { Running, TickStatus, Walk, UseState, DoorThreadGeometry, DoorThreadStep } from "./nav/types.js";
+export {
+  APPROACH_GRID_CELL,
+  WALK_GRID_CELL,
+  THREAD_LOOKAHEAD,
+  THREAD_SPEED_SCALE,
+  THREAD_ENTER_M,
+  THREAD_EXIT_M,
+  THREAD_MAX_RETHREAD,
+  THREAD_MIN_HALF,
+  createDoorThread,
+  doorThreadGeometry,
+  gridFor,
+  landingStand,
+  nearestFreeCell,
+  portalGap,
+  shutNearStand,
+  standFree,
+  walkCell,
+} from "./nav/move.js";
 import {
   DEFAULT_DOCTRINE,
   observeCombat,
@@ -102,23 +148,8 @@ import { nearestCover } from "../../../src/shared/bots/cover.js";
 
 const STEP_MS = 1000 / INPUT_HZ;
 /** A pawn this far above its place's base stands on a raised surface (a crate top). */
-const RAISED_EPS = 0.05;
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
-/**
- * The approach grid cell: the door stand/queue and the point walks. 0.1 m lands
- * a centre in the narrowest 0.147 m door strip.
- * @internal Exported for test/bot-grid-cell.test.ts.
- */
-export const APPROACH_GRID_CELL = 0.1;
-/**
- * The crossing walk-leg grid cell. 0.25 m is enough because an open door's free
- * strip is carried as a point passage, not as a grid cell.
- * @internal Exported for test/bot-grid-cell.test.ts.
- * @why The 251 POC measured p95 74 / max 261 ms at 0.1 on the long walks; 0.25
- *      measured p50 6 / p95 39 / max 83 ms (256).
- */
-export const WALK_GRID_CELL = 0.25;
 /**
  * Extra walk-grid radius on the attack's point walks (`planPursuit`/`planToPoint`).
  * @why 281: the resolved pose sits at `pawnRadius` (`dist 0.392–0.408`), so a
@@ -193,106 +224,14 @@ export function stuckOutcome(signature: string, previous: string, retries: numbe
   return retries + 1 >= 2 ? { action: "giveup", retries: retries + 1 } : { action: "avoid", retries: retries + 1 };
 }
 
-export type TickStatus = "running" | "done" | "failed" | "stuck";
 
-type Triple = [number, number, number];
 
-export type Running = {
-  id: string;
-  /** The binder that built it, and its raw argument: the executor's typed binding (177). */
-  kind: string;
-  arg: string;
-  moving: boolean;
-  started: number;
-  tick(pose: Pose, tick: number, now: number): TickStatus;
-  onDone?: () => void;
-  /** R1: the crossing's token is released when the brain's goal completes. */
-  onGoal?: () => void;
-  /** R1: the crossing's token is released when the mission aborts/times out. */
-  onAbort?: () => void;
-  /** R1: the typed failure the seam reported (the log line is emitted by the seam). */
-  failure?: NavFailureReason;
-};
 
 /** One plan-step kind to its binder. `arg` is everything after the first `:`. */
 type StepBinder = (id: string, arg: string, pose: Pose) => Running | undefined;
 
-/**
- * 267: the clear wall gap at the portal line (the review's 1.070 vs the 1.073
- * portal width). Projects the wall boxes near the wall plane onto the portal's
- * lateral axis and takes the nearest pair on either side; min with the width.
- * @internal Exported for test/nav-passage.test.ts.
- * @post The exact gap when the two wall boxes give a plausible (> 0.3 m) pair,
- *       min with the portal width; otherwise the width and a `GAP fallback`
- *       line when a logger is supplied (a missed gap is a data note, not a
- *       silent pass).
- * @why 267's live portalGap returned the portal width; the exact physical gap is
- *      the input to the 5 mm-inset passage.
- * @invariant The gap is the wall gap, not the portal width
- *            (test: portalGap_returns_the_wall_gap_not_the_width).
- */
-export function portalGap(
-  aabbs: ReadonlyArray<{ minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }>,
-  portal: ScenePortal,
-  wall: { x: number; z: number },
-  log?: (line: string) => void,
-): number {
-  const ax = portal.at.a[0];
-  const az = portal.at.a[2];
-  const bx = portal.at.b[0];
-  const bz = portal.at.b[2];
-  const len = Math.hypot(bx - ax, bz - az);
-  if (!(len > 1e-6)) return portal.width;
-  const ux = (bx - ax) / len;
-  const uz = (bz - az) / len;
-  const nx = -uz;
-  const nz = ux;
-  let neg = -Infinity;
-  let pos = Infinity;
-  for (const box of aabbs) {
-    if ((box.maxY ?? 0) < 1.0) continue;
-    const dx = Math.max(box.minX - wall.x, 0, wall.x - box.maxX);
-    const dz = Math.max(box.minZ - wall.z, 0, wall.z - box.maxZ);
-    if (Math.hypot(dx, dz) > 2.5) continue;
-    let mn = Infinity;
-    let mx = -Infinity;
-    for (const [x, z] of [
-      [box.minX, box.minZ],
-      [box.maxX, box.minZ],
-      [box.minX, box.maxZ],
-      [box.maxX, box.maxZ],
-    ] as const) {
-      const n = (x - wall.x) * nx + (z - wall.z) * nz;
-      mn = Math.min(mn, n);
-      mx = Math.max(mx, n);
-    }
-    if (mx < -0.01) neg = Math.max(neg, mx);
-    else if (mn > 0.01) pos = Math.min(pos, mn);
-  }
-  const gap = pos - neg;
-  if (gap > 0.3 && Number.isFinite(gap)) return Math.min(gap, portal.width);
-  log?.(`GAP fallback portal=${portal.door ?? portal.id} width=${portal.width.toFixed(3)}`);
-  return portal.width;
-}
 
-export type Walk = {
-  points: Triple[];
-  grid: Grid;
-  doorId?: string;
-  /** 214: a shut door blocks the point route; the walk is to its near side. */
-  door?: { id: string; target: { x: number; y: number; z: number } };
-  /** 257: open door strips the follower may cross on this walk's 0.25 m grid. */
-  passages?: Passage[];
-  /** 267: the open door's threading corridor, if the walk crosses one. */
-  thread?: DoorThreadGeometry;
-};
 
-export type UseState = {
-  started: number;
-  sent: boolean;
-  second: boolean;
-  secondAt: number;
-};
 
 /**
  * The patrol leg policy (201), pure so the matrix can drive it.
@@ -718,19 +657,6 @@ export function crossingGuard(firstStep: string | undefined, lastDoorDone: DoorD
   return firstStep.startsWith(`goToDoor:${lastDoorDone.id}:`);
 }
 
-/**
- * The walk-leg grid cell for one route: a route with a door portal pays the
- * 0.1 m approach cell; a doorless long walk keeps 0.25.
- * @internal Exported for test/bot-brain-team.test.ts.
- * @post A door on the route → APPROACH_GRID_CELL; otherwise WALK_GRID_CELL.
- * @why 259: the rank-2 crossing steered into wall-27 at 0.25; the door route
- *      needs the finer cell, the doorless walk keeps the cheaper one.
- * @invariant The walk leg grid is 0.1 on a door route and 0.25 otherwise
- *            (test: walkCell_uses_the_approach_cell_on_a_door_route).
- */
-export function walkCell(route: { steps: ReadonlyArray<{ portal: { kind: string } }> }): number {
-  return route.steps.some((step) => step.portal.kind === "door") ? APPROACH_GRID_CELL : WALK_GRID_CELL;
-}
 
 /**
  * Is the active exec a door or outside step that a pickup replan must not
@@ -853,29 +779,6 @@ function teamCentroid(session: BotSession, operatorId?: number): { x: number; z:
   };
 }
 
-/**
- * Is the point capsule-clear of the static scene boxes?
- * @internal Exported for test/nav-stand.test.ts and test/bot-brain-team.test.ts.
- * @post True when no AABB overlaps the pawn capsule at (x, z, y); a box's
- *       missing y bounds use 0/pawnHeight; `clearance` widens the radius.
- * @invariant The s1 default stand is on a step
- *            (test: standFree_rejects_the_s1_step_point).
- * @why 287: the door approach checks the stand at `pawnRadius + walkClearanceM`,
- *      the landing fallback still at the bare radius.
- */
-export function standFree(session: BotSession, x: number, z: number, y: number, clearance = 0): boolean {
-  const radius = session.world.pawnRadius + clearance;
-  return !session.world.aabbs.some((box) =>
-    capsuleOverlapsAabb(x, y, z, radius, session.world.pawnHeight, {
-      minX: box.minX,
-      maxX: box.maxX,
-      minY: box.minY ?? 0,
-      maxY: box.maxY ?? session.world.pawnHeight,
-      minZ: box.minZ,
-      maxZ: box.maxZ,
-    }),
-  );
-}
 
 /**
  * The crossing's release marker: `<team's door claim>:done:<rank>`.
@@ -891,59 +794,7 @@ export function doneClaimKey(team: string | undefined, doorId: string, rank: num
   return `door:${team ?? "-"}:${doorId}:done:${rank}`;
 }
 
-/**
- * A capsule-free stand on `place`'s landing, stepping 0.2 m from the default
- * door stand toward the leaf until free.
- * @internal Exported for test/nav-stand.test.ts.
- * @post Undefined when the door/scene graph is missing or no side is on the
- *       place; otherwise a capsule-free point on the requested place.
- * @why 261: the s1 default inward stand sits on the first step; the landing is
- *      1.43 m deep and the direct crossing ends on it.
- * @invariant The s1 landing stand is capsule-free
- *            (test: landingStand_returns_a_free_s1_landing).
- */
-export function landingStand(session: BotSession, doorId: string, place: string): { x: number; y: number; z: number } | undefined {
-  const body = session.world.doorBody(doorId);
-  const graph = session.world.sceneGraph();
-  if (!body || !graph) return undefined;
-  for (const side of ["in", "out"] as const) {
-    const stand = doorStand(body, side);
-    if (placeAt(graph, stand.x, stand.y, stand.z).id !== place) continue;
-    const dx = body.position[0] - stand.x;
-    const dz = body.position[2] - stand.z;
-    const len = Math.hypot(dx, dz) || 1;
-    for (let t = 0; t <= len; t += 0.2) {
-      const x = stand.x + (dx / len) * t;
-      const z = stand.z + (dz / len) * t;
-      if (standFree(session, x, z, stand.y)) return { x, y: stand.y, z };
-    }
-  }
-  return undefined;
-}
 
-/**
- * The 269 shut-leaf stand override: a shut door whose named stand is on the far
- * side must be approached from the pawn's side.
- * @internal Exported for test/nav-stand.test.ts.
- * @post undefined (keep the named stand) unless the door is shut, both places
- *       are known and differ, and the re-chosen near stand is on the pawn's
- *       place; otherwise the pawn-side stand.
- * @why 269: the -0-7 step names the hall side while the pawn is outside; the
- *      walk to that stand is planLegs `no-portal` and wedges.
- * @invariant A shut door's stand is on the pawn's side
- *            (test: shutNearStand_picks_the_pawn_side_on_a_shut_door).
- */
-export function shutNearStand(
-  shut: boolean,
-  herePlace: string | undefined,
-  standPlace: string | undefined,
-  near: { x: number; y: number; z: number } | undefined,
-  nearPlace: string | undefined,
-): { x: number; y: number; z: number } | undefined {
-  if (!shut || herePlace === undefined || standPlace === undefined || standPlace === herePlace) return undefined;
-  if (near === undefined || nearPlace !== herePlace) return undefined;
-  return near;
-}
 
 function playerOnSegment(
   from: { x: number; y: number; z: number },
@@ -978,27 +829,6 @@ function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number;
   return boxes;
 }
 
-/**
- * The compiled door wins: a shut leaf gates its portal, locked beats closed.
- * 307: the portal's `door` is the door-SET base id (`…-22`, a locked row); the
- * crossing leaf is `…-22-0`. Reading only the base made every closed-door plan
- * refuse `door-locked` on an arena whose leaves are all unlocked (307-match7).
- */
-function doorGate(session: BotSession): (portal: ScenePortal) => Gate {
-  return (portal) => {
-    if (portal.kind !== "door") return "open";
-    const base = portal.door ?? portal.id;
-    const door = session.world.door(base) ?? session.world.door(`${base}-0`);
-    if (!door) {
-      // No door row at all: the leaf governs when the world knows one.
-      if (session.world.door(`${base}-0`) !== undefined) return "closed-unlocked";
-      return portal.locked === true ? "locked" : "closed-unlocked";
-    }
-    if (door.open) return "open";
-    if (door.locked) return "locked";
-    return "closed-unlocked";
-  };
-}
 
 /**
  * Intercept point for a target moving at `velocity`, from `pose` at `speed`.
@@ -2068,6 +1898,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   };
 
   const gate = doorGate(session);
+  const navCtx: LowLevelNav = createLowLevelNav({ session, doctrine: D, clock, log, send, here, gate, cache });
 
   const poseNow = (): Pose | undefined => {
     const auth = session.world.self();
@@ -2090,12 +1921,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   };
 
   const beginGoTo = (id: string, place: string, pose: Pose): Running | undefined => {
-    const firstWalk = walkToPlace(place, pose);
+    const firstWalk = navCtx.walkPlace(place, pose);
     if (!firstWalk) return undefined;
     let walked: Walk = firstWalk;
     let phase: "walk" | "use" = "walk";
     let use: UseState | undefined;
-    let follow = makeFollow(walked);
+    let follow = navCtx.followFor(walked);
     // 314: the walk stall — a plain goTo had no recovery, so a wall corner made the
     // GOAP re-plan the same route (313-arm/312-cover: 0/7 staged, seats on the hall
     // corners). Same path/net window as the door approach, then a de-wedge / re-plan.
@@ -2119,7 +1950,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     let lastZ = 0;
     // 267: the threading corridor for the walk's open door; drives the wish
     // inside the aperture instead of the follower's 1.2 m pure pursuit.
-    let thread = walked.thread ? createDoorThread(walked.thread) : undefined;
+    let thread = walked.thread ? navCtx.threadFor(walked.thread) : undefined;
     let threadEntered = false;
     let threadTicks = 0;
     // 297: a press that never opens the door (no door frame) used to fail the
@@ -2142,7 +1973,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         sticky = undefined;
       },
       tick(current, nowTick, now) {
-        if (phase === "walk" && !walked.doorId && here() === place) {
+        if (phase === "walk" && !walked.doorId && navCtx.here() === place) {
           releaseDoor();
           return "done";
         }
@@ -2218,11 +2049,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
               dewedgeTicks = 15;
               return "running";
             }
-            const rewalked = walkToPlace(place, current);
+            const rewalked = navCtx.walkPlace(place, current);
             if (rewalked) {
               walked = rewalked;
-              follow = makeFollow(rewalked);
-              thread = rewalked.thread ? createDoorThread(rewalked.thread) : undefined;
+              follow = navCtx.followFor(rewalked);
+              thread = rewalked.thread ? navCtx.threadFor(rewalked.thread) : undefined;
             }
             return "running";
           }
@@ -2230,7 +2061,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (phase === "use" && walked.doorId && use) {
           this.moving = false;
           if (!use.sent) log(`DOOROPEN id=${walked.doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} reason=claim ms=0`);
-          const status = pressDoor(session, walked.doorId, use, current, now, send, D.movement.useWaitMs, false);
+          const status = navCtx.useDoor(walked.doorId, use, current, now, false);
           // One retry only: the fork's `pressTries < 2` allowed two, contradicting
           // its own "re-send the use once" comment and the task's bound.
           if (status === "failed" && pressTries < 1) {
@@ -2290,7 +2121,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             use = { started: now, sent: false, second: false, secondAt: 0 };
             return "running";
           }
-          if (here() === place) {
+          if (navCtx.here() === place) {
             releaseDoor();
             return "done";
           }
@@ -2330,7 +2161,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           yaw: stand.yaw,
         }
       : stand;
-    let walked = walkToPoint(pose, spread, new Set());
+    let walked = navCtx.walkPoint(pose, spread, new Set());
     if (!walked) return undefined;
     // 223: the walk targets the member's own vertex — never the shared point.
     // 228: the ARRIVAL TEST and the STAND fact must be the same reachable point
@@ -2348,7 +2179,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const here0 = session.world.self();
     if (here0 && Math.hypot(here0.x - goal.x, here0.z - goal.z) <= D.movement.standToleranceM &&
         Math.abs(here0.y - goal.y) > D.movement.standGoalY) return undefined;
-    let follow = makeFollow(walked);
+    let follow = navCtx.followFor(walked);
     let use: UseState | undefined;
     let phase: "walk" | "press" | "retry" = "walk";
     let doorId = walked.door?.id;
@@ -2366,7 +2197,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       tick(current, nowTick) {
         if (phase === "press" && doorId) {
           use ??= { started: clock(), sent: false, second: false, secondAt: 0 };
-          const status = pressDoor(session, doorId, use, current, clock(), send, D.movement.useWaitMs, false);
+          const status = navCtx.useDoor(doorId, use, current, clock(), false);
           if (status === "failed") return "failed";
           if (status === "done") phase = "retry";
           return "running";
@@ -2374,12 +2205,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (phase === "retry") {
           if (retried) return "failed";
           retried = true;
-          walked = walkToPoint(current, spread, new Set());
+          walked = navCtx.walkPoint(current, spread, new Set());
           if (!walked) return "failed";
           resolveStandGoal(walked);
           // 228: the re-walk may snap elsewhere; the arrival test follows the fact.
           goal = resolvedStand ?? goal;
-          follow = makeFollow(walked);
+          follow = navCtx.followFor(walked);
           doorId = walked.door?.id;
           phase = "walk";
           return "running";
@@ -2496,10 +2327,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const destination = { x: destinationAt[0], y: destinationAt[1], z: destinationAt[2] };
     let phase: "landing" | "summon" | "enter" | "exit" = "landing";
     let waitAt = clock();
-    const firstWalk = walkToPoint(pose, landing, new Set());
+    const firstWalk = navCtx.walkPoint(pose, landing, new Set());
     if (!firstWalk) return undefined;
-    let follow = makeFollow(firstWalk);
-    let exitFollow: ReturnType<typeof makeFollow> | undefined;
+    let follow = navCtx.followFor(firstWalk);
+    let exitFollow: ReturnType<typeof navCtx.followFor> | undefined;
     let exitDestination = destination;
     return {
       id,
@@ -2528,9 +2359,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           this.moving = false;
           if (cab && cab.at === from.index && cab.phase === "idle") {
             const centre = cabCentre(shaftPlace.polygon, cab.y);
-            const enterWalk = walkToPoint(current, centre, new Set());
+            const enterWalk = navCtx.walkPoint(current, centre, new Set());
             if (!enterWalk) return "failed";
-            follow = makeFollow(enterWalk);
+            follow = navCtx.followFor(enterWalk);
             phase = "enter";
             return "running";
           }
@@ -2557,9 +2388,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         this.moving = true;
         if (!exitFollow) {
           const target = rideExitTarget(session, shaftPlace, from.shaft, landing, destination, cab.y);
-          const outWalk = walkToPoint(current, target, new Set());
+          const outWalk = navCtx.walkPoint(current, target, new Set());
           if (!outWalk) return "failed";
-          exitFollow = makeFollow(outWalk);
+          exitFollow = navCtx.followFor(outWalk);
           exitDestination = target;
         }
         if (Math.hypot(self.x - exitDestination.x, self.z - exitDestination.z) <= D.movement.rideNearM) return "done";
@@ -2581,7 +2412,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       ? baseId
       : session.world.doorBody(`${baseId}-0`) !== undefined ? `${baseId}-0` : baseId;
     const named = cut < 0 ? undefined : arg.slice(cut + 1);
-    let stand = chooseStand(doorId, named, pose);
+    let stand = navCtx.standFor(doorId, named, pose);
     if (!stand) return undefined;
     // 269: a shut leaf must be pressed from the pawn's side. The plan can name the
     // far side (the -0-7 step names the hall while the pawn is outside); the walk
@@ -2593,9 +2424,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const herePlace = self0 ? session.world.placeOf(self0)?.id : undefined;
       const standPlace = graph0 ? placeAt(graph0, stand.x, stand.y, stand.z).id : undefined;
       if (row0 && !row0.open && graph0 && herePlace !== undefined && standPlace !== undefined && standPlace !== herePlace) {
-        const near = chooseStand(doorId, herePlace, pose);
+        const near = navCtx.standFor(doorId, herePlace, pose);
         const nearPlace = near ? placeAt(graph0, near.x, near.y, near.z).id : undefined;
-        const nearStand = shutNearStand(!row0.open, herePlace, standPlace, near, nearPlace);
+        const nearStand = navCtx.shutNearStand(!row0.open, herePlace, standPlace, near, nearPlace);
         if (nearStand) {
           log(`STAND door=${doorId} at=${nearStand.x.toFixed(2)},${nearStand.z.toFixed(2)} place=${herePlace} why=shut-near-side`);
           stand = nearStand;
@@ -2606,12 +2437,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // b1-5 default stand is not (the 285 253-stuck loop), so fall to the landing
     // stand; the STAND line names both points and the result.
     const standClearAt = (p: { x: number; y: number; z: number }): boolean =>
-      standFree(session, p.x, p.z, p.y, D.movement.walkClearanceM);
+      navCtx.standFree(session, p.x, p.z, p.y, D.movement.walkClearanceM);
     let standClear = standClearAt(stand);
     let standWhy = "-";
     const graph287 = session.world.sceneGraph();
     if (!standClear && graph287) {
-      const landing = landingStand(session, doorId, placeAt(graph287, stand.x, stand.y, stand.z).id);
+      const landing = navCtx.landingStand(session, doorId, placeAt(graph287, stand.x, stand.y, stand.z).id);
       if (landing) {
         stand = landing;
         standClear = standClearAt(stand);
@@ -2731,12 +2562,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       return true;
     };
     queueLine("create");
-    let walked = walkToPoint(pose, queue, new Set());
+    let walked = navCtx.walkPoint(pose, queue, new Set());
     if (!walked) {
       // 261: the rank-2/3 queue point can be unreachable (run 29/259: rank 3 in
       // a building, rank 2 target-blocked); the 264 live proof is stand-first
       // (the near stand only if the stand itself cannot plan).
-      walked = walkToPoint(pose, stand, new Set()) ?? walkToPoint(pose, nearStand, new Set());
+      walked = navCtx.walkPoint(pose, stand, new Set()) ?? navCtx.walkPoint(pose, nearStand, new Set());
       if (walked) log(`STAND door=${doorId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} place=${standPlace} queue=${queue.x.toFixed(2)},${queue.z.toFixed(2)} why=queue-unreachable`);
     }
     if (!walked) {
@@ -2759,7 +2590,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       }
     }
     let dewedgeTicks = dewedge ? 15 : 0;
-    let follow = makeFollow(walked);
+    let follow = navCtx.followFor(walked);
     // 308: the approach's stall window. The walk to the queue/stand re-plans to the
     // same corner every 200 ms and the seat slides on the hall wall for tens of
     // seconds (307-match9: 46 s to stage; 4-20 collisions/seat). The queue/gate WAIT
@@ -2808,11 +2639,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
             reroutes += 1;
             stallSamples.length = 0;
             const target = reroutes % 2 === 1 ? nearStand : stand;
-            const rewalked = walkToPoint(current, target, new Set());
+            const rewalked = navCtx.walkPoint(current, target, new Set());
             log(`door noprogress at=${current.x.toFixed(2)},${current.z.toFixed(2)} d=${dNow.toFixed(2)} best=${Math.min(...[dNow]).toFixed(2)} win=${(STALL_WIN_MS / 1000).toFixed(1)}`);
             if (rewalked) {
               walked = rewalked;
-              follow = makeFollow(rewalked);
+              follow = navCtx.followFor(rewalked);
               log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=${reroutes % 2 === 1 ? "side" : "waypoint"}`);
             } else {
               log(`door reroute to=${target.x.toFixed(2)},${target.z.toFixed(2)} why=no-plan`);
@@ -2914,12 +2745,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           // offset fanned the line sideways (rank 2 landed in the hall wall) and
           // let a follower finish beside the leader instead of behind it.
           queueLine("stepup", current);
-          const near = walkToPoint(current, stand, new Set());
+          const near = navCtx.walkPoint(current, stand, new Set());
           if (!near) {
             doorStep("failed", "step-up", current);
             return "failed";
           }
-          follow = makeFollow(near);
+          follow = navCtx.followFor(near);
           atQueue = false;
           return "running";
         }
@@ -2944,7 +2775,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   const beginUnlock = (id: string, doorId: string, pose: Pose): Running | undefined => {
     const body = session.world.doorBody(doorId);
     if (!body) return undefined;
-    const stand = chooseStand(doorId, undefined, pose);
+    const stand = navCtx.standFor(doorId, undefined, pose);
     const face = stand ?? { x: body.position[0], y: pose.y, z: body.position[2] };
     const use: UseState = { started: clock(), sent: false, second: false, secondAt: 0 };
     let armed = false;
@@ -2966,7 +2797,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           armed = true;
           use.started = now;
         }
-        return pressDoor(session, doorId, use, current, now, send, D.movement.useWaitMs, true);
+        return navCtx.useDoor(doorId, use, current, now, true);
       },
     };
   };
@@ -2980,7 +2811,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       z: (item.minZ + item.maxZ) / 2,
     };
     const omit = new Set([pickupBoxSource(pickupId), pickupId]);
-    const walked = walkToPoint(pose, center, omit);
+    const walked = navCtx.walkPoint(pose, center, omit);
     if (!walked) return undefined;
     const last = walked.points[walked.points.length - 1];
     // @why A plan ending below the item's box (or with the feet above its top)
@@ -2989,7 +2820,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       log(`pickup: no floor for ${pickupId} (plan ends y=${last[1].toFixed(2)}, item y=${item.minY.toFixed(2)}..${item.maxY.toFixed(2)})`);
       return undefined;
     }
-    const follow = makeFollow(walked);
+    const follow = navCtx.followFor(walked);
     let waitStart = 0;
     return {
       id,
@@ -3021,203 +2852,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     };
   };
 
-  const walkToPlace = (place: string, pose: Pose): Walk | undefined => {
-    const graph = session.world.sceneGraph();
-    if (!graph) return undefined;
-    const route = planRoute(graph, pose, place, gate);
-    if (!route.ok) return undefined;
-    if (route.steps.length > 0 && route.steps.every((step) => step.portal.kind === "elevator")) return undefined;
-    const cut = route.steps.findIndex((step) => step.portal.kind === "door" && gate(step.portal) === "closed-unlocked");
-    if (cut >= 0) {
-      const step = route.steps[cut]!;
-      const doorId = step.portal.door ?? step.portal.id;
-      const stand = chooseStand(doorId, step.from, pose);
-      if (!stand) return undefined;
-      const walked = walkToPoint(pose, stand, new Set());
-      if (!walked) return undefined;
-      return { ...walked, doorId };
-    }
-    if (route.steps.length === 0) {
-      if (here() === place) {
-        const points: Triple[] = [[pose.x, pose.y, pose.z]];
-        return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
-      }
-      return undefined;
-    }
-    // 261: the s1 stairwell door's default inward stand is on the first step and
-    // the leg path climbs to the portal at.a then back. From the near stand,
-    // cross the leaf directly to a landing stand instead.
-    const only = route.steps.length === 1 ? route.steps[0] : undefined;
-    if (only !== undefined && only.portal.kind === "door" && only.to === place && here() === only.from) {
-      const portal = only.portal;
-      const near = portal.a === here() ? portal.at.a : portal.at.b;
-      const farPlace = portal.a === here() ? portal.b : portal.a;
-      if (farPlace === place && Math.hypot(pose.x - near[0], pose.z - near[2]) <= 3) {
-        const landing = landingStand(session, portal.door ?? portal.id, place);
-        if (landing) {
-          log(`STAND door=${portal.door ?? portal.id} at=${near[0].toFixed(2)},${near[2].toFixed(2)} place=${place} stand=${landing.x.toFixed(2)},${landing.z.toFixed(2)} why=landing`);
-          const direct: Triple[] = [[pose.x, pose.y, pose.z], [near[0], near[1], near[2]], [landing.x, landing.y, landing.z]];
-          const body = session.world.doorBody(portal.door ?? portal.id);
-          const thread = body
-            ? doorThreadGeometry({
-                doorId: portal.door ?? portal.id,
-                atA: portal.at.a,
-                atB: portal.at.b,
-                wall: { x: body.position[0], z: body.position[2] },
-                gap: portalGap(session.world.aabbs, portal, { x: body.position[0], z: body.position[2] }, log),
-                radius: session.world.pawnRadius,
-                from: { x: pose.x, z: pose.z },
-              })
-            : undefined;
-          return { points: direct, grid: gridFor(session, graph, direct, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL), passages: [], ...(thread ? { thread } : {}) };
-        }
-      }
-    }
-    const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
-    if (!legs.ok) return undefined;
-    const points = legs.points.map(triple);
-    const passages = route.steps
-      .filter((step) => step.portal.kind === "door" && gate(step.portal) === "open")
-      .map((step) => {
-        const body = session.world.doorBody(step.portal.door ?? step.portal.id);
-        const gap = body ? portalGap(session.world.aabbs, step.portal, { x: body.position[0], z: body.position[2] }, log) : step.portal.width;
-        return doorPassage(step.portal, session.world.pawnRadius, gap);
-      })
-      .filter((passage): passage is Passage => passage !== undefined);
-    // 267: an open door on the route gets a threading corridor.
-    let thread: DoorThreadGeometry | undefined;
-    const openDoor = route.steps.find((step) => step.portal.kind === "door" && gate(step.portal) === "open");
-    if (openDoor !== undefined) {
-      const body = session.world.doorBody(openDoor.portal.door ?? openDoor.portal.id);
-      if (body) {
-        const gap = portalGap(session.world.aabbs, openDoor.portal, { x: body.position[0], z: body.position[2] }, log);
-        thread = doorThreadGeometry({
-          doorId: openDoor.portal.door ?? openDoor.portal.id,
-          atA: openDoor.portal.at.a,
-          atB: openDoor.portal.at.b,
-          wall: { x: body.position[0], z: body.position[2] },
-          gap,
-          radius: session.world.pawnRadius,
-          from: { x: pose.x, z: pose.z },
-        });
-      }
-    }
-    // 259: the cell is per route — a door route pays the 0.1 m approach cell
-    // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route)), passages, ...(thread ? { thread } : {}) };
-  };
 
-  const walkToPoint = (
-    pose: Pose,
-    target: { x: number; y: number; z: number },
-    omit: ReadonlySet<string>,
-  ): Walk | undefined => {
-    const graph = session.world.sceneGraph();
-    if (!graph) return undefined;
-    // On a raised surface the last stretch is planned on the pawn's own floor:
-    // `planPath` builds its destination grid at the place's base, so a crate-top
-    // target (the outside base is 0) would be snapped to the ground and the
-    // walk would go down the crate (task 154's pickup fall). Snap the target on
-    // the feet-floor grid first; planPath then keeps the local path up there.
-    let goal = target;
-    if (pose.y > floorBase(graph, pose) + RAISED_EPS && target.y >= pose.y - RAISED_EPS) {
-      const grid = gridFor(session, graph, [[pose.x, pose.y, pose.z], [target.x, target.y, target.z]], omit, pose.y, log);
-      const snapped = nearestFreeCell(grid, target.x, target.z, 1, pose.y);
-      if (snapped) goal = { x: snapped.x, y: pose.y, z: snapped.z };
-    }
-    // 214: the main nav's `planLegs` may cross a shut-unlocked exit door and
-    // return points; the point walk owns the press. Read the place route first:
-    // a shut door on it means walk to its near pocket, press, then re-plan.
-    const herePlace = placeAt(graph, pose.x, pose.y, pose.z).id;
-    const goalPlace = placeAt(graph, goal.x, goal.y, goal.z).id;
-    if (goalPlace !== herePlace) {
-      const routeCheck = planRoute(graph, pose, goalPlace, gate);
-      const shut = routeCheck.ok
-        ? routeCheck.steps.find((row) => row.portal.kind === "door" && gate(row.portal) !== "open")
-        : undefined;
-      if (shut) {
-        const near = shut.from === herePlace ? shut.enter : shut.exit;
-        const started = clock();
-        const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
-          view: navView(session, omit),
-          cache,
-          regions: bakedRegions(session),
-          pawns: otherPawns(session),
-        });
-        if (toDoor.ok) {
-          const doorId = shut.portal.door ?? shut.portal.id;
-          log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=route ms=${clock() - started}`);
-          const points = toDoor.points.map(triple);
-          return {
-            points,
-            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
-            door: { id: doorId, target: goal },
-          };
-        }
-      }
-    }
-    const plan = planPath(graph, pose, goal, gate, {
-      view: navView(session, omit),
-      cache,
-      regions: bakedRegions(session),
-      // 324: the plan-time pawn cost — a teammate's cells are blocked.
-      pawns: otherPawns(session),
-    });
-    if (!plan.ok) {
-      if (plan.reason === "no-portal") {
-        // 214: the exit doors are shut. There is a route: walk to the near side
-        // of the first shut-unlocked door on it, press it, then re-plan once.
-        const here = placeAt(graph, pose.x, pose.y, pose.z).id;
-        const goalPlace = placeAt(graph, goal.x, goal.y, goal.z).id;
-        const started = clock();
-        const route = planRoute(graph, pose, goalPlace, gate);
-        const step = route.ok
-          ? route.steps.find((row) => row.portal.kind === "door" && gate(row.portal) !== "open")
-          : undefined;
-        if (step) {
-          const near = step.from === here ? step.enter : step.exit;
-          const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
-            view: navView(session, omit),
-            cache,
-            regions: bakedRegions(session),
-          });
-          if (toDoor.ok) {
-            const doorId = step.portal.door ?? step.portal.id;
-            log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=no-portal ms=${clock() - started}`);
-            const points = toDoor.points.map(triple);
-            return {
-              points,
-              grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
-              door: { id: doorId, target: goal },
-            };
-          }
-        }
-      }
-      // 320: a blocked start cell gets ONE de-wedge probe — re-plan from 1.2 m in
-      // six directions before declaring it unsatisfiable. (The proto compared the
-      // reason to `unsatisfiable`, which is not a `PathReason` here and never
-      // fired; the walk's own blocked-start reason is `start-blocked`.)
-      if (plan.reason === "start-blocked") {
-        for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [1.2, 1.2], [-1.2, -1.2]]) {
-          const alt = planPath(graph, { x: pose.x + dx, y: pose.y, z: pose.z + dz }, goal, gate, {
-            view: navView(session, omit),
-            cache,
-            regions: bakedRegions(session),
-            pawns: otherPawns(session),
-          });
-          if (alt.ok) {
-            log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);
-            const altPoints = alt.points.map(triple);
-            return { points: altPoints, grid: gridFor(session, graph, altPoints, omit, placeY(graph, pose), log) };
-          }
-        }
-      }
-      log(`no plan: ${plan.reason}`);
-      return undefined;
-    }
-    const points = plan.points.map(triple);
-    return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose), log) };
-  };
 
   /**
    * Walk to a point encoded as `x,z`: cover and retreat share it.
@@ -3229,9 +2864,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const z = Number(rawZ);
     if (!Number.isFinite(x) || !Number.isFinite(z)) return undefined;
     const target = { x, y: pose.y, z };
-    let walked = walkToPoint(pose, target, new Set());
+    let walked = navCtx.walkPoint(pose, target, new Set());
     if (!walked) return undefined;
-    let follow = makeFollow(walked);
+    let follow = navCtx.followFor(walked);
     let use: UseState | undefined;
     let phase: "walk" | "press" | "retry" = "walk";
     let doorId = walked.door?.id;
@@ -3245,7 +2880,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       tick(current, nowTick) {
         if (phase === "press" && doorId) {
           use ??= { started: clock(), sent: false, second: false, secondAt: 0 };
-          const status = pressDoor(session, doorId, use, current, clock(), send, D.movement.useWaitMs, false);
+          const status = navCtx.useDoor(doorId, use, current, clock(), false);
           if (status === "failed") return "failed";
           if (status === "done") phase = "retry";
           return "running";
@@ -3253,9 +2888,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         if (phase === "retry") {
           if (retried) return "failed";
           retried = true;
-          walked = walkToPoint(current, target, new Set());
+          walked = navCtx.walkPoint(current, target, new Set());
           if (!walked) return "failed";
-          follow = makeFollow(walked);
+          follow = navCtx.followFor(walked);
           doorId = walked.door?.id;
           phase = "walk";
           return "running";
@@ -3335,7 +2970,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     };
   };
 
-  const navCtx: NavContext = { session, doctrine: D, clock, log, send, walkToPoint };
   /**
    * @why The typed map is the executor's action binding (177): a new plan-step
    *      kind is one entry here and one grounded action in actions.ts — no
@@ -3367,45 +3001,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     return STEP_BINDERS.get(kind)?.(id, arg, pose);
   };
 
-  const chooseStand = (
-    doorId: string,
-    want: string | undefined,
-    pose: Pose,
-  ): { x: number; y: number; z: number } | undefined => {
-    const body = session.world.doorBody(doorId);
-    const graph = session.world.sceneGraph();
-    if (!body || !graph) return undefined;
-    let namedBest: { x: number; y: number; z: number } | undefined;
-    let namedScore = Infinity;
-    let fallback: { x: number; y: number; z: number } | undefined;
-    let fallbackScore = Infinity;
-    const around = otherPawns(session);
-    for (const side of ["in", "out"] as const) {
-      const stand = doorStand(body, side);
-      const place = placeAt(graph, stand.x, stand.y, stand.z).id;
-      const route = planRoute(graph, pose, place, gate);
-      if (!route.ok) continue;
-      if (route.steps.some((step) => step.portal.kind === "door" && gate(step.portal) !== "open")) continue;
-      // 217: a pawn standing on the stand is a blocked door; prefer the free side.
-      const nearest = around.reduce(
-        (best, pawn) => Math.min(best, Math.hypot(stand.x - pawn.x, stand.z - pawn.z) - (pawn.radius ?? 0.35)),
-        Infinity,
-      );
-      const blocked = nearest < 0.9 ? 8 : 0;
-      const score = route.cost + Math.hypot(stand.x - pose.x, stand.z - pose.z) + blocked;
-      if (want !== undefined && place === want) {
-        // The named side wins even when the other side is nearer (213).
-        if (score < namedScore) {
-          namedScore = score;
-          namedBest = { x: stand.x, y: stand.y, z: stand.z };
-        }
-      } else if (score < fallbackScore) {
-        fallbackScore = score;
-        fallback = { x: stand.x, y: stand.y, z: stand.z };
-      }
-    }
-    return namedBest ?? fallback;
-  };
 
   try {
   while (clock() < deadline) {
@@ -3744,9 +3339,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   }
   return 3;
 
-  function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
-    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages, selfId: session.world.self()?.id });
-  }
 }
 
 async function waitForGraph(session: BotSession, deadline: number, error: (line: string) => void, graphWaitMs: number): Promise<boolean> {
@@ -3788,10 +3380,6 @@ function pickupTaken(session: BotSession, item: PickupPlacement): boolean {
   return true;
 }
 
-function otherPawns(session: BotSession): FollowPawn[] {
-  const radius = session.world.pawnRadius;
-  return session.world.others().map((pawn) => ({ id: pawn.id, x: pawn.x, z: pawn.z, radius }));
-}
 
 function floorBoxes(session: BotSession): FloorBox[] {
   return session.world.aabbs.map((box) => ({
@@ -3804,54 +3392,9 @@ function floorBoxes(session: BotSession): FloorBox[] {
   }));
 }
 
-function bakedRegions(session: BotSession): BakedRegionsFile | undefined {
-  const read = (session.world as { regions?: () => BakedRegionsFile | undefined }).regions;
-  return read ? read() : undefined;
-}
 
-function legOpts(session: BotSession, cache: ReturnType<typeof createNavCache>): PlanLegsOptions {
-  const regions = bakedRegions(session);
-  return regions ? { cache, regions } : { cache };
-}
 
-function navView(session: BotSession, omit: ReadonlySet<string>) {
-  const bodies = session.world.doors();
-  const byId = new Map(bodies.map((door) => [door.id, door]));
-  return {
-    aabbs: session.world.aabbs.filter((box) => !box.source || !omit.has(box.source)),
-    doors: doorList(session).map((door) => {
-      const live = byId.get(door.id);
-      return live ? { ...door, open: live.open, locked: live.locked } : door;
-    }),
-    pawnRadius: session.world.pawnRadius,
-    pawnHeight: session.world.pawnHeight,
-  };
-}
 
-function doorList(session: BotSession): Array<{
-  id: string;
-  model: string;
-  position: [number, number, number];
-  yaw: number;
-  hinge: "left" | "right";
-  size: [number, number, number];
-  open: boolean;
-  locked: boolean;
-  key?: string;
-}> {
-  const out = [];
-  for (const state of session.world.doors()) {
-    const body = session.world.doorBody(state.id);
-    if (!body) continue;
-    out.push({
-      ...body,
-      open: state.open,
-      locked: state.locked,
-    });
-  }
-  if (out.length > 0) return out;
-  return [];
-}
 
 function outsideGridFor(
   session: BotSession,
@@ -3927,103 +3470,10 @@ function cabCentre(polygon: ReadonlyArray<readonly [number, number]>, y: number)
   return { x: x / polygon.length, y, z: z / polygon.length };
 }
 
-/**
- * Build the walk grid for one planned polyline.
- * @post `radius = pawnRadius + clearance`; a zero clearance reproduces the
- *       pre-281 grid exactly and the trace names the margin.
- * @internal Exported for test/bot-grid-cell.test.ts.
- * @why 281: the pursuit/point walks pay the 6 cm margin; the door/pickup
- *      approaches stay at 0 so the narrow leaf strip is not narrowed.
- * @invariant The grid radius carries the walk clearance and the trace names it
- *            (test: walk_clearance_widens_the_grid_radius).
- */
-export function gridFor(
-  session: BotSession,
-  graph: SceneGraph,
-  points: readonly Triple[],
-  omit: ReadonlySet<string>,
-  baseY: number,
-  trace?: (line: string) => void,
-  cell: number = APPROACH_GRID_CELL,
-  clearance = 0,
-): Grid {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const point of points) {
-    if (point[0] < minX) minX = point[0];
-    if (point[0] > maxX) maxX = point[0];
-    if (point[2] < minZ) minZ = point[2];
-    if (point[2] > maxZ) maxZ = point[2];
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    maxX = 1;
-    minZ = 0;
-    maxZ = 1;
-  }
-  const pad = 3;
-  const area = { minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
-  const view = navView(session, omit);
-  const shut = new Set<string>();
-  for (const door of view.doors) if (!door.open) shut.add(door.id);
-  // 204: same cab fix as outsideGridFor — see the comment there.
-  const cabs = session.world.cabs?.() ?? [];
-  const started = Date.now();
-  const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
-    cell,
-    radius: view.pawnRadius + clearance,
-    height: view.pawnHeight,
-    baseY,
-  });
-  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started} margin=${clearance}`);
-  return grid;
-}
 
-function placeY(graph: SceneGraph, pose: Pose): number {
-  // @why The grid must start on the pawn's feet, not the place's base: a
-  //      crate-top pickup solved from the outside base (0) walks off the crate.
-  return Math.max(floorBase(graph, pose), pose.y);
-}
 
-function floorBase(graph: SceneGraph, pose: Pose): number {
-  const place = placeAt(graph, pose.x, pose.y, pose.z);
-  return place.kind === "outside" ? 0 : place.y;
-}
 
-/**
- * The nearest free grid cell within `metres` of (x, z), for a feet-floor plan.
- * Cells on the given floor win over nearer cells on a step above/below, so a
- * crate-top pickup does not target the top of a higher step it cannot climb.
- * @internal Exported for test/bot-brain-team.test.ts.
- * @invariant A blocked start cell is de-wedged to the nearest free cell
- *            (test: nearestFreeCell_leaves_a_blocked_start_cell).
- */
-export function nearestFreeCell(grid: Grid, x: number, z: number, metres: number, floorY?: number): { x: number; z: number } | undefined {
-  const reach = Math.ceil(metres / grid.cell);
-  const ci = Math.floor((x - grid.minX) / grid.cell);
-  const cj = Math.floor((z - grid.minZ) / grid.cell);
-  let best: { x: number; z: number; d: number; rank: number } | undefined;
-  for (let j = cj - reach; j <= cj + reach; j += 1) {
-    for (let i = ci - reach; i <= ci + reach; i += 1) {
-      if (i < 0 || j < 0 || i >= grid.w || j >= grid.h) continue;
-      if ((grid.blocked[j * grid.w + i] ?? 1) !== 0) continue;
-      const px = grid.minX + (i + 0.5) * grid.cell;
-      const pz = grid.minZ + (j + 0.5) * grid.cell;
-      const d = Math.hypot(px - x, pz - z);
-      if (d > metres) continue;
-      const rank = floorY === undefined || Math.abs((grid.floor[j * grid.w + i] ?? 0) - floorY) <= RAISED_EPS ? 0 : 1;
-      if (!best || rank < best.rank || (rank === best.rank && d < best.d)) best = { x: px, z: pz, d, rank };
-    }
-  }
-  return best ? { x: best.x, z: best.z } : undefined;
-}
 
-function triple(point: Triple | { x: number; y: number; z: number }): Triple {
-  if (Array.isArray(point)) return [point[0], point[1], point[2]];
-  return [point.x, point.y, point.z];
-}
 
 function pushPoint(out: Triple[], point: Triple): void {
   const last = out[out.length - 1];
@@ -4085,176 +3535,14 @@ async function sleepRest(started: number): Promise<void> {
  */
 
 /** 267: the thread's lookahead to the centerline point (research §6). */
-export const THREAD_LOOKAHEAD = 0.4;
 /** 267: the input scale cap — 0.27 × MOVE_SPEED 5 = 1.35 m/s (review §2.2). */
-export const THREAD_SPEED_SCALE = 0.27;
 /** 267: enter the thread within this distance of the wall plane. */
-export const THREAD_ENTER_M = 1.5;
 /** 267: exit once this far past the wall plane (the leaf). */
-export const THREAD_EXIT_M = 0.25;
 /** 267: re-thread attempts before the thread fails (no point nav). */
-export const THREAD_MAX_RETHREAD = 3;
 /** 267: a corridor narrower than this half-width is not traversable. */
-export const THREAD_MIN_HALF = 0.025;
 
 /** 267: a door-threading corridor derived from the aperture geometry. */
-export type DoorThreadGeometry = {
-  doorId: string;
-  /** The clear wall gap at the portal line (min with the portal width). */
-  gap: number;
-  /** The free half-width `(gap - 2·radius)/2 - 0.005` (the 5 mm inset). */
-  half: number;
-  ax: number;
-  az: number;
-  ux: number;
-  uz: number;
-  nx: number;
-  nz: number;
-  wallX: number;
-  wallZ: number;
-  /** +1 when the crossing runs along +u; -1 along -u. */
-  side: 1 | -1;
-};
 
-/**
- * 267: build the corridor from the portal `at` line and the wall gap.
- * @internal Exported for test/bot-brain-team.test.ts and the matrix probe.
- * @post The half-width is `(gap - 2·radius)/2 - 0.005`; undefined when it is
- *       ≤ THREAD_MIN_HALF (a too-narrow door is
- *       not traversable; the caller fails the route once, no point nav).
- * @why 267's live root cause: the aperture needs a centerline controller, not
- *      the follower's 1.2 m pure pursuit.
- * @invariant The thread enters and exits on the wall-plane progress
- *            (test: doorThreadGeometry_enters_and_exits_the_wall_plane).
- */
-export function doorThreadGeometry(args: {
-  doorId: string;
-  atA: readonly [number, number, number];
-  atB: readonly [number, number, number];
-  wall: { x: number; z: number };
-  gap: number;
-  radius: number;
-  from: { x: number; z: number };
-}): DoorThreadGeometry | undefined {
-  const dx = args.atB[0] - args.atA[0];
-  const dz = args.atB[2] - args.atA[2];
-  const len = Math.hypot(dx, dz);
-  if (!(len > 1e-6)) return undefined;
-  const ux = dx / len;
-  const uz = dz / len;
-  const half = (args.gap - 2 * args.radius) / 2 - 0.005;
-  if (!(half > THREAD_MIN_HALF)) return undefined;
-  const side: 1 | -1 = (args.from.x - args.wall.x) * ux + (args.from.z - args.wall.z) * uz <= 0 ? 1 : -1;
-  return {
-    doorId: args.doorId,
-    gap: args.gap,
-    half,
-    ax: args.atA[0],
-    az: args.atA[2],
-    ux,
-    uz,
-    nx: -uz,
-    nz: ux,
-    wallX: args.wall.x,
-    wallZ: args.wall.z,
-    side,
-  };
-}
 
 /** 267: one thread tick. */
-export type DoorThreadStep = {
-  entered: boolean;
-  done: boolean;
-  failed?: string;
-  moveX: number;
-  moveZ: number;
-  yaw: number;
-  lat: number;
-  strafe: number;
-  scale: number;
-  rethread: number;
-};
 
-/**
- * 267: the thread controller. `tick` is called at the brain's input cadence; it
- * returns the wish (centerline lookahead + the lateral correction the lookahead
- * encodes), the lateral error, and the re-thread count.
- * @internal Exported for test/bot-brain-team.test.ts and the matrix probe.
- * @post No side probes/slide/avoid: the corridor is the plan. A stall (no
- *       wall-plane progress for 20 ticks) backs off 0.5 m and re-threads; after
- *       THREAD_MAX_RETHREAD it fails, never falls back to point nav.
- * @invariant The thread enters and exits on the wall-plane progress
- *            (test: doorThreadGeometry_enters_and_exits_the_wall_plane).
- */
-export function createDoorThread(g: DoorThreadGeometry): { tick(pose: { x: number; z: number }): DoorThreadStep } {
-  let entered = false;
-  let done = false;
-  let rethreads = 0;
-  let stallTicks = 0;
-  let backoffTicks = 0;
-  let lastSigned = Infinity;
-  const signedOf = (p: { x: number; z: number }): number => ((p.x - g.wallX) * g.ux + (p.z - g.wallZ) * g.uz) * g.side;
-  const idle: DoorThreadStep = { entered: false, done: false, moveX: 0, moveZ: 0, yaw: 0, lat: 0, strafe: 0, scale: THREAD_SPEED_SCALE, rethread: 0 };
-  return {
-    tick(pose) {
-      if (done) return { ...idle, entered: true, done: true, rethread: rethreads };
-      const signed = signedOf(pose);
-      const dx = pose.x - g.ax;
-      const dz = pose.z - g.az;
-      const along = dx * g.ux + dz * g.uz;
-      const lat = dx * g.nx + dz * g.nz;
-      if (!entered) {
-        if (!(signed <= 0 && signed > -THREAD_ENTER_M)) return idle;
-        entered = true;
-        lastSigned = signed;
-      }
-      if (signed > THREAD_EXIT_M) {
-        done = true;
-        return { ...idle, entered: true, done: true, rethread: rethreads };
-      }
-      // Progress toward the wall plane; a stall backs off and re-threads.
-      if (signed < lastSigned - 0.01) {
-        lastSigned = signed;
-        stallTicks = 0;
-      } else if (backoffTicks === 0) {
-        stallTicks += 1;
-        if (stallTicks > 20) {
-          if (rethreads >= THREAD_MAX_RETHREAD) {
-            return { ...idle, entered: true, failed: `stalled at ${signed.toFixed(2)}`, rethread: rethreads };
-          }
-          rethreads += 1;
-          backoffTicks = 10;
-          stallTicks = 0;
-          lastSigned = Infinity;
-        }
-      }
-      let targetAlong: number;
-      if (backoffTicks > 0) {
-        backoffTicks -= 1;
-        targetAlong = along - g.side * 0.5;
-      } else {
-        targetAlong = along + g.side * THREAD_LOOKAHEAD;
-      }
-      const tx = g.ax + g.ux * targetAlong;
-      const tz = g.az + g.uz * targetAlong;
-      const ex = tx - pose.x;
-      const ez = tz - pose.z;
-      const len = Math.hypot(ex, ez);
-      if (!(len > 1e-6)) return { ...idle, entered: true, rethread: rethreads };
-      const scale = THREAD_SPEED_SCALE;
-      const moveX = (ex / len) * scale;
-      const moveZ = (ez / len) * scale;
-      return {
-        entered: true,
-        done: false,
-        moveX,
-        moveZ,
-        yaw: Math.atan2(moveX, moveZ),
-        lat,
-        strafe: moveX * g.nx + moveZ * g.nz,
-        scale,
-        rethread: rethreads,
-      };
-    },
-  };
-}

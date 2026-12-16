@@ -21,16 +21,8 @@ import {
 } from "../../../../src/shared/nav/follow.js";
 import { placeAt } from "../../../../src/shared/scene-graph.js";
 import { portalQueue } from "../portal-queue.js";
-import {
-  createDoorThread,
-  doorThreadGeometry,
-  portalGap,
-  standFree,
-  type Running,
-  type TickStatus,
-  type UseState,
-  type Walk,
-} from "../brain.js";
+import { createDoorThread, doorThreadGeometry, portalGap, standFree } from "./move.js";
+import type { Running, TickStatus, UseState, Walk } from "./types.js";
 import { failureLine, type NavFailureReason } from "./failures.js";
 
 export type NavContext = {
