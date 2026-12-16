@@ -1,5 +1,5 @@
-// ARCHITECTURE: The R1c-1 low-level movement helpers: the walk/stand/thread constants, the moved geometry helpers and `createWalker`.
-// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav`; `navigate.ts` imports the seam helpers; `brain.ts` imports the adapters' helpers and re-exports the test surface.
+// ARCHITECTURE: The R1c-2a low-level movement helpers: the walk/stand/thread constants, the moved geometry and pure guard/pursuit/pickup/elevator helpers, and `createWalker`.
+// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav` and calls the guards from the target machines; `navigate.ts` imports the seam helpers; `brain.ts` imports the attack/loop helpers and re-exports the test surface.
 // Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed state/portals; no walk is started here.
 // Invariants: the 337 2-bot/place/8-bot/16-bot rows and the 327/328/267 constants are unchanged; no new planner, fallback, tunable or JSON/GA key.
 import type { BotSession } from "../connection.js";
@@ -10,7 +10,7 @@ import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/
 import { planPath } from "../../../../src/shared/nav/path.js";
 import type { BakedRegionsFile } from "../../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
-import { capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
+import { capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shared/scene-graph.js";
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
 
@@ -495,6 +495,159 @@ export function createDoorThread(g: DoorThreadGeometry): { tick(pose: { x: numbe
       };
     },
   };
+}
+
+/**
+ * The rank gate for the door claim: rank 0 passes; rank r passes once it has
+ * seen rank r−1 own and then release the key. The hold branches return `pass:false`.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post The two hold branches are distinct (`prev-never-claimed` and
+ *       `prev-not-released`); the returned state carries the seen/wait progress.
+ *       A timeout returns `pass:false` and only names the reason for the log.
+ * @why The host claim table is cross-process; a position test misfires when the
+ *      previous rank walks near the door early (245). 285: a follower must never
+ *      cross out of rank on the clock — if the previous rank never claims, the
+ *      ordered mission times out loudly rather than the queue silently inverting.
+ * @invariant A follower defers to the previous rank via the host claim table
+ *            (test: queueGate_defers_until_the_previous_rank_releases).
+ * @invariant A follower never crosses on the hold clock
+ *            (test: queueGate_holds_instead_of_passing_at_12s).
+ */
+export function queueGate(
+  rank: number,
+  prevId: number | undefined,
+  owner: number | undefined,
+  prevSeen: boolean,
+  gateWait: number,
+  now: number,
+  holdMs: number,
+): { pass: boolean; prevSeen: boolean; gateWait: number; timeout?: "prev-never-claimed" | "prev-not-released" } {
+  if (rank === 0 || prevId === undefined) return { pass: true, prevSeen, gateWait };
+  const seen = prevSeen || owner === prevId;
+  const gone = owner === undefined || owner !== prevId;
+  if (seen && gone) return { pass: true, prevSeen: seen, gateWait };
+  if (!seen && gone && gateWait !== 0 && now - gateWait >= holdMs) {
+    return { pass: false, prevSeen: seen, gateWait, timeout: "prev-never-claimed" };
+  }
+  const waited = gateWait === 0 ? now : gateWait;
+  if (now - waited >= holdMs) return { pass: false, prevSeen: seen, gateWait: waited, timeout: "prev-not-released" };
+  return { pass: false, prevSeen: seen, gateWait: waited };
+}
+
+/**
+ * The crossing's release marker: `<team's door claim>:done:<rank>`.
+ * @internal Exported for test/bot-brain-team.test.ts.
+ * @post The key is stable per team + door + rank; the seat that crossed writes
+ *       it with `team.doneClaimTtlMs` and the next rank reads the previous one.
+ * @why 287: the host claim table survives a step re-creation and a follower that
+ *      starts late, where the 285 position check reset (421.7 s -> 27.9 s).
+ * @invariant The done claim is per team + door + rank, never the reader's own
+ *            (test: done_claim_key_is_per_team_door_rank).
+ */
+export function doneClaimKey(team: string | undefined, doorId: string, rank: number): string {
+  return `door:${team ?? "-"}:${doorId}:done:${rank}`;
+}
+
+/**
+ * 307: the pursuit's no-progress rule on the pawn's PATH/NET ratio. A corner
+ * oscillation walks several metres (path) while going nowhere (net), whatever its
+ * amplitude — a 6 m-amplitude slide still nets <0.5 of its path; a real approach
+ * (however curved) nets most of its path. `samples` is the (x, z, at) window.
+ * @post True once the window spans `windowMs`, the path exceeded `minPathM`, and the
+ *       net displacement stayed under `ratio` of the path.
+ * @invariant A corner slide trips the rule and a straight approach does not
+ *            (test: pursuitStalled_fires_on_a_corner_slide).
+ */
+export function pursuitStalled(
+  samples: readonly { x: number; z: number; at: number }[],
+  now: number,
+  windowMs: number,
+  minPathM: number,
+  ratio: number,
+): boolean {
+  if (samples.length < 2) return false;
+  const first = samples[0]!;
+  if (now - first.at < windowMs) return false;
+  let path = 0;
+  for (let k = 1; k < samples.length; k += 1) {
+    path += Math.hypot(samples[k]!.x - samples[k - 1]!.x, samples[k]!.z - samples[k - 1]!.z);
+  }
+  const last = samples[samples.length - 1]!;
+  const net = Math.hypot(last.x - first.x, last.z - first.z);
+  return path > minPathM && net < ratio * path;
+}
+
+/**
+ * 308: the fixed-target approach stall. The door stand does not move, so the
+ * metric is DISTANCE CLOSURE (not path — the wall slide is ~0.3 m/s, a 3 m path
+ * floor never trips): the best distance must improve by `improvementM` within
+ * `windowMs`.
+ * @invariant A stalled approach trips the rule and a closing one does not
+ *            (test: approachStalled_fires_when_the_distance_stops_closing).
+ */
+export function approachStalled(
+  samples: readonly { d: number; at: number }[],
+  now: number,
+  windowMs: number,
+  improvementM: number,
+): boolean {
+  if (samples.length === 0) return false;
+  const first = samples[0]!;
+  // Within arrival tolerance of the stand: the jamb is the stand point, not a stall.
+  if (first.d <= 1) return false;
+  if (now - first.at < windowMs) return false;
+  const best = Math.min(...samples.map((sample) => sample.d));
+  return best > first.d - improvementM;
+}
+
+/** A pickup is gone: it left the pickups list, or a taken key left the keys list. */
+export function pickupTaken(session: BotSession, item: PickupPlacement): boolean {
+  if (session.world.pickups().includes(item.id)) return false;
+  if (item.kind === "key" && !session.world.keys().includes(item.id)) return false;
+  return true;
+}
+
+/** The elevator exit point: a room door stand, or the point past the landing when there is none. */
+export function rideExitTarget(
+  session: BotSession,
+  shaftPlace: object,
+  shaft: string,
+  landing: { x: number; y: number; z: number },
+  destination: { x: number; y: number; z: number },
+  cabY: number,
+): { x: number; y: number; z: number } {
+  const room = (shaftPlace as { room?: string }).room;
+  if (room) {
+    for (const state of session.world.doors()) {
+      if (!state.id.startsWith(`${room}.`)) continue;
+      const body = session.world.doorBody(state.id);
+      if (!body) continue;
+      for (const side of ["out", "in"] as const) {
+        const stand = doorStand(body, side);
+        const point = { x: stand.x, y: cabY, z: stand.z };
+        const place = session.world.placeOf(point)?.id;
+        if (place && place !== shaft) return point;
+      }
+    }
+  }
+  // No usable room door: step past the in-cab landing, away from its centre.
+  const dx = destination.x - landing.x;
+  const dz = destination.z - landing.z;
+  const len = Math.hypot(dx, dz);
+  if (len > 1e-6) return { x: destination.x + (dx / len) * 2, y: cabY, z: destination.z + (dz / len) * 2 };
+  return { x: destination.x, y: cabY, z: destination.z };
+}
+
+/** The centre of an elevator cab polygon at a y. */
+export function cabCentre(polygon: ReadonlyArray<readonly [number, number]>, y: number): { x: number; y: number; z: number } {
+  if (polygon.length === 0) return { x: 0, y, z: 0 };
+  let x = 0;
+  let z = 0;
+  for (const point of polygon) {
+    x += point[0];
+    z += point[1];
+  }
+  return { x: x / polygon.length, y, z: z / polygon.length };
 }
 
 /** The low-level state the walk helpers capture; the brain supplies it per run. */
