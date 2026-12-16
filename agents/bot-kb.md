@@ -5,13 +5,12 @@ brain, the mailbox and command surface, and the live drivers. This is the layer
 above `agents/codemap.md`: the map, not the index. Every claim names the file and
 symbol; the codemap owns `:line`.
 
-Scale (2026-11-23): 11 modules, ~4.7k lines; 8 NDJSON scenarios under `tests/`.
-The drivers under `tests/` are rapid prototypes, not model content, and the unit
-tests are `test/bot-*.test.ts`, not the drivers.
+The codemap owns the module/line counts; the unit tests are `test/bot-*.test.ts`
+and the nav/gym tests, not the drivers under `tests/`.
 
 The lane's state — containers, keys, lifetimes — is §13.
 
-*Last verified: 2026-12-05 @ ef07fea.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 ## 1. Boot and connect
 
@@ -46,58 +45,69 @@ pickups, claims, `msg` batches, and grenade poses.
 
 The accessors are the brain's whole surface: `self`, `others`, `healthOf`,
 `door`/`doors`, `cabs`, `grenades`/`landed`, `claims`, `messages`, `playerIds`,
-`weapon`/`ammo`, `placeOf`, `summary`, `sceneGraph`/`sceneGraphHash`, `regions`.
+`weapon`/`ammo`, `placeOf`, `summary`, `sceneGraph`/`sceneGraphHash`, `regions`, `teamOf`.
 
 Two rings bound memory: `MSG_RING` keeps the last 64 signal rows and `messages()`
 returns a copy; `landed` keeps the last 16 stop poses. `pickupPlacements()`
-deliberately keeps taken ids, so a plan can still name them.
+deliberately keeps taken ids, so a plan can still name them. The host roster is the team truth: `teamOf` classifies a pawn; the 302 friend/foe
+targets only the opposite team, an unknown team (a wander NPC) is neutral, and
+the operator is never a foe.
 
 ## 3. The brain
 
-**Owns:** the mission loop — plan, step, replan, fight.
+**Owns:** the mission loop — plan, step, replan, fight — and the JSON tuning it
+reads.
 
 `runBrain`/`runMission`/`runAttack` (`brain.ts`) drive the frozen shared planner
-(`src/shared/bots/goap.ts`) with the shared actions, goals, cover, and state.
-`STEP_MS` is the per-step sleep and `REPLAN_MS` the periodic replan.
+(`src/shared/bots/goap.ts`) with the shared actions, goals, cover and state. The
+brain reads the **resolved JSON brain** (`brain-json.ts`: `resolveBrainFile`/
+`loadBrain`, `DEFAULT_DOCTRINE`, the policy; `--brain`/role+risk/`extends`);
+`D.*` and `policy.params` are the tuning layer, not code constants. The plan
+budgets (`D.plan.*`: safety 600 ms, threat 1 500 ms, cold 4 000 ms, replan 5 s),
+the settle (`D.attack.faceSettleMs`), the fire band (`D.attack.fireMinM`/
+`fireMaxM`), the retreat (`D.attack.retreatHp`/`retreatThreats`/`retreatThreatM`)
+and the movement windows are the doctrine's. `brain-genome.ts` (`GENE_SPECS`)
+and `brains/brain-search.json` are the bounded GA whitelist; `getGene`/`setGene`
+never mutate the input.
 
-Two plan budgets: `PLAN_BUDGET_MS` (250) for a periodic safety replan on the same
-state, and `COLD_PLAN_BUDGET_MS` (4000) for the first plan and the first plan
-after an action, a door/pickup change, or a `stuck`. `goap.plan` calls `h(start)`
-before its first `expired()` check, so a changed state's cold route compile is
-charged here; the safety pool keeps 250 ms.
+### The navigation seam (R1)
 
-Pursuit has its own cadence (`PURSUE_*`): re-plan at 5 Hz, re-plan on drift, a
-two-pose velocity window, and a lead cap. Combat policy: a fire band of 12–18 m,
-the body turns and settles (`FACE_SETTLE_MS`) before the frame fires, and a
-retreat below `retreatHp` or against `retreatThreats` within `retreatThreatM` (the doctrine's attack tier),
-then cover. `createMotionPredictor` (`predict.ts`) snaps above 1 m of error and
-blends 20% otherwise.
+`nav/` is the one movement source: `nav/service.ts` (`NavTarget` — goTo,
+goToDoor, crossPortal, standAt, ride, rideTo, unlock, pickup, walkPoint —
+`Navigator.navigate`, and the typed `NavState`: plan/stand/resolvedStand/
+standYawSet/operatorId/sticky/collected/resolveStand/worldState), `nav/move.ts`
+(the constants, geometry helpers, `createWalker`, `LowLevelNav`,
+`pursuitStalled`/`approachStalled`), `nav/navigate.ts` (`navigateCrossPortal`/
+`pressDoor`), `nav/failures.ts` (`NavFailureReason`, the six typed reasons),
+`nav/types.ts` and `portal-queue.ts` (`PortalQueue`: FIFO within a priority, one
+granted bot per door, release grants the next, TTL). A plan step maps to a
+`NavTarget`; the brain calls `navigator.navigate`. The old `beginDoor`/
+`chooseStand`/`walkToPlace` fallbacks (rank chain, `shut-near-side`, `landing`,
+`dewedge`, door reroute, `queue-unreachable`) are deleted (344); the 325 team-door
+pin/step is one source (`TEAMDOOR` is the hall→outside leaf nearest the team
+centroid; no far-side door → no step), and the 325b queue holds (`QUEUE wait`/
+`stand-wait`, bounded by `queueHoldMs`) remain.
 
-### The door step (244–272)
+A crossing is the 327 `crossPortal` macro (request the token, stable keep-right
+slot, wait, align, press, the 267 passage, clear ≥1.5 m, release). The follower's
+`arrived` is the arrival contract (the 336 fix removed the second 0.35 m gate);
+the token releases on goal/abort/failure/clear. No alternate-target reroute
+remains (`alternateTargets=0`; the 344 rows are the 337/340 baseline).
 
-A `goToDoor:<door>:<place>` step names its stand side (213). The team crossing is
-rank-ordered through the **host claim table**, not by position: `queueGate`
-(`brain.ts`) passes rank 0 at once, a follower once it has seen the previous rank
-own and release the key, and either branch after 12 s (`prev-never-claimed` /
-`prev-not-released`). The follower's queue point is behind the door
-(`teamQueueM × rank`) and its near offset sideways, so it never walks back to the
-leader's stand. `crossingGuard` refuses to re-plan the same door within 10 s of a
-finished crossing; `crossingArm` arms it on the far-side place change, not the
-near-stand door-step done; `pickupHeld` holds a pickup replan during a
-`goToDoor`/`goTo:outside` step. `walkCell` keeps the 0.25 m walk leg on a doorless
-route and 0.1 m on a door route (259).
+### The hunt, cover and arm
 
-A short landing uses `landingStand` (261): 0.2 m steps from the default stand
-toward the leaf until capsule-free. A shut door whose named stand is across the
-leaf is approached from the pawn's side (`shutNearStand`, 269; `SHUT-near-side`).
-An open door is crossed by the `doorPassage` point strip (`nav/follow.ts`: the
-exact wall gap minus a 5 mm inset, never wider than the physical gap) and, when
-the walk names one, by a `DoorThreadGeometry` corridor — enter within 1.5 m of the
-wall plane, exit 0.25 m past it, 0.4 m centerline lookahead, 0.27 scale, no side
-probes; a 20-tick stall backs off 0.5 m and re-threads at most 3 times. A blocked
-start cell is de-wedged to `nearestFreeCell` within 1.5 m before the follower
-resumes. Tests: `test/bot-brain-team.test.ts`, `test/nav-stand.test.ts`,
-`test/nav-passage.test.ts`.
+`enemiesFor` (`commands.ts`) marks **only the opposite team** as a target: an
+unknown team (a wander NPC) is neutral and the operator is never a foe (302).
+The 306 hunt with `foes:true` is foes-only; it switches a stalled/unplannable foe
+after 15 s (1.5 m progress), blacklists it for 20 s, and `--match-until destroy`
+ends on a wipe. The 307 `pursuitStalled` (path > 3 m, net < 0.5 × path over 6 s)
+and 308 `approachStalled` (distance closure < 0.5 m over 6 s) feed the switch;
+the 310 sample type `{x, z, at}` and 7 s prune fix the race. The 312 cover fire is
+`policy.params.coverFire` (HOLD/PEEK/BURST; `burstMs`/`peekOutM`/`coverHoldMs`);
+`inCover` is a real fact from the cover point and the hostile LOS. The arm keeps
+a seat in its hall while local crates exist, bounds each crate (`PER_CRATE_MS`)
+and blacklists a crate that reported `stuck: avoid` (313/314); weapon ids are
+opaque.
 
 Exit codes: 0 met; 2 no plan, refused, lost, `no_ammo`, died, or retreat; 3
 timeout; 4 auth/seat.
@@ -120,11 +130,27 @@ patrol loop, or a stand target; execution is `brain.ts`.
 `transcript.ndjson`, and `notes.md`. A row is returned at most once until the
 inbox is truncated; `NOTE_MAX` bounds the note text.
 
-`createCommandHost` (`commands.ts`) is the production interface: twelve typed
-handlers (`CommandName`), `dispatch`, `status`, `abort`, and the
-`CommandResult`/`CommandArtifact`/`CommandStatus` shapes. One dispatch at a time;
-`TASK_TIMEOUT_MS` (180 s) clamps a task; the packed status is trimmed to
-`MAX_TEXT` (256) for the host's text frame.
+`createCommandHost` (`commands.ts`) is the production interface: **22 typed
+handlers** (`arm`, `goto`, `stand`, `path`, `gotoAt`, `walk`, `reload`, `hunt`,
+`patrol`, `retrieve`, `getkey`, `projectile`, `seekHealth`, `takeCover`,
+`returnFire`, `retreat`, `rearm`, `survive`, `defend`, `assault`, `regroup`,
+`brain`), `dispatch`, `status`, `abort`, and the `CommandResult`/`CommandArtifact`/
+`CommandStatus` shapes. One dispatch at a time; `TASK_TIMEOUT_MS` (180 s) clamps
+a task; the packed status is trimmed to `MAX_TEXT` (256) for the host's text
+frame. The `brain` command validates a JSON brain under `brains/` (≤64 KiB, the
+closed schema, `force` preempts a busy task) and swaps the live seat's brain; the
+old brain stays on failure. The `hunt ... foes` flag is foes-only (302/306); the
+`arm` is hall-locked with a per-crate budget and a stuck-crate blacklist
+(313/314); the `returnFire`/`coverFire` policy drives the 312 cover cycle.
+
+The **team JSON** (`teams/team-a.json`/`team-b.json`; `team-json.ts` `TeamFile`/
+`TeamMember`/`loadTeam`/`memberAt`/`resolveMemberBrain`) is the closed per-seat
+spec: unique seats, a model in the view's choices, a brain path or role+risk that
+resolves, `spawn`/`friends`/`foes`/`objective`; the loader never mutates the
+view. The team brains (`brains/team-*.json`) are the members' `--brain` variants.
+`ce-bot connect --team <file> --seat <n>` (and `--dry-run`) resolves the member;
+an explicit `--model`/`--brain`/`--role` wins; the probe shell uses the same
+member map. The team files are data, not code (301).
 
 `tests/command-host.ts` is the driver over both: CLI, token, socket, mailbox,
 recorder, trace, and the `start`→`done`/`fail` envelope. It no longer holds the
@@ -146,9 +172,13 @@ behaviours.
 
 ## 7. Determinism
 
-The brain and the sensor take a clock and the `splitMix` RNG from the caller; the
-shared planner and `aim` state their determinism. `predict` is a pure per-`dt`
-model. A new hidden clock in this lane would break replays.
+The brain and the command host take an injected clock: `BrainOptions.now` and
+`CreateCommandHostOptions.now` (default `Date.now`; the 291/299). The GA harness
+passes a controllable `now`; the seven wall-clock sites (the claim deadlines,
+`waitForGraph`, the grid trace, `sleepRest`) stay wall-clock. The brain and the
+sensor take the `splitMix` RNG from the caller; the shared planner and `aim`
+state their determinism; `predict` is a pure per-`dt` model. A new hidden clock in
+this lane would break replays.
 
 ## 8. Single sources
 
@@ -157,6 +187,16 @@ The bot imports, never copies: `bot-protocol.ts`, `wire.ts`, `arena-view.ts`,
 `bots/goap.ts` live in `src/shared/`, one file each, shared with the host and the
 browser.
 
+The bot's own movement seam is one source: `nav/service.ts` (`Navigator`/
+`NavState`/`LowLevelNav`), `nav/navigate.ts` (`navigateCrossPortal`/`pressDoor`),
+`nav/move.ts` (the low-level helpers and `pursuitStalled`/`approachStalled`),
+`nav/types.ts`, `nav/failures.ts`, and `portal-queue.ts`; `brain.ts` imports it.
+The resolved brain is one source: `brain-json.ts` (`DEFAULT_DOCTRINE`,
+`resolveBrainFile`/`loadBrain`) and `brain-genome.ts` (`GENE_SPECS`); the GA
+whitelist is `brains/brain-search.json`; the team files are `teams/*.json` read by
+`team-json.ts`. The shared `src/shared/nav/{route,legs,grid,path,follow}.ts`
+remain the geometry/follower.
+
 ## 11. Invariant index
 
 <!-- generated: bot.11 -->
@@ -164,6 +204,11 @@ browser.
 |---|---|---|---|---|---|---|
 | KB-bot-11-1 | `createCommandHost` | one dispatch at a time; a second dispatch while busy rejects with `code:1,why:"busy"` | test/bot-commands.test.ts::dispatch_rejects_while_busy | — | — | 2026-12-05 @ ef07fea |
 | KB-bot-11-2 | `openMailbox.poll` | a row at most once until the inbox is truncated; a truncated inbox restarts at zero | test/bot-mailbox.test.ts::mailbox_polls_only_new_rows_and_restarts_after_truncation | — | — | 2026-12-05 @ ef07fea |
+| KB-bot-11-3 | `PortalQueue` | FIFO within a priority; one granted bot per door; release grants the next head; a TTL frees a lost holder | test/bot-portal-queue.test.ts::portal_queue_grants_one_at_a_time | @invariant | — | 2026-12-16 @ ec92bc1 |
+| KB-bot-11-4 | `navigateCrossPortal` | request/slot/wait/align/press/thread/clear/release; the follower's arrived is the arrival contract (336); one retry; no alternate-target fallback (344) | test/bot-nav-fallback.test.ts::bot_nav_target_has_no_fallback_branches | — | — | 2026-12-16 @ ec92bc1 |
+| KB-bot-11-5 | `createNavigator` | the NavTarget union (goTo/goToDoor/crossPortal/standAt/ride/rideTo/unlock/pickup/walkPoint) goes through Navigator.navigate; the typed NavState owns plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected; the 325 team-door pin/step is one source | test/bot-nav-target.test.ts::bot_nav_target_accepts_every_union_kind_and_the_typed_state | — | — | 2026-12-16 @ ec92bc1 |
+| KB-bot-11-6 | `createCommandHost` | the hunt's friend/foe (302) and foes-only switch/elimination (306); the arm hall-lock and crate bounds (313/314); the live brain swap (294); one dispatch at a time | test/bot-brain-arm.test.ts::arm_hall_lock_prefers_a_local_crate_over_a_nearer_other_place_one | — | — | 2026-12-16 @ ec92bc1 |
+| KB-bot-11-7 | `loadTeam` | the closed team file: unique seats, a model in the view's choices, a brain path or role+risk that resolves, spawn/friends/foes/objective; the loader never mutates the view; memberAt is the per-seat member | test/bot-team-json.test.ts::team_loader_validates_the_closed_schema | @invariant | — | 2026-12-16 @ ec92bc1 |
 <!-- /generated -->
 
 ## 12. Layer map
@@ -218,10 +263,10 @@ cross-layer contract is `agents/shared-model.md` §13.
 | KB-bot-13.3-2 | B | abort | `abortRequested` | boolean | — | abort command | one task |
 | KB-bot-13.3-3 | B | last result | `lastResult` | `{id, ok}` | — | dispatch end | replaced per command |
 | KB-bot-13.3-4 | B | status | packed body | ≤ `MAX_TEXT` 256 | — | dispatch | per command |
-| KB-bot-13.3-5 | B | door claim | `doorClaim` (`brain.ts`) | string | `door:<team>:<doorId>` | `beginDoor` | one door step; released on done |
-| KB-bot-13.3-6 | B | rank gate | `prevSeen`, `gateWait` | numbers | — | `queueGate` | per door step; two 12 s timeout branches |
 | KB-bot-13.3-7 | B | crossing guard | `lastDoorDone`, `pendingDoor` (`DoorDone`) | `{id, at, place}` | — | door-step done, place change | 10 s window; one shot |
-| KB-bot-13.3-8 | B | de-wedge | `dewedge`, `dewedgeTicks` | `{x,z}` + ticks | — | `beginDoor` | ≤15 ticks, within 1.5 m |
+| KB-bot-13.3-9 | B | live brain override | `brainPath`, `preempted` (`commands.ts`) | path + the busy task | — | `brainUpload` (`brain` command) | per live seat; the old brain on failure; `force` preempts |
+| KB-bot-13.3-10 | B | hunt target/blacklist | `tgt`, `blacklist`, `huntStart` (`commands.ts`) | foe id → expiry | — | the `hunt` handler | per hunt; 15 s switch, 20 s blacklist |
+| KB-bot-13.3-11 | B | arm crate choice | `tried`, `stuckCrates`, `PER_CRATE_MS` (`commands.ts`) | crate id set + the pin | — | the `arm` handler | per arm; a stuck crate is skipped |
 <!-- /generated -->
 
 ### 13.4 Mailbox
@@ -240,14 +285,27 @@ cross-layer contract is `agents/shared-model.md` §13.
 - `MSG_RING` and `landed` drop the oldest row, never grow.
 - `TASK_TIMEOUT_MS` clamps a command's seconds; the status is trimmed to `MAX_TEXT`.
 
+### 13.6 Navigation service
+
+<!-- generated: bot.13.6 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-bot-13.6-1 | B | movement target/state | `NavTarget`/`NavState` (`nav/service.ts`) | the 9 target kinds; plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected | — | `Navigator.navigate`/the target setter | per target step; sticky/collected per goal |
+| KB-bot-13.6-2 | B | portal reservations | `PortalQueue`/`portalQueue` (`portal-queue.ts`) | tickets/grants per door | door id → active/rows | `request`/`release`/`expire` | per crossing; the TTL frees a lost holder |
+<!-- /generated -->
+
 ## 14. Open gaps
 
 - The message sender (`connection.ts` `messages.say`) has no unit test: it is a
  live-session closure.
 - A rejected message is silent to the sender (`stats().dropped` is operator-only);
  a msgReject frame (not yet defined) is the documented follow-up.
-- The door thread's 1.5 / 0.25 / 0.4 / 0.27 numbers come from the 267 matrix and
- live runs; no offline suite drives the corridor — `bot-brain-team.test.ts` covers
- the gates, not the thread, so a change to it is verified live.
-- The shut-near-side override (269) has a `nav-stand.test.ts` unit test and one
- live run; if the near stand is itself blocked, the far-side stand still wedges.
+- **R1 gate / POCS row 56** — the 344 fallback deletion, the 345 post-unlock
+  caller and the 2-bot/8-bot/16-bot rows are in; the full R1 gate/POCS row 56 and
+  the 334 arm/safety/elevator and 339 live-host/load known-fails remain open.
+- **R2–R4** — ORCA avoidance, the typed step runtime and the brain split remain
+  the research's next phases; `brain.ts` still owns the attack/high-level loop.
+- **Cover-fire tempo** — the 312 match is a silent draw; the GA tuning and G2 gate
+  remain.
+- The door thread's 1.5 / 0.25 / 0.4 / 0.27 corridor still has no offline suite
+  (`test/nav-gym-baseline.test.ts` is the R0/R1 characterization).

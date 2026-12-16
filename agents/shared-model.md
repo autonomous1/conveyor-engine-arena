@@ -6,7 +6,7 @@ shared state model plus the cross-layer contract (§13). The flow (§1–§10) i
 that names `shared-kb` §13 still means this §13.
 `agents/shared-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 ## 11. Invariant index
 
@@ -28,6 +28,9 @@ Existing `@invariant`s and the consumer that relies on each:
 | KB-shared-11-9 | `unlock` | the key stays held; one key opens every leaf that names it | test/invariants.test.ts::unlock_keeps_key | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-shared-11-10 | `hasLineOfSightDag` | the DAG holds no door or pawn triangles; a shut door must be in `dynamic` to block | test/spatial-dag.test.ts::dag_los_agrees_with_the_flat_boxes_and_keeps_dynamic | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-shared-11-11 | `sweepIndexed` | the same closest hit as `sweepSegment` | test/grenade-sweep.test.ts::grenade_sweep_indexed_matches_linear | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-shared-11-12 | `portalAllowed` | a hall↔outside step excludes the interior-room door and the far-leaf side; the legal set is per plan | test/nav-route.test.ts::choose_portal_excludes_the_interior_and_far_leaf | @invariant | — | 2026-12-16 @ ec92bc1 |
+| KB-shared-11-13 | `choosePortal` | the chosen portal is the legal pad-side leaf nearest the target then the pad; a portal with no legal side keeps all candidates | test/nav-route.test.ts::choose_portal_prefers_the_pad_side_leaf | @invariant | — | 2026-12-16 @ ec92bc1 |
+| KB-shared-11-14 | `shouldYield` | the lower id leads, both directions | test/nav-follow.test.ts::shouldYield_is_the_lower_id_rule | @invariant | — | 2026-12-16 @ ec92bc1 |
 <!-- /generated -->
 
 
@@ -130,7 +133,9 @@ linked from the `X` rows rather than restated here.
 | KB-shared-13.4-13 | B | fire / grenade gates | `FireGate`, `GrenadeGate` (`grenade.ts`), `admitFire`/`admitGrenade` | per client | seq → accepted | host `onFrame` | per session |
 | KB-shared-13.4-14 | B | grenade body | `GrenadeBody` (`grenade.ts`), `stepGrenade` | per body | id → body | host tick | ≤ `GRENADE_LIFE_S` 4 s |
 | KB-shared-13.4-15 | B | LOS gate | `losGate` (`hitscan.ts`) | closure | — | per bot | injected clock |
-| KB-shared-13.4-16 | S | door passage | `doorPassage` (`nav/follow.ts`), `Passage` | strip | — | `brain.ts` `walkToPlace`, per walk | per walk; exact wall gap − 5 mm inset, never wider than the gap |
+| KB-shared-13.4-16 | S | door passage | `doorPassage` (`nav/follow.ts`), `Passage` | strip | — | `nav/move.ts`/the R1 seam, per walk | per walk; exact wall gap − 5 mm inset, never wider than the gap |
+| KB-shared-13.4-17 | S | portal preference | `portalAllowed`/`choosePortal`/`portalCandidates` (`nav/route.ts`), `PortalPreference` | candidate set | — | per plan (the 319) | per plan; the stand/target and the team centroid |
+| KB-shared-13.4-18 | S | follower yield | `shouldYield` (`nav/follow.ts`) | lower id | — | per step (the 324) | per step; both directions |
 <!-- /generated -->
 
 ### 13.5 Single sources

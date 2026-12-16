@@ -83,6 +83,15 @@
       "file": "server/messages.ts"
     },
     {
+      "id": "KB-host-12-10",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "createMatchTelemetry",
+      "class": null,
+      "file": "server/telemetry.ts"
+    },
+    {
       "id": "KB-host-13.1-1",
       "layer": "host",
       "section": "13.1",
@@ -506,6 +515,33 @@
       "file": "hitscan.ts"
     },
     {
+      "id": "KB-shared-11-12",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "portalAllowed",
+      "class": null,
+      "file": "nav/route.ts"
+    },
+    {
+      "id": "KB-shared-11-13",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "choosePortal",
+      "class": null,
+      "file": "nav/route.ts"
+    },
+    {
+      "id": "KB-shared-11-14",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "shouldYield",
+      "class": null,
+      "file": "nav/follow.ts"
+    },
+    {
       "id": "KB-shared-11-pin-1",
       "layer": "shared",
       "section": "11.pins",
@@ -907,6 +943,24 @@
       "section": "13.4",
       "kind": "state",
       "symbol": "door passage",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-17",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "portal preference",
+      "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.4-18",
+      "layer": "shared",
+      "section": "13.4",
+      "kind": "state",
+      "symbol": "follower yield",
       "class": "S",
       "file": null
     },
@@ -1415,6 +1469,51 @@
       "file": "mailbox.ts"
     },
     {
+      "id": "KB-bot-11-3",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "PortalQueue",
+      "class": null,
+      "file": "portal-queue.ts"
+    },
+    {
+      "id": "KB-bot-11-4",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "navigateCrossPortal",
+      "class": null,
+      "file": "nav/navigate.ts"
+    },
+    {
+      "id": "KB-bot-11-5",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createNavigator",
+      "class": null,
+      "file": "nav/service.ts"
+    },
+    {
+      "id": "KB-bot-11-6",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createCommandHost",
+      "class": null,
+      "file": "commands.ts"
+    },
+    {
+      "id": "KB-bot-11-7",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "loadTeam",
+      "class": null,
+      "file": "team-json.ts"
+    },
+    {
       "id": "KB-bot-13.1-1",
       "layer": "bot",
       "section": "13.1",
@@ -1577,24 +1676,6 @@
       "file": null
     },
     {
-      "id": "KB-bot-13.3-5",
-      "layer": "bot",
-      "section": "13.3",
-      "kind": "state",
-      "symbol": "door claim",
-      "class": "B",
-      "file": null
-    },
-    {
-      "id": "KB-bot-13.3-6",
-      "layer": "bot",
-      "section": "13.3",
-      "kind": "state",
-      "symbol": "rank gate",
-      "class": "B",
-      "file": null
-    },
-    {
       "id": "KB-bot-13.3-7",
       "layer": "bot",
       "section": "13.3",
@@ -1604,11 +1685,29 @@
       "file": null
     },
     {
-      "id": "KB-bot-13.3-8",
+      "id": "KB-bot-13.3-9",
       "layer": "bot",
       "section": "13.3",
       "kind": "state",
-      "symbol": "de-wedge",
+      "symbol": "live brain override",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-10",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "hunt target/blacklist",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.3-11",
+      "layer": "bot",
+      "section": "13.3",
+      "kind": "state",
+      "symbol": "arm crate choice",
       "class": "B",
       "file": null
     },
@@ -1628,6 +1727,24 @@
       "kind": "state",
       "symbol": "recorder files",
       "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.6-1",
+      "layer": "bot",
+      "section": "13.6",
+      "kind": "state",
+      "symbol": "movement target/state",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.6-2",
+      "layer": "bot",
+      "section": "13.6",
+      "kind": "state",
+      "symbol": "portal reservations",
+      "class": "B",
       "file": null
     }
   ],
@@ -1651,7 +1768,8 @@
         "KB-host-12-6",
         "KB-host-12-7",
         "KB-host-12-8",
-        "KB-host-12-9"
+        "KB-host-12-9",
+        "KB-host-12-10"
       ],
       "edges": 0
     },
@@ -1728,7 +1846,10 @@
         "KB-shared-11-8",
         "KB-shared-11-9",
         "KB-shared-11-10",
-        "KB-shared-11-11"
+        "KB-shared-11-11",
+        "KB-shared-11-12",
+        "KB-shared-11-13",
+        "KB-shared-11-14"
       ],
       "edges": 0
     },
@@ -1790,7 +1911,7 @@
       "title": "Nav and bot derived",
       "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
       "counts": {
-        "S": 13,
+        "S": 15,
         "B": 3,
         "X": 0
       },
@@ -1891,7 +2012,12 @@
       },
       "invariants": [
         "KB-bot-11-1",
-        "KB-bot-11-2"
+        "KB-bot-11-2",
+        "KB-bot-11-3",
+        "KB-bot-11-4",
+        "KB-bot-11-5",
+        "KB-bot-11-6",
+        "KB-bot-11-7"
       ],
       "edges": 0
     },
@@ -1942,6 +2068,19 @@
       "counts": {
         "S": 1,
         "B": 1,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "bot",
+      "n": "13.6",
+      "title": "Navigation service",
+      "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
+      "counts": {
+        "S": 0,
+        "B": 2,
         "X": 0
       },
       "invariants": [],

@@ -78,6 +78,15 @@ sections:
         decision: "D12"
         verified: "2026-12-05 @ ef07fea"
 
+      - id: "KB-host-12-10"
+        symbol: "createMatchTelemetry"
+        statement: "the per-match sink counts fire/hit/wound/death/health and its snapshot() is pure; the GA reads the row, not an internal array."
+        file: "server/telemetry.ts"
+        test: "test/fire-telemetry.test.ts::the_sink_counts_the_sequence"
+        tag: "—"
+        decision: "—"
+        verified: "2026-12-16 @ ec92bc1"
+
   - n: "13.1"
     title: "Read-only inputs (boot-only)"
     kind: "state"

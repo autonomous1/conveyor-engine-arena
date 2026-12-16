@@ -15,7 +15,7 @@ Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 `floorIndexFor` rebuild 0.89 ms, `DoorBlockers.sync` 33 µs, `hasLineOfSight`
 3.8 µs, F1–F10/H1–H11) are cited, not re-derived.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 ## 1. Layer map
 
@@ -155,7 +155,16 @@ floor boxes; `buildGrid` (-ish) makes the occupancy grid.
 `createRoadCache` (`nav/route.ts`) keeps one compiled net per gate
 signature; `planRoute`/`planLegs` consume it. `nav/legs.ts` memoizes
 `navBoxes` per walk (`boxes ??=`), so the 460 µs build is per replan, not per
-tick. `follow.ts` turns a path into an input frame and owns `doorStand`.
+tick. `follow.ts` turns a path into an input frame and owns `doorStand` and the
+`doorPassage` strip.
+
+`portalAllowed`/`choosePortal`/`portalCandidates` (`nav/route.ts`; the 319) are
+the single portal rule: a hall↔outside step excludes the interior-room door and
+the far-leaf side; the legal set is the portal nearest the target then the pad.
+`actions.ts` grounds `goToDoor` with the runtime `PortalPreference` (the
+stand/target and the team centroid); `follow.ts` names an aperture wedge at 20
+ticks (`APERTURE_STUCK_TICKS`; `FollowStep.reason: "aperture"`) and the 324
+yield is `shouldYield` (the lower id leads, both directions).
 
 ## 7. Bots
 

@@ -6,7 +6,7 @@ state model (§13), the known quirks, and the layer map. The runtime flow
 ones, so a task that names `host-kb` §13 still means this §13.
 `agents/host-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 ## 11. Hot-path table
 
@@ -53,6 +53,7 @@ Existing `@invariant`s that protect this layer (from the codemap):
 | KB-host-12-7 | `createRoadCache` | one net per gate signature | test/bots-nav-invariants.test.ts::road_cache_one_net_per_signature | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-host-12-8 | `resolvedScopes` | extras never remove a default scope | test/server-invariants.test.ts::resolved_scopes_keep_defaults | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-host-12-9 | `createArenaMessages` | one `seq` per sender, monotonic; a row leaves the queue only by `tick` or `drop` | test/messages.test.ts::msg_batches_and_stamps_the_sender | @invariant | D12 | 2026-12-05 @ ef07fea |
+| KB-host-12-10 | `createMatchTelemetry` | the per-match sink counts fire/hit/wound/death/health and its snapshot() is pure; the GA reads the row, not an internal array | test/fire-telemetry.test.ts::the_sink_counts_the_sequence | — | — | 2026-12-16 @ ec92bc1 |
 <!-- /generated -->
 
 Missing, found by this review (report findings, not tags): the grenade body

@@ -3,7 +3,7 @@
 > The numbers the arena is judged by, each with the section that owns it. This
 > view never copies a measurement's value; it links the row.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 | Quality | Requirement | Source | Checked by |
 |---|---|---|---|
@@ -11,10 +11,11 @@
 | Host tick | 20 Hz (50 ms) tick; the per-tick order is a contract | `host §2` | `TICK_MS`; the tick order tests |
 | Snapshot cadence | At most one snapshot per client per tick (20/s), with backpressure | `host §10` | the snapshot path and its tests |
 | Plan budgets | Safety plan 600 ms, threat plan 1 500 ms, cold plan 4 000 ms; periodic replan 5 s | `bot §3` | `DEFAULT_DOCTRINE`; `bot-brain-json.test.ts` |
+| Navigation readiness | 0 bot-bot/bot-wall collisions per 100 m; 0 stuck > 5 s; route retry < 1%; no replans inside a committed crossing; 8 bots through one 1.07 m door ≥ 0.5 bot/s; the gym is the gate | `bot §3`; the 2026-12-14 brain-refactor research §6 | `test/nav-gym-baseline.test.ts`; `packages/bot-client/tests/nav-gym.ts` |
 | Read window | A KB file is ≤ 312 lines (78% of a 400-line window) | model-developer brief | `kb-length` |
-| Test cadence | Scoped loop per task; full `npm test` on push/PR and every two hours | `agents/AGENTS.md` | CI; no full-suite count is written here |
+| Test cadence | The scoped test loop has a 15-minute budget and a two-fix stop (D31); the full `npm test` is the merge gate on push/PR and every two hours | `agents/AGENTS.md`; D30/D31 | CI; the coder's report records the loop |
 | Trust boundary | Inbound frames untrusted; host snapshots trusted but unvalidated | `shared §2` | the parser and `asSnapshot` tests |
-| Determinism | The brain, sensor and planner take a clock/RNG; no hidden clock in the lane | `bot §7` | the live-loop replays; no unit gate |
+| Determinism | The brain, sensor and planner take a clock/RNG; the injected `now` (291/299); no hidden clock in the lane | `bot §7` | the live-loop replays; no unit gate |
 
 The quality view is deliberately **source-linked, not source-copied**: a change
 to a budget moves the owning section, and this table keeps pointing at it. The

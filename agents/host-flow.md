@@ -15,7 +15,7 @@ The arena loader is `src/server/world-loader.ts`; the numbers come from
 `world.listObstacles()`, `view.doors`, `view.elevators`, `view.pickups`, and
 `agents` after `loadArena()`.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 ## 1. Boot and composition
 
@@ -239,6 +239,13 @@ helper (`src/server/audit.ts`). `pickupHost.take` runs in `onTick`
 (`src/server/pickups.ts`), which finds the placement obstacle then
 `splice`s the live array. The changed length is what tells
 `floorIndexFor` to rebuild on the next floor query.
+
+**Match telemetry (290).** `createMatchTelemetry` (`src/server/telemetry.ts`) is the
+per-match sink the in-process host owns: the fire/hit/wound/death/health rows and
+the counts, with a pure `snapshot()`. `fire.ts`/`health.ts`/`game.ts`/
+`arena-host.ts` emit into it; the GA reads the row; it is not a wire frame.
+`test/fire-telemetry.test.ts` and `test/ga-telemetry.test.ts` pin the counts.
+
 
 ## 10. Snapshot path and backpressure
 

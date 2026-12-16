@@ -3,7 +3,7 @@
 > The ubiquitous language of the arena. A term here means the same thing in every
 > layer; the source section is the authority.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-16 @ ec92bc1.*
 
 | Term | Definition | Source | Aliases |
 |---|---|---|---|
@@ -25,5 +25,9 @@
 | pinned | A single-source test pair recorded in the §11 table | `shared §11` | test pin |
 | leak | A resource (seat, timer, body, listener) that outlives the session that made it | `host §13.5` | session leak |
 
+| navigation seam | The one movement API the brain calls (`Navigate`/`NavTarget`/`NavState`); `nav/service.ts` | `bot §3` | Navigate, Navigator |
+| portal queue | The per-door reservation queue (`PortalQueue`): one granted bot, FIFO within a priority, release grants the next, TTL | `bot §3` | reservation queue, door queue |
+| team file | The closed per-seat JSON (`teams/team-*.json`) naming the model/brain and friend/foe | `bot §5` | team JSON |
+| GA genome | The bounded `GENE_SPECS` whitelist the search mutates (`brains/brain-search.json`) | `bot §3` | genome, gene |
 Term drift is a finding: if a section renames a term, this table is updated in the
 same pass and the `kb-index`/`kb-section-refs` lints keep the links honest.

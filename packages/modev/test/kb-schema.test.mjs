@@ -22,8 +22,8 @@ test("the_four_models_validate_against_the_schema", () => {
 
 test("every_row_has_a_unique_id_and_the_four_trace_fields", () => {
   const rows = model.docs.flatMap((doc) => doc.doc.sections.flatMap((section) => section.rows));
-  assert.equal(rows.length, 181);
-  assert.equal(new Set(rows.map((row) => row.id)).size, 181);
+  assert.equal(rows.length, 194);
+  assert.equal(new Set(rows.map((row) => row.id)).size, 194);
   for (const row of rows) {
     for (const field of ["test", "tag", "decision", "verified"]) {
       assert.equal(typeof row[field], "string", `${row.id} has no ${field}`);
