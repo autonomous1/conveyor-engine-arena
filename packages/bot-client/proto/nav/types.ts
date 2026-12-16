@@ -1,3 +1,7 @@
+// ARCHITECTURE: The navigation seam's step/walk/thread types (the R1c-1 type owner).
+// Wiring: `move.ts`, `service.ts` and `navigate.ts` import these types; `brain.ts` re-exports `Running`/`TickStatus`/`Walk`/`UseState`/`DoorThreadGeometry`/`DoorThreadStep` for the existing test surface.
+// Order: type-only module; no runtime state.
+// Invariants: the types have one owner here; the dependency direction is brain -> nav; `TickStatus` remains the one step-result vocabulary.
 import type { Grid } from "../../../../src/shared/nav/grid.js";
 import type { Passage } from "../../../../src/shared/nav/follow.js";
 import type { Pose } from "../../../../src/shared/nav/follow.js";

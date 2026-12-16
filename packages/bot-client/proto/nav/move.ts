@@ -1,3 +1,7 @@
+// ARCHITECTURE: The R1c-1 low-level movement helpers: the walk/stand/thread constants, the moved geometry helpers and `createWalker`.
+// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav`; `navigate.ts` imports the seam helpers; `brain.ts` imports the adapters' helpers and re-exports the test surface.
+// Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed state/portals; no walk is started here.
+// Invariants: the 337 2-bot/place/8-bot/16-bot rows and the 327/328/267 constants are unchanged; no new planner, fallback, tunable or JSON/GA key.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { createFollower, doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
