@@ -42,6 +42,30 @@ not close a finding by "noting it." When a turn needs the operator, end with
 
 ---
 
+## Git commands (operator handoff)
+
+When the operator asks for git commands, or a turn ends with a tree ready to
+commit, analyse the tree before writing a command line:
+
+- `git status --short` and the current diff, `git ls-files --others
+  --exclude-standard`, and `git log --oneline -8` for the recent lane style and
+  whether `plan/` is ignored.
+- Read the current tasks, the reports and the latest gate decision; they say
+  which changes belong to the POC/coder/model commit, what the base is, and
+  whether the gate is met. Match the message to that verdict.
+- Group the commits by lane and concern: a bot proto POC (`packages/bot-client/
+  proto/` + `tests/nav-gym.ts` + `tests/POCS.md`), a coder migration (`src/` +
+  `test/` + the POCS row), and a model/KB/role change (`agents/`). Do not mix a
+  POC with a model/role edit in one commit, and never stage `plan/`.
+- Hand over exact `git add <paths>` + `git commit -m ...` commands, one pair
+  per commit. The subject follows the lane's recent style; the body names the
+  task/gate, the measured result and the residual. State what the tree holds
+  and never invent a path.
+- The operator runs the commands. You do not commit, and you do not run tests
+  for this unless the operator asks.
+
+---
+
 ## Read order (once, when a session is tasked)
 
 A role-only start is one sentence, then wait (`agents/AGENTS.md` § Starting a
