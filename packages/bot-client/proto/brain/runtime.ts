@@ -25,7 +25,7 @@ import type { Running } from "../nav/types.js";
 /**
  * The R3 typed step: today's Running plus the crossing's committed flag.
  * @invariant The runtime owns the flag; the seam's onGoal/onAbort hooks release the token
- *            (test lands: the 331 coder migration).
+ *            (test: committed_abort_hook).
  */
 export type Step = Running & {
   /** True while the step is a committed crossing the runtime protects from the four replan reasons. */

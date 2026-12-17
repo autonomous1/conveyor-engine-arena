@@ -55,9 +55,8 @@
 //   0.25 m (the portal crosses the door);
 //   the walk clearance, the probes, the claim TTLs and the
 //   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
-//   local literal (the R3c/R3d POC's `EXHAUSTED_WAIT_MS` and `ALT_STAND_PENALTY_M` are the
-//   proposed `doctrine.plan.exhaustedWaitMs` and `doctrine.plan.altStandPenaltyM` until the
-//   coder migration adds the keys);
+//   local literal (the R3c/R3d wait and alternative-stand penalty read
+//   `doctrine.plan.exhaustedWaitMs` and `doctrine.plan.altStandPenaltyM`);
 //   every plan/replan/safety/deadline decision reads the injected
 //   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
 //   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
@@ -171,48 +170,30 @@ const PURSUE_SPEED = MOVE_SPEED;
  *            (test: walk_clearance_widens_the_grid_radius).
  */
 export const WALK_CLEARANCE = DEFAULT_DOCTRINE.movement.walkClearanceM;
-/**
- * R3c/R3d — the bounded wait after an exhausted action/target before the planner chooses its
- * different-action response (the alternative stand).
- * @why The runtime's shared failed/stuck one retry is spent; the wait lets the crowd clear,
- *      then the planner re-plans with the exhausted action filtered out and picks a different
- *      action/target (the alternative stand), instead of demoting the goal to `no plan`
- *      (code 2). The one-retry stays per action/target across the run; the same id is never
- *      re-created (no clear/same-id re-approach).
- * @invariant The wait is bounded by this constant; the exhausted action/target is blocked for
- *            the run (test lands: the 353 coder migration).
- * Proposed coder key: `doctrine.plan.exhaustedWaitMs` (default 1500; bounds 500–5000; step 250).
- */
-const EXHAUSTED_WAIT_MS = 1_500;
-/**
- * R3d — the alternative stand action: a distinct action id/target for the mission STAND goal, a
- * clear stand point beside the resolved stand. The penalty makes the planner prefer the primary
- * `standAt` action; after the primary's one-retry is exhausted (the action is blocked), the
- * alternative is the only stand action. The min/scale mirror the shared `standAt` action
- * (MIN_M 0.5 m, WALK_MPS 4) which the coder's shared half can reuse.
- * @invariant The alternative is a different action id/target with its own one-retry; the primary
- *            is never re-created (test lands: the 353 coder migration).
- * Proposed coder key: `doctrine.plan.altStandPenaltyM` (default 1.0; bounds 0.25–5.0; step 0.25).
- */
-const ALT_STAND_PENALTY_M = 1.0;
+/** R3d — the alternative stand's cost model, mirroring the shared `standAt` (MIN_M 0.5 m, WALK_MPS 4). */
 const ALT_STAND_MIN_M = 0.5;
 const ALT_STAND_MPS = 4;
 
 /**
  * R3d — a second stand action for the mission `STAND: key` goal: a clear stand point beside the
  * resolved stand, a distinct action id/target the planner can choose after the primary action's
- * one-retry exhausts.
+ * one-retry exhausts. The penalty makes the planner prefer the primary `standAt` action; after
+ * the primary's one-retry is exhausted (the action is blocked), the alternative is the only
+ * stand action.
  * @post The action's id is `standAlt:<key>`; eff `STAND: key`; pre `at: stand.place`; the cost is
- *       the primary's route cost plus ALT_STAND_PENALTY_M so the planner prefers the primary.
+ *       the primary's route cost plus `penaltyM` (the `doctrine.plan.altStandPenaltyM` tunable) so
+ *       the planner prefers the primary.
+ * @invariant The alternative is a different action id/target with its own one-retry; the primary
+ *            is never re-created (test: alternative_choice).
  */
-function alternativeStandAction(stand: Stand): Action<BotCtx> {
+function alternativeStandAction(stand: Stand, penaltyM: number): Action<BotCtx> {
   const metres = (s: WorldState, ctx: BotCtx): number => ctx.routeCost(String(s[AT]), stand.place, s);
   return {
     id: `standAlt:${stand.key}`,
     pre: { [AT]: stand.place },
     eff: { [STAND]: stand.key },
     usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
-    cost: (s, ctx) => (Math.max(ALT_STAND_MIN_M, metres(s, ctx)) + ALT_STAND_PENALTY_M) / ALT_STAND_MPS,
+    cost: (s, ctx) => (Math.max(ALT_STAND_MIN_M, metres(s, ctx)) + penaltyM) / ALT_STAND_MPS,
   };
 }
 
@@ -1584,7 +1565,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let planAt = 0;
   let tick = 0;
   let stuckCount = 0;
-  /** R3c/R3d: the bounded wait after an exhausted action/target (0 = none). */
+  /**
+   * R3c/R3d — the bounded wait after an exhausted action/target (0 = none) before the planner
+   * chooses its different-action response (the alternative stand).
+   * @why The runtime's shared failed/stuck one retry is spent; the wait lets the crowd clear,
+   *      then the planner re-plans with the exhausted action filtered out and picks a different
+   *      action/target (the alternative stand), instead of demoting the goal to `no plan`
+   *      (code 2). The one-retry stays per action/target across the run; the same id is never
+   *      re-created (no clear/same-id re-approach).
+   * @invariant The wait is bounded by `doctrine.plan.exhaustedWaitMs`; the exhausted action/target
+   *            is blocked for the run (test: alternative_choice).
+   */
   let waitUntil = 0;
   /** R3d: the action/target ids whose one-retry is exhausted for the run (the planner filters them). */
   const blockedActions = new Set<string>();
@@ -1786,7 +1777,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const altPoint = alternativeStandPoint(session, graph, stand, D.movement.walkClearanceM);
       if (altPoint !== undefined) {
         altStand = { key: stand.key, ...altPoint };
-        addBoth(alternativeStandAction(stand));
+        addBoth(alternativeStandAction(stand, D.plan.altStandPenaltyM));
         log(`ALTSTAND key=${stand.key} at=${altPoint.x.toFixed(2)},${altPoint.z.toFixed(2)}`);
       }
     }
@@ -2323,8 +2314,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         // planner chooses a different action/target (the alternative stand) and never re-creates
         // it; the bounded wait lets the crowd clear first. No clear/same-id re-approach.
         blockedActions.add(id);
-        waitUntil = clock() + EXHAUSTED_WAIT_MS;
-        log(`planner wait id=${id} ms=${EXHAUSTED_WAIT_MS} t=${secs()}s`);
+        waitUntil = clock() + D.plan.exhaustedWaitMs;
+        log(`planner wait id=${id} ms=${D.plan.exhaustedWaitMs} t=${secs()}s`);
         pending = "exhausted-wait";
         plan = undefined;
         exec = undefined;
