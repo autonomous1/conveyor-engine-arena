@@ -3,12 +3,13 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the R3/R3b `StepRuntime` (`brain/runtime.ts`) resolves each plan step (one instance per action/target across replans, the committed-crossing suppression/guard, the target-change cancellation and the shared failed/stuck one retry); the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the R3/R3b `StepRuntime` (`brain/runtime.ts`) resolves each plan step (one instance per action/target across replans, the committed-crossing suppression/guard, the target-change cancellation and the shared failed/stuck one retry), and the R3c planner response waits a bounded cooldown after an exhausted action/target, clears the runtime entry and re-approaches the same goal; the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
 // Order: a step result is handled before a new plan — failed and stuck share the runtime's one
-//   retry (the second result returns to the planner); then the committed-crossing suppression holds
-//   the four protected triggers while a committed crossing is active, and the mission's watch
-//   replans on a door/pickup change, the 1 Hz threat watch, or the 5 s safety, and only
-//   safety/threat take the warm budget. The replan does not recreate an unchanged step; the
+//   retry (the second result returns to the planner); an exhausted resolve waits the bounded
+//   cooldown, clears the runtime entry and re-approaches the same goal; then the committed-crossing
+//   suppression holds the four protected triggers while a committed crossing is active, and the
+//   mission's watch replans on a door/pickup change, the 1 Hz threat watch, or the 5 s safety, and
+//   only safety/threat take the warm budget. The replan does not recreate an unchanged step; the
 //   runtime resolves keep/cancel/create.
 // Invariants: A pursue plan is rebuilt on `doctrine.pursuit.driftM` target drift or `replanMs`; the straight line is the fallback;
 //   the retreat plans one cover/away point, replans only on stuck/a cover LOS failure, and holds when no
@@ -20,8 +21,10 @@
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
 //   a non-combat mission goal plans with the shared `actions` and
 //   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
-//   action set and `max(estimate, combatHeuristic)`; a goal whose first step
-//   failed twice is demoted for the next plan;
+//   action set and `max(estimate, combatHeuristic)`; a goal whose first step the binder could
+//   not create twice is demoted for the next plan, while an exhausted action/target (the shared
+//   one retry spent) waits the bounded cooldown, clears the runtime entry and re-approaches the
+//   same goal instead (R3c; the goal is not demoted to `no plan`);
 //   a failed or stuck step gets one retry on the shared runtime budget and the second result
 //   returns to the planner (the runtime refuses an exhausted action/target until the plan
 //   chooses another); a finished crossing is
@@ -50,7 +53,9 @@
 //   0.25 m (the portal crosses the door);
 //   the walk clearance, the probes, the claim TTLs and the
 //   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
-//   local literal; every plan/replan/safety/deadline decision reads the injected
+//   local literal (the R3c POC's `EXHAUSTED_WAIT_MS` is the proposed
+//   `doctrine.plan.exhaustedWaitMs` until the coder migration adds the key);
+//   every plan/replan/safety/deadline decision reads the injected
 //   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
 //   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
 //   the attack's no-fire set is the self and the operator — a friend is kept out by
@@ -162,6 +167,16 @@ const PURSUE_SPEED = MOVE_SPEED;
  *            (test: walk_clearance_widens_the_grid_radius).
  */
 export const WALK_CLEARANCE = DEFAULT_DOCTRINE.movement.walkClearanceM;
+/**
+ * R3c — the bounded wait after an exhausted action/target before the planner re-approaches.
+ * @why The runtime's shared failed/stuck one retry is spent; the planner waits, clears the
+ *      exhausted entry and re-plans the same goal, instead of demoting it to `no plan`
+ *      (code 2). The per-attempt one-retry budget stays one.
+ * @invariant The wait is bounded by this constant; the runtime entry is cleared only after it
+ *            (test lands: the 353 coder migration).
+ * Proposed coder key: `doctrine.plan.exhaustedWaitMs` (default 1500; bounds 500–5000; step 250).
+ */
+const EXHAUSTED_WAIT_MS = 1_500;
 const NO_GRAPH = "no scene graph (token lacks scene-graph scope?)";
 // The executor timers, pursuit cadence, engagement band, retreat thresholds,
 // stand/door/arrival tolerances, team spacing, the walk clearance, the queue
@@ -1505,6 +1520,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let planAt = 0;
   let tick = 0;
   let stuckCount = 0;
+  /** R3c: the bounded wait after an exhausted action/target (0 = none); the step id to clear. */
+  let waitUntil = 0;
+  let waitStep = "";
   let failStreak = 0;
   /** 254: the goal of the last plan; two failed first steps demote it for one plan. */
   let planGoalId: string | undefined;
@@ -1993,6 +2011,23 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       return 0;
     }
 
+    // R3c: the bounded wait after an exhausted action/target. Hold still until the wait ends,
+    // then clear the runtime's exhausted entry and re-approach the same goal (the per-attempt
+    // one-retry budget is fresh; the mission goal is not demoted to `no plan`).
+    if (waitUntil > 0) {
+      if (clock() < waitUntil) {
+        send({ moveX: 0, moveZ: 0, yaw: pose.yaw });
+        opts.onTick?.();
+        await sleepRest(loopStart);
+        continue;
+      }
+      waitUntil = 0;
+      const cleared = runtime.clear(waitStep);
+      log(`planner reapproach id=${waitStep} cleared=${cleared ? 1 : 0} t=${secs()}s`);
+      waitStep = "";
+      pending = "reapproach";
+    }
+
     const parts = watchParts(session, opts.enemies);
     let reason = "";
     if (!plan) reason = pending || "initial";
@@ -2198,10 +2233,24 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         exec = resolved.step;
         log(`start ${id} t=${secs()}s reason=${lastReason}`);
         lastReason = "plan";
+      } else if (resolved.status === "exhausted") {
+        // R3c: the planner's response to an exhausted action/target (the shared one retry is
+        // spent): wait a bounded cooldown, clear the exhausted entry and re-approach the same
+        // mission goal, instead of demoting the goal to `no plan` (code 2). The per-attempt
+        // one-retry budget stays one; the runtime's clear starts a fresh attempt.
+        waitStep = id;
+        waitUntil = clock() + EXHAUSTED_WAIT_MS;
+        log(`planner wait id=${id} ms=${EXHAUSTED_WAIT_MS} t=${secs()}s`);
+        pending = "exhausted-wait";
+        plan = undefined;
+        exec = undefined;
+        send({ moveX: 0, moveZ: 0, yaw: pose.yaw });
+        opts.onTick?.();
+        await sleepRest(loopStart);
+        continue;
       } else {
-        // Unavailable (the binder could not create the step) or exhausted (the one
-        // retry is spent): the planner must choose again; the existing goal-demote
-        // path does, instead of the old immediate `failed: give up` code 2.
+        // Unavailable (the binder could not create the step): the existing goal-demote path
+        // (the cover bind failures). The exhausted response is above, not this demote.
         failStreak += 1;
         if (planGoalId !== undefined && planGoalId === failedGoalId) failedGoalCount += 1;
         else {
@@ -2215,10 +2264,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
           failStreak = 0;
           log(`demote goal id=${planGoalId}`);
         }
-        if (resolved.status === "unavailable") {
-          log(`start ${id} t=${secs()}s reason=${lastReason}`);
-          log(`finish ${id} t=${secs()}s dt=0.00s failed`);
-        }
+        log(`start ${id} t=${secs()}s reason=${lastReason}`);
+        log(`finish ${id} t=${secs()}s dt=0.00s failed`);
         if (failStreak >= 2) return 2;
         pending = `${id} failed`;
         plan = undefined;

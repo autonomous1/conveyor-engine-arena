@@ -17,7 +17,9 @@
 // Invariants: one live instance per action/target; a same-target replan keeps the instance and its state;
 //   a target change cancels and creates; a committed crossing survives a safety/threat/door/pickup
 //   replan, and `suppress` holds those four triggers before the planner while it is committed;
-//   failed and stuck share one retry per action/target and the second result returns to the planner.
+//   failed and stuck share one retry per action/target and the second result returns to the planner;
+//   `clear` lets the planner remove an exhausted/pending entry after its bounded wait and re-approach
+//   the same action/target (the per-attempt one-retry budget stays one).
 import type { Running } from "../nav/types.js";
 
 /**
@@ -71,6 +73,11 @@ export type StepRuntime = {
    * protected reasons (true, logs `STEP hold`) before the planner runs; false otherwise.
    */
   suppress(reason: string): boolean;
+  /**
+   * R3c: drop a detached (exhausted/pending) entry so the planner can re-approach the same
+   * action/target after its bounded wait; an active instance is not cleared (false).
+   */
+  clear(id: string): boolean;
   /** The step completed: drop its entry. */
   done(step: Step): void;
   /** The mission ended: abort the active step (its token-release hook). */
@@ -186,6 +193,15 @@ export function createStepRuntime(options: StepRuntimeOptions): StepRuntime {
       const active = activeStep();
       if (active === undefined || !active.committed || !protectedReplans.has(reason)) return false;
       log(`STEP hold id=${active.id} reason=${reason} committed=1`);
+      return true;
+    },
+
+    clear(id) {
+      const entry = entries.get(id);
+      if (entry === undefined || entry.step !== undefined) return false;
+      entries.delete(id);
+      if (activeKey === id) activeKey = undefined;
+      log(`STEP clear id=${id}`);
       return true;
     },
 

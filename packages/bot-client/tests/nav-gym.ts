@@ -36,6 +36,10 @@
  * R3b (task 352): `STEP hold` is the runtime-owned committed-crossing suppression (the
  * protected trigger fired and was held, no replan emitted) reported as `suppressedTriggers`;
  * `maxRetriesPerStep` now counts every `STEP retry` (failed and stuck share one budget).
+ * R3c (task 353): the planner's response to an exhausted action/target — `planner wait`
+ * (the bounded cooldown), `STEP clear` (the runtime entry cleared) and `planner reapproach`
+ * (the re-plan) — reported as `plannerWaits`/`stepClears`/`plannerReapproaches`, alongside
+ * `demotes`/`noPlans` (the failure path it replaces) and the total contacts.
  * `--runtime-check` runs the deterministic runtime rules (no arena, no host) and prints
  * `RUNTIME check …`; it needs `--tree proto` (the R3 runtime is not in `src` yet).
  *
@@ -105,6 +109,12 @@ export type BotRow = {
   crossingReplans: number;
   /** R3b: protected triggers that fired and were suppressed while a committed crossing was active. */
   suppressedTriggers: number;
+  /** R3c: the planner response to an exhausted action/target. */
+  demotes: number;
+  noPlans: number;
+  plannerWaits: number;
+  plannerReapproaches: number;
+  stepClears: number;
   logLines: number;
   lastLog: string;
 };
@@ -154,6 +164,11 @@ export type ScenarioResult = {
   stepRefuses: number;
   crossingReplans: number;
   suppressedTriggers: number;
+  demotes: number;
+  noPlans: number;
+  plannerWaits: number;
+  plannerReapproaches: number;
+  stepClears: number;
   botsDetail: BotRow[];
   logFile: string | null;
 };
@@ -630,6 +645,11 @@ type LogCounts = {
   stepRefuses: number;
   crossingReplans: number;
   suppressedTriggers: number;
+  demotes: number;
+  noPlans: number;
+  plannerWaits: number;
+  plannerReapproaches: number;
+  stepClears: number;
 };
 
 /**
@@ -641,7 +661,9 @@ type LogCounts = {
  * door/pickup replan while a crossing step is open (kept or replaced). R3b:
  * `suppressedTriggers` counts the `STEP hold` events (a protected trigger held
  * while a committed crossing was active); `maxRetriesPerStep` now counts every
- * `STEP retry` (failed and stuck share the runtime's one-retry budget).
+ * executed retry (failed and stuck share the runtime's one-retry budget). R3c:
+ * `plannerWaits`/`plannerReapproaches`/`stepClears` are the planner's response to
+ * an exhausted action/target; `demotes`/`noPlans` are the failure path it replaces.
  */
 function logCounts(lines: readonly string[]): LogCounts {
   let retries = 0;
@@ -659,6 +681,11 @@ function logCounts(lines: readonly string[]): LogCounts {
   let stepRefuses = 0;
   let crossingReplans = 0;
   let suppressedTriggers = 0;
+  let demotes = 0;
+  let noPlans = 0;
+  let plannerWaits = 0;
+  let plannerReapproaches = 0;
+  let stepClears = 0;
   const typedFailures: Record<string, number> = {};
   const failedIds = new Set<string>();
   const failedRetryById = new Map<string, number>();
@@ -676,6 +703,26 @@ function logCounts(lines: readonly string[]): LogCounts {
     }
     if (line.startsWith("STEP hold ")) {
       suppressedTriggers += 1;
+      continue;
+    }
+    if (line.startsWith("STEP clear ")) {
+      stepClears += 1;
+      continue;
+    }
+    if (line.startsWith("planner wait ")) {
+      plannerWaits += 1;
+      continue;
+    }
+    if (line.startsWith("planner reapproach ")) {
+      plannerReapproaches += 1;
+      continue;
+    }
+    if (line.startsWith("demote goal ")) {
+      demotes += 1;
+      continue;
+    }
+    if (line.startsWith("no plan:")) {
+      noPlans += 1;
       continue;
     }
     if (line.startsWith("STEP abort ")) {
@@ -764,6 +811,11 @@ function logCounts(lines: readonly string[]): LogCounts {
     stepRefuses,
     crossingReplans,
     suppressedTriggers,
+    demotes,
+    noPlans,
+    plannerWaits,
+    plannerReapproaches,
+    stepClears,
   };
 }
 
@@ -1052,6 +1104,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
         stepRefuses: counts.stepRefuses,
         crossingReplans: counts.crossingReplans,
         suppressedTriggers: counts.suppressedTriggers,
+        demotes: counts.demotes,
+        noPlans: counts.noPlans,
+        plannerWaits: counts.plannerWaits,
+        plannerReapproaches: counts.plannerReapproaches,
+        stepClears: counts.stepClears,
         logLines: seat.logs.length,
         lastLog: seat.logs[seat.logs.length - 1] ?? "",
       };
@@ -1094,6 +1151,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
     const stepRefuses = rows.reduce((sum, row) => sum + row.stepRefuses, 0);
     const crossingReplans = rows.reduce((sum, row) => sum + row.crossingReplans, 0);
     const suppressedTriggers = rows.reduce((sum, row) => sum + row.suppressedTriggers, 0);
+    const demotes = rows.reduce((sum, row) => sum + row.demotes, 0);
+    const noPlans = rows.reduce((sum, row) => sum + row.noPlans, 0);
+    const plannerWaits = rows.reduce((sum, row) => sum + row.plannerWaits, 0);
+    const plannerReapproaches = rows.reduce((sum, row) => sum + row.plannerReapproaches, 0);
+    const stepClears = rows.reduce((sum, row) => sum + row.stepClears, 0);
 
     const scenario = spec.name;
     if (opts.logDir) {
@@ -1161,6 +1223,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       stepRefuses,
       crossingReplans,
       suppressedTriggers,
+      demotes,
+      noPlans,
+      plannerWaits,
+      plannerReapproaches,
+      stepClears,
       botsDetail: rows,
       logFile,
     };
@@ -1213,6 +1280,11 @@ export function fingerprint(result: ScenarioResult): Record<string, unknown> {
     stepRefuses: _stepRefuses,
     crossingReplans: _crossingReplans,
     suppressedTriggers: _suppressedTriggers,
+    demotes: _demotes,
+    noPlans: _noPlans,
+    plannerWaits: _plannerWaits,
+    plannerReapproaches: _plannerReapproaches,
+    stepClears: _stepClears,
     botsDetail,
     ...rest
   } = result;
@@ -1250,6 +1322,13 @@ export function resultLine(result: ScenarioResult): string {
     `stepRefuse=${result.stepRefuses}`,
     `crossingReplans=${result.crossingReplans}`,
     `hold=${result.suppressedTriggers}`,
+    `wallTotal=${result.wallContacts}`,
+    `botbotTotal=${result.botBotContacts}`,
+    `demote=${result.demotes}`,
+    `noPlan=${result.noPlans}`,
+    `wait=${result.plannerWaits}`,
+    `reapproach=${result.plannerReapproaches}`,
+    `clear=${result.stepClears}`,
     `doorGoal=${result.doorGoal}`,
     `sim=${result.simSeconds}s`,
     `real=${result.realMs}ms`,
@@ -1302,6 +1381,7 @@ type R3Runtime = {
   failed(step: R3Step): string;
   stuck(step: R3Step): string;
   suppress(reason: string): boolean;
+  clear(id: string): boolean;
   done(step: R3Step): void;
   abort(reason: string): void;
 };
@@ -1479,6 +1559,25 @@ export async function runRuntimeCheck(): Promise<{ ok: boolean }> {
     check("committed-suppressed", cp.status === "created" && held.length === 4 && nonProtected === false && nonCrossing === false && aborts.length === 0 && lines.some((line) => line.includes("STEP hold") && line.includes("reason=safety") && line.includes("committed=1")),
       `held=${held.join(",")} nonProtected=${nonProtected} nonCrossing=${nonCrossing} holds=${stepLines(lines, "STEP hold")}`);
   }
+
+  // 10. R3c: the planner's re-approach clears the exhausted entry, and the same action/target
+  // is created again with a fresh one-retry attempt (the previous budget stays one).
+  {
+    const lines: string[] = [];
+    const rt = make(lines);
+    let creates = 0;
+    const id = "goTo:placeA";
+    const create = (): R3Step => { creates += 1; return mk(id, "goTo", "placeA"); };
+    const first = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "initial", create });
+    if (first.step !== undefined) rt.failed(first.step);
+    const retry = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
+    if (retry.step !== undefined) rt.failed(retry.step);
+    const refused = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
+    const cleared = rt.clear(id);
+    const again = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "reapproach", create });
+    check("clear-reapproach", refused.status === "exhausted" && cleared === true && again.status === "created" && again.retried === false && creates === 3 && lines.some((line) => line.includes("STEP clear")),
+      `refused=${refused.status} cleared=${cleared} again=${again.status} retried=${again.retried} creates=${creates} clear=${stepLines(lines, "STEP clear")}`);
+  }
   return { ok: failed === 0 };
 }
 
@@ -1528,6 +1627,11 @@ async function main(): Promise<void> {
     stepRefuses: result.stepRefuses,
     crossingReplans: result.crossingReplans,
     suppressedTriggers: result.suppressedTriggers,
+    demotes: result.demotes,
+    noPlans: result.noPlans,
+    plannerWaits: result.plannerWaits,
+    plannerReapproaches: result.plannerReapproaches,
+    stepClears: result.stepClears,
     simSeconds: result.simSeconds,
   }));
   mkdirSync(dirname(out), { recursive: true });
