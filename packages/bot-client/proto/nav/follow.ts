@@ -1,21 +1,21 @@
-// ARCHITECTURE: R2c — the bot-local full ORCA follower (the RVO2 linearProgram3 feasibility).
+// ARCHITECTURE: R2d — the bot-local full ORCA follower with the shared follower safety (shouldYield/probe/slide/contact-hold).
 //   A strategy behind the R1 `Navigate` seam, not a new planner: the preferred velocity comes from the
 //   path lookahead, ORCA half-planes adjust it against the visible neighbours, and the 327 portal token
 //   still owns the capacity-1 door. The robot plans its velocity from the deterministic velocity book
 //   (`nav/velocity.ts`) because the bot world exposes no peer velocity. The shared
 //   `src/shared/nav/follow.ts` (the host wanderer, its probes/slides and `shouldYield`) is not edited;
-//   the new follower has no side-probe/slide/`shouldYield`/contact-hold path. The portal speed cap
+//   the R2d re-expresses the shared safety heuristics (shouldYield, the side probe/slide, the contact-hold) alongside the ORCA; the shared file stays read-only. The portal speed cap
 //   (the `portalZoneM`/`portalSpeedScale` named constants) is the only door speed effect here; the queue
 //   and the typed failure/one-retry contract stay with the 327 token and the service.
 // Wiring: the two R1 `makeFollow` sites (`nav/move.ts` and `nav/navigate.ts`) call `createBotFollower`;
 //   the service creates one `VelocityBook` per brain run and passes it to both; the brain log carries the
 //   bounded `ORCA` summary (ticks, constraints, accepted, jumps, contacts).
 // Order: `observe` the current poses once per step -> advance the path -> arrival (the 336 contract) ->
-//   preferred velocity -> ORCA half-planes/linearProgram2 -> the full linearProgram3 fallback -> the local `FollowInput` -> progress/`stuck`.
+//   shared shouldYield/avoid -> ORCA half-planes/linearProgram2 -> the full linearProgram3 fallback -> the shared side-probe/slide fitWish -> the local `FollowInput` -> progress/`stuck`.
 // Invariants: the `step(pose, others, nowTick)`/`arrived` contract, the 336 `ARRIVE_XZ` arrival, the
 //   fixed virtual tick, sorted peer ids, no wall-clock/random reads; no new planner/fallback/tunable/JSON/
 //   GA key; the 327 token and typed/one-retry stay; ORCA is not a queue.
-import type { FollowInput, FollowPawn, FollowStep, Passage, Pose } from "../../../../src/shared/nav/follow.js";
+import { shouldYield, wishTo, type FollowInput, type FollowPawn, type FollowStep, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
 import { INPUT_HZ, moveIntent } from "../../../../src/shared/look.js";
 import { MOVE_SPEED } from "../../../../src/shared/movements.js";
 import type { Grid } from "../../../../src/shared/nav/grid.js";
@@ -75,6 +75,12 @@ export const TIME_HORIZON_S = 2.0;
 export const PORTAL_ZONE_M = 2.5;
 export const PORTAL_SPEED_SCALE = 0.7;
 export const STUCK_TICKS = 40;
+/** The shared follower's proven safety constants (R2d): the side-push gap/cap, the probes, the side probe. */
+const AVOID_GAP = 1.5;
+const AVOID_CAP = 0.6;
+const PROBE = 0.5;
+const PROBE_STEP = 0.25;
+const SIDE_PROBE = 0.6;
 const RVO_EPSILON = 1e-5;
 
 type Vec = { x: number; z: number };
@@ -296,12 +302,21 @@ function segmentDistance(x: number, z: number, a: { x: number; z: number }, b: {
   return Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t));
 }
 
+/** The shared follower's raster probe (R2d): a blocked cell or off-grid is blocked. */
+function cellBlocked(grid: Grid, x: number, z: number): boolean {
+  if (!(grid.cell > 0) || grid.w <= 0 || grid.h <= 0) return true;
+  const i = Math.floor((x - grid.minX) / grid.cell);
+  const j = Math.floor((z - grid.minZ) / grid.cell);
+  if (i < 0 || j < 0 || i >= grid.w || j >= grid.h) return true;
+  return grid.blocked[j * grid.w + i] !== 0;
+}
+
 /**
  * Build the bot-local follower for one walk. `_grid` keeps the R1 call shape; the path is the planned
  * route and the peers are the ORCA constraints (no grid probes/slides — the shared host follower keeps
  * those).
  */
-export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, opts: BotFollowerOptions = {}): BotFollower {
+export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, opts: BotFollowerOptions = {}): BotFollower {
   const path = pathIn.map(asPoint);
   const radius = opts.radius !== undefined && opts.radius > 0 ? opts.radius : 0.5;
   const passages = opts.passages ?? [];
@@ -311,7 +326,10 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
   const portalZone = opts.portalZoneM ?? PORTAL_ZONE_M;
   const portalSpeedScale = opts.portalSpeedScale ?? PORTAL_SPEED_SCALE;
   const stuckTicks = opts.stuckTicks ?? STUCK_TICKS;
+  const selfId = opts.selfId;
   const log = opts.log;
+  /** +1 passes on the right (the shared R1 safety); held until the pawn is behind. */
+  let passSign = 0;
   let index = 0;
   let samples: Array<{ tick: number; dist: number }> = [];
   let stuck = false;
@@ -424,6 +442,119 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
     }
   }
 
+  /**
+   * The shared follower's proven side-push safety (R2d): the nearest pawn inside the body gap pushes
+   * the wish laterally; the 324 `shouldYield` priority lets the lower id lead (the higher id yields).
+   */
+  function avoid(
+    pose: Pose,
+    others: readonly FollowPawn[],
+    scale: number,
+    fx: number,
+    fz: number,
+    rx: number,
+    rz: number,
+    rightBlocked: boolean,
+  ): { forward: number; strafe: number } {
+    let nearest = Infinity;
+    let pawn: { d: number; reach: number; along: number; lat: number; radius: number; other: FollowPawn } | undefined;
+    for (const other of others) {
+      if (!(other.radius > 0) || !Number.isFinite(other.x) || !Number.isFinite(other.z)) continue;
+      const dx = other.x - pose.x;
+      const dz = other.z - pose.z;
+      const d = Math.hypot(dx, dz);
+      const reach = AVOID_GAP + radius + other.radius;
+      if (!(d < reach) || !(d < nearest)) continue;
+      nearest = d;
+      pawn = {
+        d,
+        reach,
+        along: dx * fx + dz * fz,
+        lat: (pose.x - other.x) * rx + (pose.z - other.z) * rz,
+        radius: other.radius,
+        other,
+      };
+    }
+    if (!pawn || !(pawn.along > -0.25)) {
+      passSign = 0;
+      return { forward: scale, strafe: 0 };
+    }
+    // R2d: the shared 324 priority — the lower id leads; the higher id yields (the side push).
+    if (!shouldYield(selfId, pawn.other)) {
+      passSign = 0;
+      return { forward: scale, strafe: 0 };
+    }
+    if (passSign === 0) passSign = rightBlocked ? -1 : 1;
+    const sign = passSign;
+    const need = radius + pawn.radius;
+    const clear = sign > 0 ? pawn.lat >= need : pawn.lat <= -need;
+    if (clear) return { forward: scale, strafe: 0 };
+    const cap = AVOID_CAP * scale;
+    const push = Math.min(cap, Math.max(0, pawn.reach - pawn.d));
+    const taken = cap > 0 ? push / cap : 0;
+    return { forward: scale * (1 - taken), strafe: sign * push };
+  }
+
+  /**
+   * The shared follower's proven side-probe/slide safety (R2d): probe the wish against the raster (and
+   * the open-door strips), try the waypoint/both slides/the back point, then keep the straight wish.
+   */
+  function fitWish(
+    pose: Pose,
+    yaw: number,
+    forward: number,
+    strafe: number,
+    rightBlocked: boolean,
+    probeM: number,
+  ): FollowInput {
+    const command = (f: number, s: number): FollowInput => {
+      const wish = moveIntent(yaw, f, s);
+      return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
+    };
+    const insidePassage = (x: number, z: number): boolean => {
+      for (const passage of passages) {
+        if (segmentDistance(x, z, passage.a, passage.b) <= passage.halfWidth) return true;
+      }
+      return false;
+    };
+    const blockedAhead = (candidate: FollowInput): boolean => {
+      const mag = Math.hypot(candidate.moveX, candidate.moveZ);
+      if (!(mag > 1e-4)) return false;
+      const dx = candidate.moveX / mag;
+      const dz = candidate.moveZ / mag;
+      const far = Math.max(PROBE, probeM);
+      for (let dist = PROBE_STEP; dist <= far + 1e-9; dist += PROBE_STEP) {
+        const x = pose.x + dx * dist;
+        const z = pose.z + dz * dist;
+        if (!insidePassage(x, z) && cellBlocked(grid, x, z)) return true;
+      }
+      const fx = pose.x + dx * far;
+      const fz = pose.z + dz * far;
+      if (!insidePassage(fx, fz) && cellBlocked(grid, fx, fz)) return true;
+      return false;
+    };
+    const input = command(forward, strafe);
+    if (!blockedAhead(input)) return input;
+    const here = path[index]!;
+    if (xz(pose, here) > 1e-6) {
+      const toWaypoint = wishTo(pose, here, 1);
+      if (!blockedAhead(toWaypoint)) return toWaypoint;
+    }
+    const away = strafe !== 0 ? -strafe : rightBlocked ? -AVOID_CAP : AVOID_CAP;
+    const slide = command(Math.max(forward, 0.2), away);
+    if (!blockedAhead(slide)) return slide;
+    const mirror = command(Math.max(forward, 0.2), -away);
+    if (!blockedAhead(mirror)) return mirror;
+    if (index > 0) {
+      const back = path[index - 1]!;
+      if (xz(pose, back) > 1e-6) {
+        const toBack = wishTo(pose, back, 1);
+        if (!blockedAhead(toBack)) return toBack;
+      }
+    }
+    return command(forward, 0);
+  }
+
   function logSummary(pose: Pose): void {
     if (log === undefined) return;
     log(
@@ -448,8 +579,17 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
     const scale = remaining(pose) <= GOAL_DISTANCE ? GOAL_SCALE : sharpTurn(pose) ? TURN_SCALE : 1;
     const look = lookahead(pose);
     const yaw = Math.atan2(look.x - pose.x, look.z - pose.z);
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const rx = -fz;
+    const rz = fx;
+    const rightBlocked = cellBlocked(grid, pose.x + rx * SIDE_PROBE + fx * 0.3, pose.z + rz * SIDE_PROBE + fz * 0.3);
+    const steered = avoid(pose, others, scale, fx, fz, rx, rz, rightBlocked);
     const maxSpeed = MOVE_SPEED * scale * (nearPortal(pose) ? portalSpeedScale : 1);
-    const preferred = vec(Math.sin(yaw) * maxSpeed, Math.cos(yaw) * maxSpeed);
+    const preferred = vec(
+      (rx * steered.strafe + fx * steered.forward) * MOVE_SPEED,
+      (rz * steered.strafe + fz * steered.forward) * MOVE_SPEED,
+    );
     const selfVelocity = book.selfVelocity();
     const orca = computeOrca(
       pose,
@@ -468,10 +608,10 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], _grid: Grid, 
     lp3 += orca.lp3;
     full += orca.full;
     contacts += orca.contacts;
-    const forward = (orca.velocity.x * Math.sin(yaw) + orca.velocity.z * Math.cos(yaw)) / MOVE_SPEED;
-    const strafe = (orca.velocity.x * Math.cos(yaw) - orca.velocity.z * Math.sin(yaw)) / MOVE_SPEED;
-    const command = moveIntent(yaw, forward, strafe);
-    const input: FollowInput = { moveX: command.moveX, moveZ: command.moveZ, yaw };
+    const forward = (orca.velocity.x * fx + orca.velocity.z * fz) / MOVE_SPEED;
+    const strafe = (orca.velocity.x * rx + orca.velocity.z * rz) / MOVE_SPEED;
+    const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
+    const input = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM);
     noteProgress(pose, nowTick, others);
     if (stuck || ticks % STUCK_TICKS === 0) logSummary(pose);
     return { input, status: stuck ? "stuck" : "running", ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}) };
