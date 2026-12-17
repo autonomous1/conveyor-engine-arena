@@ -3,8 +3,9 @@
 //   keeps a fixed-tick pose history for the self and the visible peers and derives a planar velocity by
 //   finite difference. The delta-tick is the virtual clock's fixed step; a pose jump over TELEPORT_M is
 //   rejected (the velocity stays zero for that tick) and counted so the report can name it.
-// Wiring: `nav/follow.ts` (the bot-local ORCA-lite follower) owns one book per brain run via the service;
-//   both `makeFollow` sites pass the same book; the gym's brain log carries the bounded `ORCA` summary.
+// Wiring: `nav/follow.ts` (the bot-local ORCA follower) owns one book per brain run via the service;
+//   `createLowLevelNav` creates it and the `NavContext`/both `makeFollow` sites pass the same book; the gym's
+//   brain log carries the bounded `ORCA` summary. The 351 migration moved the book and follower into `src`.
 // Order: the follower calls `observe(tick, self, peers)` once per step, before the ORCA constraints; the
 //   peers are sorted by id so the book (and the whole follower) is deterministic.
 // Invariants: fixed virtual tick, no wall-clock/`Math.random`/`Date.now` reads, one history per brain

@@ -6,10 +6,17 @@
  * cross (267 thread) -> clear -> release`. The seam owns the typed failure and
  * the token release; the brain's step loop owns the one retry.
  */
-// ARCHITECTURE: The navigation seam's `crossPortal` target and the moved `pressDoor` primitive.
-// Wiring: `brain.ts` builds the `NavContext` and its `crossPortal` step binder calls `navigateCrossPortal`; the brain's other door steps still call `pressDoor` from here. The 327 queue is `../portal-queue.ts`; the 267 thread and the door-use helper are the existing brain exports (wrapped, not re-derived).
-// Order: the context is built after `walkToPoint`/`send` exist and before `STEP_BINDERS`; a step's token is released on its goal completion, its abort, its failure, or its clear.
-// Invariants: a hard failure releases the token and reports one typed reason; the seam never retries a hard failure internally (the brain's `failedGiveUp` is the one retry per step); the goal-completion hook releases the token even at the place threshold (the R0 finding 7 leak).
+// ARCHITECTURE: The navigation seam's `crossPortal` target and the moved `pressDoor` primitive, with the R2d
+//   bot-local follower at the seam's `makeFollow`; the 327 queue, the 328 align and the 267 thread stay.
+// Wiring: `brain.ts` builds the `NavContext` (session/doctrine/velocityBook) and its `crossPortal` step binder
+//   calls `navigateCrossPortal`; the seam's `makeFollow` uses `createBotFollower` with the context's velocity
+//   book and `doctrine.nav.*` tunables; the brain's other door steps still call `pressDoor` from here.
+// Order: the context is built after `walkToPoint`/`send` exist and before `STEP_BINDERS`; a step's token is
+//   released on its goal completion, its abort, its failure, or its clear.
+// Invariants: a hard failure releases the token and reports one typed reason; the seam never retries a hard
+//   failure internally (the brain's `failedGiveUp` is the one retry per step); the goal-completion hook
+//   releases the token even at the place threshold (the R0 finding 7 leak); the R2 follower/velocity book
+//   and the 344/345 target/state contract stay; no new planner/fallback beyond the `doctrine.nav` schema.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import {
@@ -52,6 +59,7 @@ function makeFollow(
   walked: Walk,
   book: VelocityBook,
   log: (line: string) => void,
+  nav: BrainDoctrine["nav"],
 ): BotFollower {
   return createBotFollower(walked.points, walked.grid, {
     radius: session.world.pawnRadius,
@@ -59,6 +67,11 @@ function makeFollow(
     selfId: session.world.self()?.id,
     velocityBook: book,
     log,
+    neighborDistM: nav.neighborDistM,
+    timeHorizonS: nav.timeHorizonS,
+    portalZoneM: nav.portalZoneM,
+    portalSpeedScale: nav.portalSpeedScale,
+    stuckTicks: nav.stuckTicks,
   });
 }
 
@@ -226,7 +239,7 @@ export function navigateCrossPortal(
   };
   const planSlot = (from: Pose): void => {
     const w = walkToPoint(from, slotAt(ticket.index), new Set());
-    follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log) : undefined;
+    follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav) : undefined;
   };
   planSlot(pose);
   log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
@@ -277,7 +290,7 @@ export function navigateCrossPortal(
             lastWalk = { status: "failed", plan: walkPlan };
             return "failed";
           }
-          follow = makeFollow(session, w, ctx.velocityBook, ctx.log);
+          follow = makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav);
           let len = 0;
           for (let i = 1; i < w.points.length; i += 1) {
             const a0 = w.points[i - 1]!;

@@ -1,20 +1,18 @@
-// ARCHITECTURE: R1c-2b — the 338 target union, the typed NavState, the low-level movement service and
-//   the full R1 target implementations (goTo/standAt/ride/goToDoor/unlock/pickup/walkPoint/crossPortal).
-//   The 344 fallback deletion removed the beginDoor rank chain, the chooseStand named/fallback and the
-//   walkToPlace alternate-target/direct-landing/stairwell cases; the 327 token and 336 arrival remain.
-// Wiring: the brain builds one NavState (the low-level state plus the goal/door/sticky/collected
-//   accessors) and createNavigator(state); its STEP_BINDERS map the plan step to NavTarget and call
-//   Navigator.navigate; the 327 crossPortal seam (navigate.ts) uses the low-level service; the brain
-//   keeps the goal/plan and the one retry; the host rank chain is gone, the 327 PortalQueue
-//   token is the one crossing token; a hard target failure is the typed result the brain retries; the 345
-//   beginUnlock caller supplies the bot's current side (`here()`) to the named-only standFor (no fallback).
+// ARCHITECTURE: R2 — the 338 target union, the typed NavState, the low-level movement service and the full R1
+//   target implementations; the R2d bot-local full-ORCA follower, the fixed-tick velocity book (one per run)
+//   and the shared-safety adoption; the 348 315/322 target-machine removal, the 344 fallback deletion and the
+//   345 beginUnlock named-side caller stay; the 327 token and the 336 arrival remain.
+// Wiring: the brain builds one NavState (the low-level state plus the goal/door/sticky/collected accessors) and
+//   createNavigator(state); `createLowLevelNav` creates the per-run `VelocityBook` and passes it to the walker;
+//   the target machines' `followFor` uses the R2d follower; the two `makeFollow` sites read `doctrine.nav.*`;
+//   its STEP_BINDERS map the plan step to NavTarget and call Navigator.navigate; the 327 crossPortal seam
+//   (navigate.ts) uses the low-level service; the brain keeps the goal/plan and the one retry.
 // Order: createLowLevelNav -> the target machines -> createNavigator; the brain's accessors keep
 //   plan/stand/resolvedStand/sticky/collected in sync.
-// Invariants: the 344 full R1 gate rows (2-bot/place, 8-bot, 16-bot, cover/room/elevator), alt=0, the
-//   fallback branches are deleted; the 345 beginUnlock current-side caller keeps the named-only chooseStand; no
-//   new planner/fallback/tunable/JSON/GA key and
-//   no service -> brain runtime import; `Running`/`Walk`/`UseState`/`TickStatus` are owned by
-//   `nav/types.ts`.
+// Invariants: the R2d functional R2 exit rows (2-bot 2/2/0.714, 8-bot door 6/8/0.34, 8-bot cover 6/8, 16-bot
+//   30 s 16/16/25 s 15/16) are the R2 baseline; the R1/R2 target union/typed/one retry/327/336/344/345 stay;
+//   the 348 315/322 removal; the 344 fallback deletion and the 345 caller; no new planner/fallback/tunable
+//   beyond the `doctrine.nav` schema keys; no service -> brain runtime import.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { navigateCrossPortal, pressDoor, type NavContext } from "./navigate.js";

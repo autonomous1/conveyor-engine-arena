@@ -3,7 +3,7 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
 // Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
 //   repeated signature gives up (204); then the mission's watch replans on a door/pickup
 //   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
@@ -51,6 +51,9 @@
 //   a pursue that slides 6 s under 0.5 net/path aborts as no-progress
 //   (test: pursuitStalled_fires_on_a_corner_slide); a door-set id resolves to its
 //   leaf when the base has no body;
+//   the R2 follower's ORCA/shared safety and the per-run velocity book run behind the two makeFollow sites and
+//   read `doctrine.nav.*`; the R2d functional rows are the R2 baseline while the R1 rows remain the R1
+//   baseline; the R1 target union/typed/one retry/327/336 and the 344/345 contract stay;
 //   one brain file travels with each session/run — no process-global doctrine/policy.
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";

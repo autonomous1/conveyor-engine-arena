@@ -22,7 +22,7 @@ import type { BrainFile } from "./brain-json.js";
  */
 export type GeneSpec = { path: string; min: number; max: number; step: number };
 
-/** The bounded gene set (G2): 38 numeric leaves across the doctrine and the policy params. */
+/** The bounded gene set (G2): 43 numeric leaves across the doctrine and the policy params. */
 export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "policy.params.fireS", min: 1, max: 20, step: 0.5 },
   { path: "policy.params.minM", min: 0.1, max: 5, step: 0.1 },
@@ -51,6 +51,12 @@ export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "doctrine.movement.pickupWaitMs", min: 500, max: 10_000, step: 250 },
   { path: "doctrine.movement.graphWaitMs", min: 300, max: 5_000, step: 100 },
   { path: "doctrine.movement.useWaitMs", min: 300, max: 5_000, step: 100 },
+  // R2 follower / ORCA tunables (the R2d defaults; the review §3 bounds).
+  { path: "doctrine.nav.neighborDistM", min: 0.5, max: 5, step: 0.25 },
+  { path: "doctrine.nav.timeHorizonS", min: 0.2, max: 3, step: 0.1 },
+  { path: "doctrine.nav.portalZoneM", min: 0.5, max: 4, step: 0.1 },
+  { path: "doctrine.nav.portalSpeedScale", min: 0.2, max: 1, step: 0.05 },
+  { path: "doctrine.nav.stuckTicks", min: 10, max: 80, step: 5 },
   { path: "doctrine.plan.replanMs", min: 500, max: 20_000, step: 500 },
   { path: "doctrine.plan.planBudgetMs", min: 100, max: 2_000, step: 50 },
   { path: "doctrine.plan.coldPlanBudgetMs", min: 500, max: 10_000, step: 250 },

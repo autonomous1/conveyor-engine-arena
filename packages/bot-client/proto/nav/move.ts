@@ -1,7 +1,15 @@
-// ARCHITECTURE: The R1c-2a low-level movement helpers: the walk/stand/thread constants, the moved geometry and pure guard/pursuit/pickup/elevator helpers, and `createWalker`.
-// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav` and calls the guards from the target machines; `navigate.ts` imports the seam helpers; `brain.ts` imports the attack/loop helpers and re-exports the test surface.
-// Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed state/portals; no walk is started here.
-// Invariants: the 344 full R1 gate rows are the measured baseline; the 327/328/267 constants remain; the 344 fallback deletion removed the chooseStand fallback and the walkToPlace special cases; no new planner, fallback, tunable or JSON/GA key.
+// ARCHITECTURE: The R2 low-level movement helpers: the walk/stand/thread constants, the moved geometry/pure
+//   helpers, `createWalker`, and the R2d bot-local follower at the walker's `makeFollow` site (the 351
+//   migration wires the per-run velocity book and the `doctrine.nav.*` tunables).
+// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav`, creates one `VelocityBook` per run and passes
+//   it in; the walker's `makeFollow` calls `createBotFollower` with the doctrine.nav tunables; `navigate.ts`
+//   imports the seam helpers; `brain.ts` imports the attack/loop helpers and re-exports the test surface.
+// Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed
+//   state/portals; no walk is started here.
+// Invariants: the R2d functional R2 exit rows (2-bot 2/2/0.714, 8-bot door 6/8/0.34, 8-bot cover 6/8, 16-bot
+//   30 s 16/16/25 s 15/16) are the R2 baseline; the R1 final rows are the R1 baseline; the 344 fallback
+//   deletion removed the chooseStand fallback and the walkToPlace special cases; the 327/328/267 constants
+//   remain; no new planner/fallback/tunable beyond the `doctrine.nav` schema keys.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
@@ -853,6 +861,11 @@ export function createWalker(state: LowLevelState) {
       selfId: session.world.self()?.id,
       velocityBook: state.velocityBook,
       log,
+      neighborDistM: D.nav.neighborDistM,
+      timeHorizonS: D.nav.timeHorizonS,
+      portalZoneM: D.nav.portalZoneM,
+      portalSpeedScale: D.nav.portalSpeedScale,
+      stuckTicks: D.nav.stuckTicks,
     });
   }
   return { walkToPlace, walkToPoint, chooseStand, makeFollow };

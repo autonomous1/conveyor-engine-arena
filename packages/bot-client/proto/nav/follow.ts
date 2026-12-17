@@ -5,8 +5,10 @@
 //   (`nav/velocity.ts`) because the bot world exposes no peer velocity. The shared
 //   `src/shared/nav/follow.ts` (the host wanderer, its probes/slides and `shouldYield`) is not edited;
 //   the R2d re-expresses the shared safety heuristics (shouldYield, the side probe/slide, the contact-hold) alongside the ORCA; the shared file stays read-only. The portal speed cap
-//   (the `portalZoneM`/`portalSpeedScale` named constants) is the only door speed effect here; the queue
-//   and the typed failure/one-retry contract stay with the 327 token and the service.
+//   (the `doctrine.nav.portalZoneM`/`portalSpeedScale` tunables; the R2d defaults 2.5/0.7) is the only
+//   door speed effect here; the queue and the typed failure/one-retry contract stay with the 327 token and
+//   the service. The 351 migration passes the `doctrine.nav.*` params (the R2d defaults 3.0/2.0/2.5/0.7/40;
+//   the bounds in `brain-genome.ts`) at both makeFollow sites; the named constants are the follower fallbacks.
 // Wiring: the two R1 `makeFollow` sites (`nav/move.ts` and `nav/navigate.ts`) call `createBotFollower`;
 //   the service creates one `VelocityBook` per brain run and passes it to both; the brain log carries the
 //   bounded `ORCA` summary (ticks, constraints, accepted, jumps, contacts).

@@ -15,7 +15,8 @@
 // Order: load before the session's first brain call; never at import time; the
 //   `extends` chain resolves first (base-first), then the merged object is
 //   validated once and hashed; the expressions are compiled once per load.
-// Invariants: DEFAULT_DOCTRINE equals the pre-P0 constants
+// Invariants: DEFAULT_DOCTRINE equals the constants it replaced (the R2d's doctrine.nav defaults are the
+//   follower's NEIGHBOR_DIST_M/TIME_HORIZON_S/PORTAL_ZONE_M/PORTAL_SPEED_SCALE/STUCK_TICKS)
 //   (test: doctrine_defaults_equal_the_constants); the resolved brain carries no
 //   `extends` (test: resolve_extends_merges_base_then_overlay); the evaluator
 //   never calls a function, loops, mutates, or names a TS symbol; a grounding
@@ -75,6 +76,8 @@ export type BrainDoctrine = {
     rideWaitMs: number;
   };
   team: { doorClaimTtlMs: number; doneClaimTtlMs: number };
+  /** R2 follower/ORCA tunables (the R2d defaults 3.0/2.0/2.5/0.7/40; the review §3 bounds in the genome). */
+  nav: { neighborDistM: number; timeHorizonS: number; portalZoneM: number; portalSpeedScale: number; stuckTicks: number };
   executors: {
     arm: { attempts: number; missionMs: number };
     reload: { attempts: number; missionMs: number };
@@ -139,6 +142,8 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     rideWaitMs: 60_000,
   },
   team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
+  /** The R2d follower/ORCA defaults (the pre-JSON constants; the review §3 bounds in the genome). */
+  nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },
@@ -208,7 +213,7 @@ function nums(raw: Record<string, unknown>, key: string, path: string, fallback:
  */
 function mergeDoctrine(raw: unknown): BrainDoctrine {
   const doc = section(raw, "doctrine");
-  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team"], "doctrine");
+  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team", "nav"], "doctrine");
   const plan = section(doc.plan, "doctrine.plan");
   only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs"], "doctrine.plan");
   const pursuit = section(doc.pursuit, "doctrine.pursuit");
@@ -218,6 +223,8 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   const movement = section(doc.movement, "doctrine.movement");
   only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM", "walkClearanceM", "queueHoldMs", "queueArrivalM", "teamSpreadA", "pickupWaitMs", "graphWaitMs", "useWaitMs", "rideSummonMs", "rideWaitMs"], "doctrine.movement");
   const teamDoc = section(doc.team, "doctrine.team");
+  const nav = section(doc.nav, "doctrine.nav");
+  only(nav, ["neighborDistM", "timeHorizonS", "portalZoneM", "portalSpeedScale", "stuckTicks"], "doctrine.nav");
   only(teamDoc, ["doorClaimTtlMs", "doneClaimTtlMs"], "doctrine.team");
   const exec = section(doc.executors, "doctrine.executors");
   only(exec, ["arm", "reload", "hunt", "defend", "patrol", "stand", "walk", "projectile"], "doctrine.executors");
@@ -289,6 +296,13 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
     team: {
       doorClaimTtlMs: num(teamDoc, "doorClaimTtlMs", "doctrine.team", D.team.doorClaimTtlMs),
       doneClaimTtlMs: num(teamDoc, "doneClaimTtlMs", "doctrine.team", D.team.doneClaimTtlMs),
+    },
+    nav: {
+      neighborDistM: num(nav, "neighborDistM", "doctrine.nav", D.nav.neighborDistM),
+      timeHorizonS: num(nav, "timeHorizonS", "doctrine.nav", D.nav.timeHorizonS),
+      portalZoneM: num(nav, "portalZoneM", "doctrine.nav", D.nav.portalZoneM),
+      portalSpeedScale: num(nav, "portalSpeedScale", "doctrine.nav", D.nav.portalSpeedScale),
+      stuckTicks: num(nav, "stuckTicks", "doctrine.nav", D.nav.stuckTicks),
     },
     executors: {
       arm: {
