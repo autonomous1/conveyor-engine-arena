@@ -29,6 +29,13 @@
  *   node --import ./scripts/ts-ext-register.mjs packages/bot-client/tests/nav-gym.ts --scenario door --bots 8 --timeout 25
  *   npm run probe -- --tree proto ../tests/nav-gym.ts --scenario door --bots 8 --out plan/dsh-tasks/logs/328-baseline-proto.json
  *
+ * R3 (task 331): the driver also parses the runtime's STEP events — `STEP keep` (a replan
+ * kept the instance), `STEP abort` (target/committed/exhausted), `STEP retry` (the one retry
+ * or a stuck avoid), `STEP refuse` (the retry budget spent) — and reports `stepKeeps`,
+ * `stepAborts`, `stepRetries`, `stepRefuses`, `crossingReplans` alongside the R0–R2 rows.
+ * `--runtime-check` runs the deterministic runtime rules (no arena, no host) and prints
+ * `RUNTIME check …`; it needs `--tree proto` (the R3 runtime is not in `src` yet).
+ *
  * Artifacts: the JSON baseline (`--out`), per-scenario logs under `--logdir`.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -86,6 +93,13 @@ export type BotRow = {
   alternateTargets: number;
   navRetries: number;
   maxRetriesPerStep: number;
+  /** R3 observables: runtime step lifecycle events (keep/cancel) and retries. */
+  stepKeeps: number;
+  stepAborts: number;
+  stepRetries: number;
+  stepRefuses: number;
+  /** R3: replans observed while a crossing step was open (kept vs replaced). */
+  crossingReplans: number;
   logLines: number;
   lastLog: string;
 };
@@ -128,6 +142,12 @@ export type ScenarioResult = {
   alternateTargets: number;
   navRetries: number;
   maxRetriesPerStep: number;
+  /** R3: runtime step lifecycle events, aggregated across the seats. */
+  stepKeeps: number;
+  stepAborts: number;
+  stepRetries: number;
+  stepRefuses: number;
+  crossingReplans: number;
   botsDetail: BotRow[];
   logFile: string | null;
 };
@@ -598,13 +618,20 @@ type LogCounts = {
   alternateTargets: number;
   navRetries: number;
   maxRetriesPerStep: number;
+  stepKeeps: number;
+  stepAborts: number;
+  stepRetries: number;
+  stepRefuses: number;
+  crossingReplans: number;
 };
 
 /**
  * Count the brain's events from its transcript. A retry is a failed step, a
  * press retry or a portal requeue; a state reset is a new `start` before the
- * open step finished; a committed replan is a safety/threat/door replan while
- * a crossing step is open.
+ * open step finished (a `STEP keep`/`STEP abort`/`STEP retry` closes the open
+ * step instead). R3: `committedReplans` is a committed crossing actually replaced
+ * (`STEP abort ... reason=committed`); `crossingReplans` is any safety/threat/
+ * door/pickup replan while a crossing step is open (kept or replaced).
  */
 function logCounts(lines: readonly string[]): LogCounts {
   let retries = 0;
@@ -616,6 +643,11 @@ function logCounts(lines: readonly string[]): LogCounts {
   let alternateTargets = 0;
   let navRetries = 0;
   let maxRetriesPerStep = 0;
+  let stepKeeps = 0;
+  let stepAborts = 0;
+  let stepRetries = 0;
+  let stepRefuses = 0;
+  let crossingReplans = 0;
   const typedFailures: Record<string, number> = {};
   const failedIds = new Set<string>();
   const retriesById = new Map<string, number>();
@@ -624,6 +656,27 @@ function logCounts(lines: readonly string[]): LogCounts {
     if (line.startsWith("NAV fail ")) {
       const reason = /reason=([a-z-]+)/.exec(line)?.[1];
       if (reason) typedFailures[reason] = (typedFailures[reason] ?? 0) + 1;
+      continue;
+    }
+    if (line.startsWith("STEP keep ")) {
+      stepKeeps += 1;
+      continue;
+    }
+    if (line.startsWith("STEP abort ")) {
+      stepAborts += 1;
+      if (/reason=committed\b/.test(line)) committedReplans += 1;
+      // The runtime detached the active instance; a following `start` is a new
+      // step or a retry, not a state reset.
+      open = undefined;
+      continue;
+    }
+    if (line.startsWith("STEP retry ")) {
+      stepRetries += 1;
+      open = undefined;
+      continue;
+    }
+    if (line.startsWith("STEP refuse ")) {
+      stepRefuses += 1;
       continue;
     }
     if (line.startsWith("start ")) {
@@ -655,8 +708,8 @@ function logCounts(lines: readonly string[]): LogCounts {
     if (line.startsWith("replan ")) {
       replans += 1;
       const reason = line.slice("replan ".length).split(" ", 1)[0] ?? "";
-      if (open !== undefined && isCrossingStep(open) && (reason === "safety" || reason === "threat" || reason === "door")) {
-        committedReplans += 1;
+      if (open !== undefined && isCrossingStep(open) && (reason === "safety" || reason === "threat" || reason === "door" || reason === "pickup")) {
+        crossingReplans += 1;
       }
       continue;
     }
@@ -678,6 +731,11 @@ function logCounts(lines: readonly string[]): LogCounts {
     alternateTargets,
     navRetries,
     maxRetriesPerStep,
+    stepKeeps,
+    stepAborts,
+    stepRetries,
+    stepRefuses,
+    crossingReplans,
   };
 }
 
@@ -960,6 +1018,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
         alternateTargets: counts.alternateTargets,
         navRetries: counts.navRetries,
         maxRetriesPerStep: counts.maxRetriesPerStep,
+        stepKeeps: counts.stepKeeps,
+        stepAborts: counts.stepAborts,
+        stepRetries: counts.stepRetries,
+        stepRefuses: counts.stepRefuses,
+        crossingReplans: counts.crossingReplans,
         logLines: seat.logs.length,
         lastLog: seat.logs[seat.logs.length - 1] ?? "",
       };
@@ -996,6 +1059,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
     const alternateTargets = rows.reduce((sum, row) => sum + row.alternateTargets, 0);
     const navRetries = rows.reduce((sum, row) => sum + row.navRetries, 0);
     const maxRetriesPerStep = rows.reduce((best, row) => Math.max(best, row.maxRetriesPerStep), 0);
+    const stepKeeps = rows.reduce((sum, row) => sum + row.stepKeeps, 0);
+    const stepAborts = rows.reduce((sum, row) => sum + row.stepAborts, 0);
+    const stepRetries = rows.reduce((sum, row) => sum + row.stepRetries, 0);
+    const stepRefuses = rows.reduce((sum, row) => sum + row.stepRefuses, 0);
+    const crossingReplans = rows.reduce((sum, row) => sum + row.crossingReplans, 0);
 
     const scenario = spec.name;
     if (opts.logDir) {
@@ -1057,6 +1125,11 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       alternateTargets,
       navRetries,
       maxRetriesPerStep,
+      stepKeeps,
+      stepAborts,
+      stepRetries,
+      stepRefuses,
+      crossingReplans,
       botsDetail: rows,
       logFile,
     };
@@ -1101,6 +1174,13 @@ export function fingerprint(result: ScenarioResult): Record<string, unknown> {
     alternateTargets: _alternateTargets,
     navRetries: _navRetries,
     maxRetriesPerStep: _maxRetriesPerStep,
+    // R3 observables are stripped from the golden fingerprint so the existing
+    // R0/R1/R2 source-tree goldens stay unchanged while the proto rows carry them.
+    stepKeeps: _stepKeeps,
+    stepAborts: _stepAborts,
+    stepRetries: _stepRetries,
+    stepRefuses: _stepRefuses,
+    crossingReplans: _crossingReplans,
     botsDetail,
     ...rest
   } = result;
@@ -1132,6 +1212,11 @@ export function resultLine(result: ScenarioResult): string {
     `typed=${Object.entries(result.typedFailures).map(([reason, count]) => `${reason}:${count}`).join(",") || "-"}`,
     `alt=${result.alternateTargets}`,
     `navRetries=${result.navRetries}/${result.maxRetriesPerStep}`,
+    `stepKeep=${result.stepKeeps}`,
+    `stepAbort=${result.stepAborts}`,
+    `stepRetry=${result.stepRetries}`,
+    `stepRefuse=${result.stepRefuses}`,
+    `crossingReplans=${result.crossingReplans}`,
     `doorGoal=${result.doorGoal}`,
     `sim=${result.simSeconds}s`,
     `real=${result.realMs}ms`,
@@ -1164,10 +1249,164 @@ function parseSpecs(argv: readonly string[]): ScenarioSpec[] {
   return [...DEFAULT_MATRIX];
 }
 
+type R3Step = {
+  id: string;
+  kind: string;
+  arg: string;
+  moving: boolean;
+  started: number;
+  tick: () => "running";
+  onAbort?: () => void;
+  committed?: boolean;
+};
+
+type R3Runtime = {
+  resolve(input: { id: string; kind: string; arg: string; reason: string; create: () => R3Step | undefined }): {
+    status: string;
+    step?: R3Step;
+    retried?: boolean;
+  };
+  failed(step: R3Step): string;
+  stuck(step: R3Step, retry: boolean): void;
+  done(step: R3Step): void;
+  abort(reason: string): void;
+};
+
+/**
+ * R3 — the deterministic runtime self-check (no arena, no host): the same-target keep, the
+ * target-change cancel, the committed-crossing protection, the one retry, the abort hook and
+ * the done lifecycle. It prints the runtime's own STEP lines as the evidence.
+ * @post Every rule prints `RUNTIME check <name> ok=1`; exit 1 on a failed rule.
+ */
+export async function runRuntimeCheck(): Promise<{ ok: boolean }> {
+  // Tree-agnostic: brain.ts exists in both trees; under `--tree proto` the probe hook
+  // redirects it to the fork, whose brain re-exports the R3 factory. `src` has no R3 yet.
+  const mod = (await import("../src/brain.ts")) as unknown as {
+    createStepRuntime?: (options: { log: (line: string) => void }) => R3Runtime;
+  };
+  if (typeof mod.createStepRuntime !== "function") {
+    console.log("RUNTIME check unavailable ok=0 reason=no-r3-runtime-in-this-tree");
+    return { ok: false };
+  }
+  const createStepRuntime = mod.createStepRuntime;
+  let failed = 0;
+  const check = (name: string, ok: boolean, detail: string): void => {
+    if (!ok) failed += 1;
+    console.log(`RUNTIME check ${name} ok=${ok ? 1 : 0} ${detail}`);
+  };
+  const mk = (id: string, kind: string, arg: string, aborts?: string[]): R3Step => ({
+    id,
+    kind,
+    arg,
+    moving: true,
+    started: 0,
+    tick: () => "running",
+    onAbort: () => { aborts?.push(id); },
+  });
+  const make = (log: string[]): R3Runtime => createStepRuntime({ log: (line) => { log.push(line); console.log(line); } });
+  const stepLines = (lines: readonly string[], prefix: string): string => lines.filter((line) => line.startsWith(prefix)).join(" | ") || "-";
+
+  // 1. Same action/target across a safety replan: the same instance survives (no new start).
+  {
+    const lines: string[] = [];
+    const rt = make(lines);
+    let creates = 0;
+    const id = "standAt:point:1,0,1";
+    const create = (): R3Step => { creates += 1; return mk(id, "standAt", "point:1,0,1"); };
+    const first = rt.resolve({ id, kind: "standAt", arg: "point:1,0,1", reason: "initial", create });
+    const second = rt.resolve({ id, kind: "standAt", arg: "point:1,0,1", reason: "safety", create });
+    check("same-target-kept", first.status === "created" && second.status === "kept" && second.step === first.step && creates === 1,
+      `creates=${creates} keep=${stepLines(lines, "STEP keep")}`);
+  }
+
+  // 2. A safety replan that changes the goal: the old step is cancelled and the new one created.
+  {
+    const lines: string[] = [];
+    const aborts: string[] = [];
+    const rt = make(lines);
+    rt.resolve({ id: "standAt:point:1,0,1", kind: "standAt", arg: "point:1,0,1", reason: "initial", create: () => mk("standAt:point:1,0,1", "standAt", "point:1,0,1", aborts) });
+    const moved = rt.resolve({ id: "seekHealth:crate-a", kind: "seekHealth", arg: "crate-a", reason: "safety", create: () => mk("seekHealth:crate-a", "seekHealth", "crate-a", aborts) });
+    check("target-change-cancelled", moved.status === "created" && aborts.includes("standAt:point:1,0,1") && lines.some((line) => line.includes("STEP abort") && line.includes("reason=target")),
+      `aborts=${aborts.join(",")} abort=${stepLines(lines, "STEP abort")}`);
+  }
+
+  // 3. A committed crossing survives safety/threat/door/pickup replans that change the goal.
+  {
+    const lines: string[] = [];
+    const aborts: string[] = [];
+    let creates = 0;
+    const rt = make(lines);
+    const cp = rt.resolve({ id: "crossPortal:door:outside", kind: "crossPortal", arg: "door:outside", reason: "initial", create: () => { creates += 1; return mk("crossPortal:door:outside", "crossPortal", "door:outside", aborts); } });
+    const kept: string[] = [];
+    for (const reason of ["safety", "threat", "door", "pickup"]) {
+      const k = rt.resolve({ id: "seekHealth:crate-a", kind: "seekHealth", arg: "crate-a", reason, create: () => mk("seekHealth:crate-a", "seekHealth", "crate-a", aborts) });
+      if (k.status === "kept" && k.step === cp.step) kept.push(reason);
+    }
+    check("committed-protected", cp.status === "created" && kept.length === 4 && aborts.length === 0 && creates === 1,
+      `reasons=${kept.join(",")} aborts=${aborts.join(",")}`);
+  }
+
+  // 4. A non-protected target change cancels a committed crossing through its abort hook (the token release).
+  {
+    const lines: string[] = [];
+    const aborts: string[] = [];
+    const rt = make(lines);
+    rt.resolve({ id: "crossPortal:door:outside", kind: "crossPortal", arg: "door:outside", reason: "initial", create: () => mk("crossPortal:door:outside", "crossPortal", "door:outside", aborts) });
+    const goal = rt.resolve({ id: "goTo:outside", kind: "goTo", arg: "outside", reason: "plan", create: () => mk("goTo:outside", "goTo", "outside", aborts) });
+    check("committed-abort-hook", goal.status === "created" && aborts.includes("crossPortal:door:outside") && lines.some((line) => line.includes("STEP abort") && line.includes("reason=committed")),
+      `aborts=${aborts.join(",")} abort=${stepLines(lines, "STEP abort")}`);
+  }
+
+  // 5. The failed step gets one retry; the second failure refuses the same action/target.
+  {
+    const lines: string[] = [];
+    const rt = make(lines);
+    let creates = 0;
+    const id = "goTo:placeA";
+    const create = (): R3Step => { creates += 1; return mk(id, "goTo", "placeA"); };
+    const first = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "initial", create });
+    const r1 = first.step === undefined ? "none" : rt.failed(first.step);
+    const retried = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
+    const r2 = retried.step === undefined ? "none" : rt.failed(retried.step);
+    const refused = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
+    const other = rt.resolve({ id: "goTo:placeB", kind: "goTo", arg: "placeB", reason: "failed", create: () => mk("goTo:placeB", "goTo", "placeB") });
+    check("one-retry", r1 === "retry" && retried.status === "created" && retried.retried === true && r2 === "exhausted" && refused.status === "exhausted" && other.status === "created" && creates === 2,
+      `creates=${creates} first=${r1} retried=${retried.status} second=${r2} refuse=${refused.status} other=${other.status}`);
+  }
+
+  // 6. The mission end aborts the active step through its hook; done frees the entry for a fresh step.
+  {
+    const lines: string[] = [];
+    const aborts: string[] = [];
+    const rt = make(lines);
+    rt.resolve({ id: "crossPortal:door:outside", kind: "crossPortal", arg: "door:outside", reason: "initial", create: () => mk("crossPortal:door:outside", "crossPortal", "door:outside", aborts) });
+    rt.abort("mission-end");
+    check("abort-hook", aborts.includes("crossPortal:door:outside") && lines.some((line) => line.includes("STEP abort") && line.includes("reason=mission-end")),
+      `aborts=${aborts.join(",")} abort=${stepLines(lines, "STEP abort")}`);
+  }
+  {
+    const lines: string[] = [];
+    const rt = make(lines);
+    let creates = 0;
+    const id = "goTo:placeA";
+    const create = (): R3Step => { creates += 1; return mk(id, "goTo", "placeA"); };
+    const first = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "initial", create });
+    if (first.step !== undefined) rt.done(first.step);
+    const again = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "safety", create });
+    check("done-frees-entry", again.status === "created" && creates === 2, `creates=${creates} status=${again.status}`);
+  }
+  return { ok: failed === 0 };
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv.includes("--help")) {
-    console.log("usage: nav-gym.ts [--scenario name|all] [--bots 2,4,8,16] [--timeout s] [--seed n] [--brain path] [--baseline] [--quick] [--door-goal rally|place] [--out file] [--logdir dir] [--verbose]");
+    console.log("usage: nav-gym.ts [--scenario name|all] [--bots 2,4,8,16] [--timeout s] [--seed n] [--brain path] [--baseline] [--quick] [--door-goal rally|place] [--out file] [--logdir dir] [--verbose] [--runtime-check]");
+    return;
+  }
+  if (argv.includes("--runtime-check")) {
+    const { ok } = await runRuntimeCheck();
+    if (!ok) process.exitCode = 1;
     return;
   }
   const specs = parseSpecs(argv);
@@ -1199,6 +1438,11 @@ async function main(): Promise<void> {
     stateResets: result.stateResets,
     crossings: result.crossings,
     backAndForth: result.backAndForth,
+    stepKeeps: result.stepKeeps,
+    stepAborts: result.stepAborts,
+    stepRetries: result.stepRetries,
+    stepRefuses: result.stepRefuses,
+    crossingReplans: result.crossingReplans,
     simSeconds: result.simSeconds,
   }));
   mkdirSync(dirname(out), { recursive: true });

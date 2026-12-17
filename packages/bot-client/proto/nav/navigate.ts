@@ -4,7 +4,7 @@
  * The 327 `PortalQueue` and the 328 align search are wrapped here as the first
  * `Navigate` target: `request -> stable slot -> granted -> align -> press ->
  * cross (267 thread) -> clear -> release`. The seam owns the typed failure and
- * the token release; the brain's step loop owns the one retry.
+ * the token release; the R3 step runtime owns the one retry per step.
  */
 // ARCHITECTURE: The navigation seam's `crossPortal` target and the moved `pressDoor` primitive, with the R2d
 //   bot-local follower at the seam's `makeFollow`; the 327 queue, the 328 align and the 267 thread stay.
@@ -12,9 +12,10 @@
 //   calls `navigateCrossPortal`; the seam's `makeFollow` uses `createBotFollower` with the context's velocity
 //   book and `doctrine.nav.*` tunables; the brain's other door steps still call `pressDoor` from here.
 // Order: the context is built after `walkToPoint`/`send` exist and before `STEP_BINDERS`; a step's token is
-//   released on its goal completion, its abort, its failure, or its clear.
+//   released on its goal completion, its abort, its failure, or its clear (each logs a release reason).
 // Invariants: a hard failure releases the token and reports one typed reason; the seam never retries a hard
-//   failure internally (the brain's `failedGiveUp` is the one retry per step); the goal-completion hook
+//   failure internally (the R3 runtime owns the one retry per step); the step reports `committed` for a
+//   crossing (the runtime protects it from the four navigation replans); the goal-completion hook
 //   releases the token even at the place threshold (the R0 finding 7 leak); the R2 follower/velocity book
 //   and the 344/345 target/state contract stay; no new planner/fallback beyond the `doctrine.nav` schema.
 import type { BotSession } from "../connection.js";
@@ -28,7 +29,8 @@ import {
 import { placeAt } from "../../../../src/shared/scene-graph.js";
 import { portalQueue } from "../portal-queue.js";
 import { createDoorThread, doorThreadGeometry, portalGap, standFree } from "./move.js";
-import type { Running, TickStatus, UseState, Walk } from "./types.js";
+import type { Step } from "../brain/runtime.js";
+import type { TickStatus, UseState, Walk } from "./types.js";
 import { failureLine, type NavFailureReason } from "./failures.js";
 import { createBotFollower, type BotFollower } from "./follow.js";
 import type { VelocityBook } from "./velocity.js";
@@ -140,7 +142,7 @@ export function navigateCrossPortal(
   id: string,
   arg: string,
   pose: Pose,
-): Running | undefined {
+): Step | undefined {
   const { session, doctrine: D, clock, log, send, walkToPoint } = ctx;
   const cut = arg.indexOf(":");
   const doorId = cut < 0 ? arg : arg.slice(0, cut);
@@ -232,10 +234,12 @@ export function navigateCrossPortal(
     log(`CROSS seat=${selfId} door=${doorId} phase=${name}${extra}`);
   };
   const started = clock();
-  const release = (): void => {
+  const release = (reason: string): void => {
     if (released) return;
     released = true;
     portalQueue.release(doorId, selfId);
+    // R3 evidence: the token release path on every exit (completion, failure, abort).
+    log(`CROSS seat=${selfId} door=${doorId} phase=release reason=${reason}`);
   };
   const planSlot = (from: Pose): void => {
     const w = walkToPoint(from, slotAt(ticket.index), new Set());
@@ -245,7 +249,7 @@ export function navigateCrossPortal(
   log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
   log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)}`);
 
-  let step: Running;
+  let step: Step;
   let alignTicks = 0;
   let lastAlignStatus: string | undefined;
   let lastAlignFollow: string | undefined;
@@ -256,7 +260,7 @@ export function navigateCrossPortal(
       step.failure = reason;
       log(failureLine(selfId, doorId, { reason, detail }));
     }
-    release();
+    release("fail");
     return "failed";
   };
   step = {
@@ -265,14 +269,17 @@ export function navigateCrossPortal(
     arg,
     moving: true,
     started,
+    // The crossPortal macro owns the queue request/token from creation; the runtime
+    // protects a committed crossing from the four navigation replans.
+    committed: true,
     onGoal: () => {
       if (released) return;
-      release();
+      release("goal");
       log(`CROSS seat=${selfId} door=${doorId} phase=done reason=goal wait=${waitS.toFixed(2)}s t=${((clock() - started) / 1000).toFixed(2)}s`);
     },
     onAbort: () => {
       if (released) return;
-      release();
+      release("abort");
       log(`CROSS seat=${selfId} door=${doorId} phase=aborted reason=mission-end wait=${waitS.toFixed(2)}s t=${((clock() - started) / 1000).toFixed(2)}s`);
     },
     tick(current, tickNo, now) {
@@ -396,7 +403,7 @@ export function navigateCrossPortal(
       const status = walk(clear);
       const crossed = (session.world.placeOf(current)?.id ?? "") !== nearPlace && signed(current.x, current.z) >= 1.5;
       if (status === "arrived" || crossed || status === "failed" || status === "stuck") {
-        release();
+        release("clear");
         log(`CROSS seat=${selfId} door=${doorId} phase=done wait=${waitS.toFixed(2)}s t=${((now - started) / 1000).toFixed(2)}s`);
         return "done";
       }
