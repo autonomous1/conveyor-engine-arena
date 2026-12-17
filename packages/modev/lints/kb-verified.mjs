@@ -17,8 +17,7 @@ export function run(root) {
   const files = readdirSync(dir)
     .filter(
       (file) =>
-        /^(host|shared|client)-(?:flow|model)\.md$/.test(file) ||
-        file === "bot-kb.md" ||
+        /^(host|shared|client|bot)-(?:flow|model)\.md$/.test(file) ||
         (/^KB-.*\.md$/.test(file) && file !== "KB-TRACE.md"),
     )
     .sort();

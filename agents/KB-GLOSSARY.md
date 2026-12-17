@@ -3,7 +3,7 @@
 > The ubiquitous language of the arena. A term here means the same thing in every
 > layer; the source section is the authority.
 
-*Last verified: 2026-12-16 @ ec92bc1.*
+*Last verified: 2026-12-17 @ 2dfba8d.*
 
 | Term | Definition | Source | Aliases |
 |---|---|---|---|
@@ -29,5 +29,7 @@
 | portal queue | The per-door reservation queue (`PortalQueue`): one granted bot, FIFO within a priority, release grants the next, TTL | `bot §3` | reservation queue, door queue |
 | team file | The closed per-seat JSON (`teams/team-*.json`) naming the model/brain and friend/foe | `bot §5` | team JSON |
 | GA genome | The bounded `GENE_SPECS` whitelist the search mutates (`brains/brain-search.json`) | `bot §3` | genome, gene |
+| navigation doctrine | The `doctrine.nav.*` JSON tuning (neighborDistM/timeHorizonS/portalZoneM/portalSpeedScale/stuckTicks) the R2 follower reads | `bot §3` | doctrine.nav, nav tuning |
+| velocity book | The per-run fixed-tick `VelocityBook` (`nav/velocity.ts`): sorted peer poses, the 1.0 m teleport rejection | `bot §13.6` | VelocityBook, velocity history |
 Term drift is a finding: if a section renames a term, this table is updated in the
 same pass and the `kb-index`/`kb-section-refs` lints keep the links honest.

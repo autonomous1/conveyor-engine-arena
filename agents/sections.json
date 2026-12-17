@@ -3,11 +3,31 @@
   "generated": "tables from packages/modev/data/*-model.yaml; validated by packages/modev/validate.mjs",
   "budgetLines": 312,
   "views": [
-    { "id": "context", "title": "Context & scope", "file": "agents/KB-CONTEXT.md" },
-    { "id": "deployment", "title": "Deployment", "file": "agents/KB-DEPLOYMENT.md" },
-    { "id": "quality", "title": "Quality requirements", "file": "agents/KB-QUALITY.md" },
-    { "id": "glossary", "title": "Glossary", "file": "agents/KB-GLOSSARY.md" },
-    { "id": "risks", "title": "Risks and technical debt", "file": "agents/KB-RISKS.md" }
+    {
+      "id": "context",
+      "title": "Context & scope",
+      "file": "agents/KB-CONTEXT.md"
+    },
+    {
+      "id": "deployment",
+      "title": "Deployment",
+      "file": "agents/KB-DEPLOYMENT.md"
+    },
+    {
+      "id": "quality",
+      "title": "Quality requirements",
+      "file": "agents/KB-QUALITY.md"
+    },
+    {
+      "id": "glossary",
+      "title": "Glossary",
+      "file": "agents/KB-GLOSSARY.md"
+    },
+    {
+      "id": "risks",
+      "title": "Risks and technical debt",
+      "file": "agents/KB-RISKS.md"
+    }
   ],
   "layers": {
     "host": {
@@ -288,92 +308,92 @@
     },
     "bot": {
       "files": {
-        "flow": "agents/bot-kb.md",
-        "model": "agents/bot-kb.md"
+        "flow": "agents/bot-flow.md",
+        "model": "agents/bot-model.md"
       },
       "sections": [
         {
           "n": "1",
           "title": "Boot and connect",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "2",
           "title": "The world model",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "3",
           "title": "The brain",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "4",
           "title": "Missions",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "5",
           "title": "Mailbox and the command surface",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "6",
           "title": "The driver lane",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "7",
           "title": "Determinism",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "8",
           "title": "Single sources",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-flow.md",
           "status": "active"
         },
         {
           "n": "9",
-          "title": "(absent — never written)",
+          "title": "(absent \u2014 never written)",
           "file": "agents/bot-kb.md",
           "status": "absent"
         },
         {
           "n": "10",
-          "title": "(absent — never written)",
+          "title": "(absent \u2014 never written)",
           "file": "agents/bot-kb.md",
           "status": "absent"
         },
         {
           "n": "11",
           "title": "Invariant index",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-model.md",
           "status": "active"
         },
         {
           "n": "12",
           "title": "Layer map",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-model.md",
           "status": "active"
         },
         {
           "n": "13",
           "title": "Bot state model",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-model.md",
           "status": "active"
         },
         {
           "n": "14",
           "title": "Open gaps",
-          "file": "agents/bot-kb.md",
+          "file": "agents/bot-model.md",
           "status": "active"
         }
       ]

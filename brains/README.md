@@ -67,7 +67,7 @@ in-process host + `memoryPair()` + the bot; `scripts/ga-score.mjs` owns the
 fitness vector, the robust score, the paired Δ, the seeded bootstrap CI, the
 promotion rule and the successive-halving schedule; `scripts/ga-search.mjs` runs
 the (μ+λ) ES over the `brains/brain-search.json` genes (`GENE_SPECS` in
-`brain-genome.ts`, 38 bounded numeric leaves), with elitism, σ decay, the
+`brain-genome.ts`, 43 bounded numeric leaves), with elitism, σ decay, the
 incumbent re-evaluation and a MAP-Elites archive.
 
 ```bash
@@ -75,7 +75,7 @@ incumbent re-evaluation and a MAP-Elites archive.
 npm run brain:ga -- --genome brains/soldier-default.json --seeds 8 \
   --arms incumbent,champion,retreat-threats-99 --champion plan/dsh-tasks/logs/300-champion.json
 
-# the search campaign over the 38 genes (the G2 gate)
+# the search campaign over the 43 genes (the G2 gate)
 npm run brain:ga -- --campaign --seeds 8 --genome brains/soldier-default.json
 ```
 
@@ -88,9 +88,9 @@ derived bot counters, the seed, the brain hash and the match id. The harness nev
 writes to `brains/`; a champion lands in `logs/`.
 
 **What the numbers say (2026-12-16).** The 290 measured the G0 baseline; the 292
-G1 protocol (paired seeds, robust score, CI) landed; the 293 G2 search (38 genes,
-a 10-generation campaign) found the champion on its own seeds and lost the unseen
-ones; the 300 8-seed campaign ran the incumbent/champion/retreat-threats-99 arms:
+G1 protocol (paired seeds, robust score, CI) landed; the 293 G2 search (38 genes
+at the time; 43 after the 351 R2 `doctrine.nav` genes) ran a 10-generation
+campaign and found the champion on its own seeds and lost the unseen ones; the 300 8-seed campaign ran the incumbent/champion/retreat-threats-99 arms:
 the incumbent and champion tie (robust 2.00, Δ 0), the retreat arm's +1.50 CI
 touches 0, so the G2 gate is **unmet**. The 298 deterministic prologue/seed made
 the 9/9 campaign valid (was 1/6); the 327 portal queue / 336 arrival contract are

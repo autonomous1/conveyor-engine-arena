@@ -21,7 +21,7 @@ export const LAYERS = [
   { layer: "host", yaml: "packages/modev/data/host-model.yaml", markdown: "agents/host-model.md" },
   { layer: "shared", yaml: "packages/modev/data/shared-model.yaml", markdown: "agents/shared-model.md" },
   { layer: "client", yaml: "packages/modev/data/client-model.yaml", markdown: "agents/client-model.md" },
-  { layer: "bot", yaml: "packages/modev/data/bot-model.yaml", markdown: "agents/bot-kb.md" },
+  { layer: "bot", yaml: "packages/modev/data/bot-model.yaml", markdown: "agents/bot-model.md" },
 ];
 
 export const MATRIX_REL = "agents/KB-TRACE.md";

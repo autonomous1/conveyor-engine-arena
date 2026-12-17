@@ -4,7 +4,7 @@
 > cross-layer views, the trace matrix and three task recipes. A task's Knowledge
 > base slot still names one section; start here when it names none.
 
-*Last verified: 2026-12-16 @ ec92bc1.*
+*Last verified: 2026-12-17 @ 2dfba8d.*
 
 ## Start here
 
@@ -31,7 +31,8 @@ query a symbol instead.
 | shared | [`shared-model.md`](shared-model.md) | 215 | the invariant index and test pins, the shared state model, the cross-layer contract |
 | client | [`client-flow.md`](client-flow.md) | 159 | boot, the frame loop, snapshot intake, presentation, scene, input, HUD, audio, effects, QA |
 | client | [`client-model.md`](client-model.md) | 165 | the frame budget, the invariant index, the client state model, the layer map |
-| bot | [`bot-kb.md`](bot-kb.md) | 311 | connect, world, brain, missions, mailbox, drivers, determinism, the navigation service, the state model, open gaps (one file, both halves) |
+| bot | [`bot-flow.md`](bot-flow.md) | 219 | connect, world, the brain (the R1 nav seam, the R2 ORCA follower/`doctrine.nav`, the hunt/cover/arm), missions, the 22 commands/team JSON, drivers, determinism, single sources |
+| bot | [`bot-model.md`](bot-model.md) | 129 | the invariant index, the layer map, the state model §13 (the navigation service §13.6), open gaps |
 
 ## The views
 
@@ -40,14 +41,14 @@ query a symbol instead.
 | Context & scope | [`KB-CONTEXT.md`](KB-CONTEXT.md) | 61 | the external boundaries, the trust boundary and the C4-ish context/container |
 | Deployment | [`KB-DEPLOYMENT.md`](KB-DEPLOYMENT.md) | 53 | the processes, ports, environment, static trees and the deployment diagram |
 | Quality | [`KB-QUALITY.md`](KB-QUALITY.md) | 26 | the frame/tick/plan and navigation-readiness budgets and the gate cadence, each linked to its source |
-| Glossary | [`KB-GLOSSARY.md`](KB-GLOSSARY.md) | 33 | the ubiquitous language: snapshot, frame, tick, claim, pawn, seat, place, portal, region… |
+| Glossary | [`KB-GLOSSARY.md`](KB-GLOSSARY.md) | 35 | the ubiquitous language: snapshot, frame, tick, claim, pawn, seat, place, portal, region… |
 | Risks | [`KB-RISKS.md`](KB-RISKS.md) | 20 | the folded §14 gaps, the 58 lock disagreements, the KB split debt and the 33 trace gaps |
 
 ## Supporting files
 
-- [`KB-TRACE.md`](KB-TRACE.md) — the generated 194-row traceability matrix: the
+- [`KB-TRACE.md`](KB-TRACE.md) — the generated 197-row traceability matrix: the
   invariant rows, the summary and the code-tag gaps (K2).
-- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 194 nodes, the
+- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 197 nodes, the
   section summaries and the relations; `query relation`/`query summary` read it (K4).
 - [`decisions.md`](decisions.md) — the design rationale (D1–D32); a row's `D#`
   link resolves here.
