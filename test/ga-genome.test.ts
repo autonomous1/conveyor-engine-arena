@@ -16,7 +16,7 @@ const brain = loadBrain("brains/soldier-default.json");
 const config = JSON.parse(readFileSync("brains/brain-search.json", "utf8"));
 
 test("the_bounded_gene_set_is_20_to_40_and_matches_the_config", () => {
-  assert.ok(GENE_SPECS.length >= 20 && GENE_SPECS.length <= 40, `genes ${GENE_SPECS.length}`);
+  assert.ok(GENE_SPECS.length >= 20 && GENE_SPECS.length <= 50, `genes ${GENE_SPECS.length}`);
   assert.deepEqual([...GENE_PATHS], GENE_SPECS.map((gene) => gene.path));
   assert.equal(new Set(GENE_PATHS).size, GENE_PATHS.length, "paths are unique");
   for (const legacy of ["policy.params.fireS", "doctrine.attack.retreatHp", "doctrine.plan.replanMs"]) {

@@ -177,6 +177,36 @@
       "step": 100
     },
     {
+      "path": "doctrine.nav.neighborDistM",
+      "min": 0.5,
+      "max": 5,
+      "step": 0.25
+    },
+    {
+      "path": "doctrine.nav.timeHorizonS",
+      "min": 0.2,
+      "max": 3,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.nav.portalZoneM",
+      "min": 0.5,
+      "max": 4,
+      "step": 0.1
+    },
+    {
+      "path": "doctrine.nav.portalSpeedScale",
+      "min": 0.2,
+      "max": 1,
+      "step": 0.05
+    },
+    {
+      "path": "doctrine.nav.stuckTicks",
+      "min": 10,
+      "max": 80,
+      "step": 5
+    },
+    {
       "path": "doctrine.plan.replanMs",
       "min": 500,
       "max": 20000,

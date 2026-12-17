@@ -45,6 +45,7 @@ const DEFAULTS = {
     rideWaitMs: 60_000,
   },
   team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
+  nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },

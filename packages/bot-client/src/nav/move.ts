@@ -1,10 +1,20 @@
-// ARCHITECTURE: The R1c-2a low-level movement helpers: the walk/stand/thread constants, the moved geometry and pure guard/pursuit/pickup/elevator helpers, and `createWalker`.
-// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav` and calls the guards from the target machines; `navigate.ts` imports the seam helpers; `brain.ts` imports the attack/loop helpers and re-exports the test surface.
-// Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed state/portals; no walk is started here.
-// Invariants: the 344 full R1 gate rows are the measured baseline; the 327/328/267 constants remain; the 344 fallback deletion removed the chooseStand fallback and the walkToPlace special cases; no new planner, fallback, tunable or JSON/GA key.
+// ARCHITECTURE: The R2 low-level movement helpers: the walk/stand/thread constants, the moved geometry/pure
+//   helpers, `createWalker`, and the R2d bot-local follower at the walker's `makeFollow` site (the 351
+//   migration wires the per-run velocity book and the `doctrine.nav.*` tunables).
+// Wiring: `service.ts` wraps `createWalker` in `LowLevelNav`, creates one `VelocityBook` per run and passes
+//   it in; the walker's `makeFollow` calls `createBotFollower` with the doctrine.nav tunables; `navigate.ts`
+//   imports the seam helpers; `brain.ts` imports the attack/loop helpers and re-exports the test surface.
+// Order: `createWalker(state)` captures the per-run state; the helpers are stateless except for the passed
+//   state/portals; no walk is started here.
+// Invariants: the R2d functional R2 exit rows (2-bot 2/2/0.714, 8-bot door 6/8/0.34, 8-bot cover 6/8, 16-bot
+//   30 s 16/16/25 s 15/16) are the R2 baseline; the R1 final rows are the R1 baseline; the 344 fallback
+//   deletion removed the chooseStand fallback and the walkToPlace special cases; the 327/328/267 constants
+//   remain; no new planner/fallback/tunable beyond the `doctrine.nav` schema keys.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
-import { createFollower, doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
+import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
+import { createBotFollower, type BotFollower } from "./follow.js";
+import type { VelocityBook } from "./velocity.js";
 import { buildGrid, navBoxes, specForPlace, type Grid } from "../../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/shared/nav/legs.js";
 import { planPath } from "../../../../src/shared/nav/path.js";
@@ -660,6 +670,7 @@ export type LowLevelState = {
   here: () => string | undefined;
   gate: (portal: ScenePortal) => Gate;
   cache: ReturnType<typeof createNavCache>;
+  velocityBook?: VelocityBook;
 };
 
 /**
@@ -750,7 +761,6 @@ export function createWalker(state: LowLevelState) {
           view: navView(session, omit),
           cache,
           regions: bakedRegions(session),
-          pawns: otherPawns(session),
         });
         if (toDoor.ok) {
           const doorId = shut.portal.door ?? shut.portal.id;
@@ -768,8 +778,6 @@ export function createWalker(state: LowLevelState) {
       view: navView(session, omit),
       cache,
       regions: bakedRegions(session),
-      // 324: the plan-time pawn cost — a teammate's cells are blocked.
-      pawns: otherPawns(session),
     });
     if (!plan.ok) {
       if (plan.reason === "no-portal") {
@@ -811,7 +819,6 @@ export function createWalker(state: LowLevelState) {
             view: navView(session, omit),
             cache,
             regions: bakedRegions(session),
-            pawns: otherPawns(session),
           });
           if (alt.ok) {
             log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);
@@ -847,8 +854,19 @@ export function createWalker(state: LowLevelState) {
     return undefined;
   };
 
-  function makeFollow(walked: Walk): { step(pose: Pose, others: readonly FollowPawn[], nowTick: number): ReturnType<ReturnType<typeof createFollower>["step"]> } {
-    return createFollower(walked.points, walked.grid, { radius: session.world.pawnRadius, passages: walked.passages, selfId: session.world.self()?.id });
+  function makeFollow(walked: Walk): BotFollower {
+    return createBotFollower(walked.points, walked.grid, {
+      radius: session.world.pawnRadius,
+      passages: walked.passages,
+      selfId: session.world.self()?.id,
+      velocityBook: state.velocityBook,
+      log,
+      neighborDistM: D.nav.neighborDistM,
+      timeHorizonS: D.nav.timeHorizonS,
+      portalZoneM: D.nav.portalZoneM,
+      portalSpeedScale: D.nav.portalSpeedScale,
+      stuckTicks: D.nav.stuckTicks,
+    });
   }
   return { walkToPlace, walkToPoint, chooseStand, makeFollow };
 }

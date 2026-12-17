@@ -14,7 +14,7 @@ const PATHS = [
 ] as const;
 
 test("genome_paths_are_numeric_and_immutable", () => {
-  assert.ok(GENE_PATHS.length >= 20 && GENE_PATHS.length <= 40, `genes ${GENE_PATHS.length}`);
+  assert.ok(GENE_PATHS.length >= 20 && GENE_PATHS.length <= 50, `genes ${GENE_PATHS.length}`);
   for (const path of PATHS) assert.ok(GENE_PATHS.includes(path), path);
   for (const path of GENE_PATHS) assert.equal(typeof getGene(brain, path), "number", path);
 
