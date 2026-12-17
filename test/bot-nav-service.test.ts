@@ -109,3 +109,12 @@ test("bot_nav_service_keeps_the_r1c2_target_boundary", () => {
   assert.equal(target.kind, "crossPortal");
   assert.equal(navigator.navigate(target, { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 }), undefined);
 });
+
+test("bot_nav_service_dispatches_the_stand_alt_target", () => {
+  // R3d: the alternative stand target has a service case; it fails closed without
+  // a matching resolved stand (the alternative point is bound by the brain).
+  const { session } = fakeSession();
+  const nav = createNavigator(stateOf(session));
+  const target: NavTarget = { kind: "standAlt", key: "k", x: 1, y: 0, z: 2, yaw: 0 };
+  assert.equal(nav.navigate(target, { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 }), undefined);
+});

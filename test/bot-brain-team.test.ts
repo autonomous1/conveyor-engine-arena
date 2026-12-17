@@ -8,9 +8,7 @@ import {
   crossingArm,
   crossingGuard,
   doorThreadGeometry,
-  failedGiveUp,
   nearestFreeCell,
-  pickupHeld,
   queueGate,
   slideYaw,
   standFree,
@@ -131,18 +129,6 @@ test("standFree_uses_the_walk_clearance", () => {
   );
 });
 
-test("failedGiveUp_is_true_on_the_second_identical_signature", () => {
-  const first = failedGiveUp("a|p", "", 0);
-  assert.equal(first.count, 1);
-  assert.equal(first.giveUp, false);
-  const second = failedGiveUp("a|p", "a|p", first.count);
-  assert.equal(second.count, 2);
-  assert.equal(second.giveUp, true);
-  const different = failedGiveUp("b|p", "a|p", 2);
-  assert.equal(different.count, 1);
-  assert.equal(different.giveUp, false);
-});
-
 test("crossingGuard_suppresses_the_reverse_step_within_10s", () => {
   const done: DoorDone = { id: "d1", at: 1_000, place: "hall" };
   assert.equal(crossingGuard("goToDoor:d1:outside", done, 5_000), true);
@@ -154,14 +140,6 @@ test("crossingGuard_suppresses_the_reverse_step_within_10s", () => {
 test("walkCell_uses_the_approach_cell_on_a_door_route", () => {
   assert.equal(walkCell({ steps: [{ portal: { kind: "door" } }] }), 0.1);
   assert.equal(walkCell({ steps: [] }), 0.25);
-});
-
-test("pickupHeld_holds_a_door_or_outside_step", () => {
-  assert.equal(pickupHeld({ kind: "goToDoor", arg: "d:near" }), true);
-  assert.equal(pickupHeld({ kind: "goTo", arg: "outside" }), true);
-  assert.equal(pickupHeld({ kind: "goTo", arg: "hall" }), false);
-  assert.equal(pickupHeld({ kind: "pickup", arg: "item" }), false);
-  assert.equal(pickupHeld(undefined), false);
 });
 
 test("crossingArm_returns_the_pending_door_only_on_a_place_change", () => {

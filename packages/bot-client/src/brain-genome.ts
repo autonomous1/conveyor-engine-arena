@@ -22,7 +22,7 @@ import type { BrainFile } from "./brain-json.js";
  */
 export type GeneSpec = { path: string; min: number; max: number; step: number };
 
-/** The bounded gene set (G2): 43 numeric leaves across the doctrine and the policy params. */
+/** The bounded gene set (G2): 45 numeric leaves across the doctrine and the policy params. */
 export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "policy.params.fireS", min: 1, max: 20, step: 0.5 },
   { path: "policy.params.minM", min: 0.1, max: 5, step: 0.1 },
@@ -60,6 +60,8 @@ export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "doctrine.plan.replanMs", min: 500, max: 20_000, step: 500 },
   { path: "doctrine.plan.planBudgetMs", min: 100, max: 2_000, step: 50 },
   { path: "doctrine.plan.coldPlanBudgetMs", min: 500, max: 10_000, step: 250 },
+  { path: "doctrine.plan.exhaustedWaitMs", min: 500, max: 5_000, step: 250 },
+  { path: "doctrine.plan.altStandPenaltyM", min: 0.25, max: 5, step: 0.25 },
   { path: "doctrine.pursuit.replanMs", min: 50, max: 1_000, step: 25 },
   { path: "doctrine.pursuit.driftM", min: 0.2, max: 5, step: 0.1 },
   { path: "doctrine.pursuit.windowMs", min: 100, max: 2_000, step: 50 },

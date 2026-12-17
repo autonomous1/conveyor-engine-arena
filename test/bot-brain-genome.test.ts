@@ -10,6 +10,8 @@ const PATHS = [
   "doctrine.attack.retreatHp",
   "doctrine.executors.defend.radiusM",
   "doctrine.plan.replanMs",
+  "doctrine.plan.exhaustedWaitMs",
+  "doctrine.plan.altStandPenaltyM",
   "doctrine.attack.fireMinM",
 ] as const;
 

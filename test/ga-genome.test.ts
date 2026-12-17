@@ -22,6 +22,9 @@ test("the_bounded_gene_set_is_20_to_40_and_matches_the_config", () => {
   for (const legacy of ["policy.params.fireS", "doctrine.attack.retreatHp", "doctrine.plan.replanMs"]) {
     assert.ok(GENE_PATHS.includes(legacy), legacy);
   }
+  for (const r3 of ["doctrine.plan.exhaustedWaitMs", "doctrine.plan.altStandPenaltyM"]) {
+    assert.ok(GENE_PATHS.includes(r3), r3);
+  }
   for (const gene of GENE_SPECS) {
     assert.ok(gene.min < gene.max, gene.path);
     assert.ok(gene.step > 0, gene.path);

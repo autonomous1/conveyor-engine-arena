@@ -9,7 +9,14 @@ import { createMotionPredictor } from "../packages/bot-client/src/predict.ts";
 import type { FloorBox } from "../src/shared/movements.ts";
 
 const DEFAULTS = {
-  plan: { replanMs: 5_000, planBudgetMs: 600, threatPlanBudgetMs: 1_500, coldPlanBudgetMs: 4_000 },
+  plan: {
+    replanMs: 5_000,
+    planBudgetMs: 600,
+    threatPlanBudgetMs: 1_500,
+    coldPlanBudgetMs: 4_000,
+    exhaustedWaitMs: 1_500,
+    altStandPenaltyM: 1.0,
+  },
   pursuit: { replanMs: 200, driftM: 1, windowMs: 400, leadM: 6 },
   attack: {
     fireMinM: 12,

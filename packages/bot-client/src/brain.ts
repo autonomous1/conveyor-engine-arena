@@ -3,10 +3,15 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
-// Order: a step result is handled before a new plan — a stuck gets one avoid retry and a
-//   repeated signature gives up (204); then the mission's watch replans on a door/pickup
-//   change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the warm budget.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the R3/R3b `StepRuntime` (`brain/runtime.ts`) resolves each plan step (one instance per action/target across replans, the committed-crossing suppression/guard, the target-change cancellation and the shared failed/stuck one retry), and the R3d planner response waits a bounded cooldown after an exhausted action/target, blocks that action for the run and lets the planner choose a different action (the alternative stand); the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
+// Order: a step result is handled before a new plan — failed and stuck share the runtime's one
+//   retry (the second result returns to the planner); an exhausted resolve waits the bounded
+//   cooldown, blocks the action/target for the run and lets the planner choose a different action
+//   (the alternative stand); then the committed-crossing suppression holds the four protected
+//   triggers while a committed crossing is active, and the mission's watch replans on a
+//   door/pickup change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the
+//   warm budget. The replan does not recreate an unchanged step; the runtime resolves
+//   keep/cancel/create (an exhausted entry persists for the run).
 // Invariants: A pursue plan is rebuilt on `doctrine.pursuit.driftM` target drift or `replanMs`; the straight line is the fallback;
 //   the retreat plans one cover/away point, replans only on stuck/a cover LOS failure, and holds when no
 //   point plans; the stand fact and the stand walk measure one plan-resolved goal, y included;
@@ -17,11 +22,15 @@
 //   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
 //   a non-combat mission goal plans with the shared `actions` and
 //   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
-//   action set and `max(estimate, combatHeuristic)`; a goal whose first step
-//   failed twice is demoted for the next plan;
-//   a failed
-//   signature gives up after two; a finished crossing is not reversed within
-//   10 s; the direct-steering attack paths slide along a wall (cornered →
+//   action set and `max(estimate, combatHeuristic)`; a goal whose first step the binder could
+//   not create twice is demoted for the next plan, while an exhausted action/target (the shared
+//   one retry spent) waits the bounded cooldown, is blocked for the run and lets the planner
+//   choose a different action/target (the alternative stand; the same id is never re-created and
+//   the goal is not demoted to `no plan`);
+//   a failed or stuck step gets one retry on the shared runtime budget and the second result
+//   returns to the planner (the runtime refuses an exhausted action/target until the plan
+//   chooses another); a finished crossing is
+//   not reversed within 10 s; the direct-steering attack paths slide along a wall (cornered →
 //   straight → hold); every non-moving attack branch sends a zero wish (the
 //   host holds the last input frame); the pursuit/retreat goal is clamped to its
 //   last clear point (the first point is always kept); a team order exits one
@@ -30,8 +39,11 @@
 //   place, far side = the plan's destination; no far-side door → no step); a
 //   plain walk watchdogs 10 s; the walk leg grid is
 //   0.1 on a door route and 0.25 otherwise;
-//   the crossing guard arms on the far-side place change; a pickup replan is held
-//   during a door/outside step; a door thread enters within 1.5 m
+//   the crossing guard arms on the far-side place change; the runtime keeps a same
+//   action/target instance across a safety/threat/door/pickup replan, and while a committed
+//   crossing is active the runtime suppresses those four triggers before the planner (the
+//   old 213/220/221/259 guards do not return); a non-protected/target change cancels the
+//   step and releases the token; a door thread enters within 1.5 m
 //   of the wall plane and exits 0.25 m past it with a 0.4 m centerline
 //   lookahead, a 0.27 scale and no side probes/slide/avoid; a 20-tick stall
 //   backs off 0.5 m and re-threads at most 3 times; the passage half-width is
@@ -43,7 +55,9 @@
 //   0.25 m (the portal crosses the door);
 //   the walk clearance, the probes, the claim TTLs and the
 //   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
-//   local literal; every plan/replan/safety/deadline decision reads the injected
+//   local literal (the R3c/R3d wait and alternative-stand penalty read
+//   `doctrine.plan.exhaustedWaitMs` and `doctrine.plan.altStandPenaltyM`);
+//   every plan/replan/safety/deadline decision reads the injected
 //   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
 //   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
 //   the attack's no-fire set is the self and the operator — a friend is kept out by
@@ -59,7 +73,7 @@ import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext, estimateSeconds, goTo, groundActions, pickup, placeOfPickup } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../src/shared/bots/goap.js";
 import { chooseGoal, plan } from "../../../src/shared/bots/goap.js";
-import { buildWorldState, STAND, type WorldSnapshot } from "../../../src/shared/bots/state.js";
+import { AT, buildWorldState, STAND, type WorldSnapshot } from "../../../src/shared/bots/state.js";
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { EYE_HEIGHT, INPUT_HZ, moveIntent } from "../../../src/shared/look.js";
 import { MOVE_SPEED, type FloorBox } from "../../../src/shared/movements.js";
@@ -96,10 +110,13 @@ import {
   placeY,
   portalGap,
   pursuitStalled,
+  standFree,
   triple,
   walkCell,
 } from "./nav/move.js";
 import type { NavFailureReason } from "./nav/failures.js";
+import { createStepRuntime, type Step } from "./brain/runtime.js";
+export { PROTECTED_REPLANS, createStepRuntime, isCrossingStep, type Step } from "./brain/runtime.js";
 export type { Running, TickStatus, Walk, UseState, DoorThreadGeometry, DoorThreadStep } from "./nav/types.js";
 export {
   APPROACH_GRID_CELL,
@@ -153,6 +170,58 @@ const PURSUE_SPEED = MOVE_SPEED;
  *            (test: walk_clearance_widens_the_grid_radius).
  */
 export const WALK_CLEARANCE = DEFAULT_DOCTRINE.movement.walkClearanceM;
+/** R3d — the alternative stand's cost model, mirroring the shared `standAt` (MIN_M 0.5 m, WALK_MPS 4). */
+const ALT_STAND_MIN_M = 0.5;
+const ALT_STAND_MPS = 4;
+
+/**
+ * R3d — a second stand action for the mission `STAND: key` goal: a clear stand point beside the
+ * resolved stand, a distinct action id/target the planner can choose after the primary action's
+ * one-retry exhausts. The penalty makes the planner prefer the primary `standAt` action; after
+ * the primary's one-retry is exhausted (the action is blocked), the alternative is the only
+ * stand action.
+ * @post The action's id is `standAlt:<key>`; eff `STAND: key`; pre `at: stand.place`; the cost is
+ *       the primary's route cost plus `penaltyM` (the `doctrine.plan.altStandPenaltyM` tunable) so
+ *       the planner prefers the primary.
+ * @invariant The alternative is a different action id/target with its own one-retry; the primary
+ *            is never re-created (test: alternative_choice).
+ */
+function alternativeStandAction(stand: Stand, penaltyM: number): Action<BotCtx> {
+  const metres = (s: WorldState, ctx: BotCtx): number => ctx.routeCost(String(s[AT]), stand.place, s);
+  return {
+    id: `standAlt:${stand.key}`,
+    pre: { [AT]: stand.place },
+    eff: { [STAND]: stand.key },
+    usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
+    cost: (s, ctx) => (Math.max(ALT_STAND_MIN_M, metres(s, ctx)) + penaltyM) / ALT_STAND_MPS,
+  };
+}
+
+/**
+ * R3d — the alternative stand point: the nearest clear point in the same place, 0.4–1.0 m from
+ * the resolved stand (a different stand/approach within the stand's walk-snap tolerance).
+ * @post Undefined when no ring point is clear and in the stand's place.
+ */
+function alternativeStandPoint(
+  session: BotSession,
+  graph: SceneGraph,
+  stand: Stand,
+  clearance: number,
+): { x: number; y: number; z: number; yaw: number } | undefined {
+  const radii = [0.4, 0.6, 0.8, 1.0];
+  const steps = 16;
+  for (const radius of radii) {
+    for (let i = 0; i < steps; i += 1) {
+      const angle = (2 * Math.PI * i) / steps;
+      const x = stand.x + Math.cos(angle) * radius;
+      const z = stand.z + Math.sin(angle) * radius;
+      if (placeAt(graph, x, stand.y, z)?.id !== stand.place) continue;
+      if (!standFree(session, x, z, stand.y, clearance)) continue;
+      return { x, y: stand.y, z, yaw: stand.yaw };
+    }
+  }
+  return undefined;
+}
 const NO_GRAPH = "no scene graph (token lacks scene-graph scope?)";
 // The executor timers, pursuit cadence, engagement band, retreat thresholds,
 // stand/door/arrival tolerances, team spacing, the walk clearance, the queue
@@ -200,25 +269,6 @@ export type BrainOptions = {
   /** The policy tier; absent is a contract error at the first plan (P1). */
   policy?: BrainPolicy;
 };
-
-/**
- * The stuck policy (204): the first stuck on a step gets one avoid retry; the
- * same stuck signature twice gets a second retry; the third gives up with a
- * reason instead of re-issuing the same goTo forever. Pure for the matrix.
- */
-export type StuckOutcome = { action: "avoid" | "giveup"; retries: number };
-
-/**
- * The stuck outcome for one step signature.
- * @post A new signature → one avoid retry; the same signature twice → give up.
- */
-export function stuckOutcome(signature: string, previous: string, retries: number): StuckOutcome {
-  if (signature !== previous) return { action: "avoid", retries: 0 };
-  return retries + 1 >= 2 ? { action: "giveup", retries: retries + 1 } : { action: "avoid", retries: retries + 1 };
-}
-
-
-
 
 /** One plan-step kind to its binder. `arg` is everything after the first `:`. */
 type StepBinder = (id: string, arg: string, pose: Pose) => Running | undefined;
@@ -583,19 +633,6 @@ export function slideYaw(
   return yaw;
 }
 
-/**
- * The failed-signature give-up: the same step failing twice at the same place
- * is a dead end.
- * @internal Exported for test/bot-brain-team.test.ts.
- * @post A different signature restarts the count at 1; `giveUp` at 2.
- * @invariant A failed signature gives up after two
- *            (test: failedGiveUp_is_true_on_the_second_identical_signature).
- */
-export function failedGiveUp(signature: string, previous: string, count: number): { count: number; giveUp: boolean } {
-  const next = signature === previous ? count + 1 : 1;
-  return { count: next, giveUp: next >= 2 };
-}
-
 /** The last finished door step, for the crossing guard. */
 export type DoorDone = { id: string; at: number; place: string };
 
@@ -613,19 +650,6 @@ export function crossingGuard(firstStep: string | undefined, lastDoorDone: DoorD
   return firstStep.startsWith(`goToDoor:${lastDoorDone.id}:`);
 }
 
-
-/**
- * Is the active exec a door or outside step that a pickup replan must not
- * abandon?
- * @internal Exported for test/bot-brain-team.test.ts.
- * @post True for a `goToDoor`, a `crossPortal`, or a `goTo` with arg `outside`; false otherwise.
- * @why 259 run 29: a teammate's pickup change replaced `goTo:outside` mid-crossing.
- * @invariant A pickup replan is held during a door/outside step
- *            (test: pickupHeld_holds_a_door_or_outside_step).
- */
-export function pickupHeld(exec: { kind: string; arg?: string } | undefined): boolean {
-  return exec !== undefined && (exec.kind === "goToDoor" || exec.kind === "crossPortal" || (exec.kind === "goTo" && exec.arg === "outside"));
-}
 
 /**
  * The crossing guard's arming input: the pending door once the following `goTo`
@@ -1528,7 +1552,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   /** 325: log the "no exit door" skip once, not on every replan. */
   let teamStepSkipped = false;
   let plan: Plan | undefined;
-  let exec: Running | undefined;
+  let exec: Step | undefined;
+  /** R3: the last plan was just chosen by a replan; resolve the plan step through the runtime once. */
+  let replanned = false;
   /** Stops the `returnFire` executor's background `runAttack` on a replan. */
   let stopAttack: (() => void) | undefined;
   let pending = "";
@@ -1539,8 +1565,22 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let planAt = 0;
   let tick = 0;
   let stuckCount = 0;
-  let stuckSig = "";
-  let stuckRetries = 0;
+  /**
+   * R3c/R3d — the bounded wait after an exhausted action/target (0 = none) before the planner
+   * chooses its different-action response (the alternative stand).
+   * @why The runtime's shared failed/stuck one retry is spent; the wait lets the crowd clear,
+   *      then the planner re-plans with the exhausted action filtered out and picks a different
+   *      action/target (the alternative stand), instead of demoting the goal to `no plan`
+   *      (code 2). The one-retry stays per action/target across the run; the same id is never
+   *      re-created (no clear/same-id re-approach).
+   * @invariant The wait is bounded by `doctrine.plan.exhaustedWaitMs`; the exhausted action/target
+   *            is blocked for the run (test: alternative_choice).
+   */
+  let waitUntil = 0;
+  /** R3d: the action/target ids whose one-retry is exhausted for the run (the planner filters them). */
+  const blockedActions = new Set<string>();
+  /** R3d: the alternative stand target (a clear point beside the mission stand), if one exists. */
+  let altStand: { key: string; x: number; y: number; z: number; yaw: number } | undefined;
   let failStreak = 0;
   /** 254: the goal of the last plan; two failed first steps demote it for one plan. */
   let planGoalId: string | undefined;
@@ -1549,9 +1589,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let demotedGoal: string | undefined;
   /** 246 instrumentation: the last place the pawn was seen in. */
   let lastPlace: string | undefined;
-  /** 246: consecutive identical `failed` steps at the same place (the re-issue guard). */
-  let failedSig = "";
-  let failedCount = 0;
   /** 246: the last finished door step, for the crossing guard. */
   let lastDoorDone: DoorDone | undefined;
   /** 259: the door step awaiting its crossing; the guard arms only on the far side. */
@@ -1733,6 +1770,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       actions = actions.filter(keep);
       missionActions = missionActions.filter(keep);
     }
+    // R3d: a second stand action for the mission STAND goal — a clear stand point beside the
+    // resolved stand, a distinct action id/target the planner can choose after the primary
+    // `standAt` action's one-retry exhausts. The shared groundActions adds only the standAt.
+    if (stand !== undefined) {
+      const altPoint = alternativeStandPoint(session, graph, stand, D.movement.walkClearanceM);
+      if (altPoint !== undefined) {
+        altStand = { key: stand.key, ...altPoint };
+        addBoth(alternativeStandAction(stand, D.plan.altStandPenaltyM));
+        log(`ALTSTAND key=${stand.key} at=${altPoint.x.toFixed(2)},${altPoint.z.toFixed(2)}`);
+      }
+    }
     log(`ground actions=${actions.length} unlocked-doors=+${doorAdded} ms=${(performance.now() - groundStarted).toFixed(1)}`);
     ctx = createBotContext(graph, placements, {
       position: () => {
@@ -1808,6 +1856,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     worldState,
   };
   const navigator: Navigator = createNavigator(navState);
+  /** R3: the typed step runtime — one instance per action/target across replans, the committed guard, one retry. */
+  const runtime = createStepRuntime({ log });
 
   const poseNow = (): Pose | undefined => {
     const auth = session.world.self();
@@ -1884,6 +1934,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       arg,
       moving: false,
       started: clock(),
+      onAbort() {
+        stopped = true;
+      },
       tick() {
         return outcome;
       },
@@ -1917,6 +1970,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       }
       case "standAt":
         return { kind: "standAt", key: arg };
+      case "standAlt":
+        return altStand !== undefined && altStand.key === arg
+          ? { kind: "standAlt", key: altStand.key, x: altStand.x, y: altStand.y, z: altStand.z, yaw: altStand.yaw }
+          : undefined;
       case "ride": {
         const cut = arg.indexOf(":");
         const direction = cut < 0 ? "up" : arg.slice(0, cut);
@@ -1962,6 +2019,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     ["goTo", (id, arg, pose) => bind(id, "goTo", arg, pose, targetFor("goTo", arg))],
     ["crossPortal", (id, arg, pose) => bind(id, "crossPortal", arg, pose, targetFor("crossPortal", arg))],
     ["standAt", (id, arg, pose) => bind(id, "standAt", arg, pose, targetFor("standAt", arg))],
+    ["standAlt", (id, arg, pose) => bind(id, "standAlt", arg, pose, targetFor("standAlt", arg))],
     ["ride", (id, arg, pose) => bind(id, "ride", arg, pose, targetFor("ride", arg))],
     ["rideTo", (id, arg, pose) => bind(id, "rideTo", arg, pose, targetFor("rideTo", arg))],
     ["goToDoor", (id, arg, pose) => bind(id, "goToDoor", arg, pose, targetFor("goToDoor", arg))],
@@ -2022,7 +2080,23 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const state = worldState();
     if (satisfies(state, goal.want)) {
       exec?.onGoal?.();
+      if (exec) runtime.done(exec);
+      exec = undefined;
       return 0;
+    }
+
+    // R3c/R3d: the bounded wait after an exhausted action/target. Hold still until the wait ends,
+    // then re-plan with the exhausted action/target filtered out so the planner chooses a
+    // different action (the alternative stand), not the same id (no clear/re-approach).
+    if (waitUntil > 0) {
+      if (clock() < waitUntil) {
+        send({ moveX: 0, moveZ: 0, yaw: pose.yaw });
+        opts.onTick?.();
+        await sleepRest(loopStart);
+        continue;
+      }
+      waitUntil = 0;
+      pending = "exhausted";
     }
 
     const parts = watchParts(session, opts.enemies);
@@ -2036,24 +2110,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // 198: a started cover walk is held >=300 ms so a moving shooter cannot
     // flap cover <-> fire between replans.
     if (reason && exec && exec.id.startsWith("takeCover:") && clock() - exec.started < 300) reason = "";
-    // 213: a door step owns its door. While it walks to the stand, a door state
-    // flip is not a replan cause; otherwise every flip re-issues the step and
-    // the bot exits and re-enters the hall (the 15:31 loop).
-    // 327: the CrossPortal macro owns the whole traversal; a door/safety/threat
-    // tick must never replace it (the token's release-on-clear is the only exit).
-    if (reason === "door" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
-    // 220: the 5 s safety tick must not re-plan a gated follower out of its queue
-    // slot; the gate completes on the leader's hand-off, not on a safety tick.
-    if (reason === "safety" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
-    // 221: the 1.5 s threat tick must not restart the leader's door press/cross;
-    // it re-issued DOOROPEN every second and the door never completed (goap-tasks-15).
-    if (reason === "threat" && (exec?.kind === "goToDoor" || exec?.kind === "crossPortal")) reason = "";
-    // 259: a teammate's pickup change must not abandon an active door/outside
-    // step (run 29: `replan pickup` replaced `goTo:outside` mid-crossing).
-    if (reason === "pickup" && pickupHeld(exec)) {
-      log(`PICKUP held id=${exec!.id}`);
-      reason = "";
-    }
+    // R3/R3b: the scattered crossing/replan guards (213/220/221/259) do not return. The
+    // runtime's `suppress` holds the four protected triggers while a committed crossing is
+    // active (no plan recompute; the step keeps its state); the `resolve` keep branch stays
+    // as the safety net for a trigger that reaches it. A non-protected/target change still
+    // reaches the planner and may abort the step (releasing its token through onAbort).
     // The fight owns the loop while `returnFire` runs: only a NEW visible
     // threat id pre-empts it; the same target moving, the 5 s safety tick and
     // door/pickup churn do not (the first run planned 39 targets, 0 shots).
@@ -2061,6 +2122,18 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       const threatId = parts.threat === "-" ? "" : parts.threat.split(":")[0];
       const preempt = reason === "threat" && threatId !== "" && threatId !== exec.arg;
       if (!preempt) reason = "";
+    }
+    // R3b: the committed-crossing suppression is runtime-owned; acknowledge the held trigger so
+    // it fires once (the safety timer, the door/pickup/threat watch), not every tick.
+    if (reason && runtime.suppress(reason)) {
+      if (reason === "safety") planAt = clock();
+      else if (reason === "door") watchDoors = parts.doors;
+      else if (reason === "pickup") watchPickups = parts.pickups;
+      else if (reason === "threat") {
+        watchThreat = parts.threat;
+        threatReplanAt = clock();
+      }
+      reason = "";
     }
     if (reason) {
       // A replan supersedes the fight: stop the old runAttack so two attacks
@@ -2095,6 +2168,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       demotedGoal = undefined;
       const ladder = combatGoalsFor(session, state, goal, vocab).filter((g) => g.id !== excludedGoal);
       const combat = combatActionsFor(session, vocab);
+      // R3d: the exhausted action/target is blocked for the run; filter it out of the plan's
+      // action set so the planner chooses a different action (the alternative stand), never
+      // re-creates the exhausted one.
+      const availableActions = blockedActions.size === 0 ? actions : actions.filter((act) => !blockedActions.has(act.id));
+      const availableMission = blockedActions.size === 0 ? missionActions : missionActions.filter((act) => !blockedActions.has(act.id));
       log(`plan ladder target=${missionTarget() ?? "-"} combat=${combat.length} goals=${ladder.map((g) => `${g.id}@${g.priority(state)}`).join(",")}`);
       const planDeadline = Math.min(deadline, clock() + budgetMs);
       // One route-bound closure per goal (the 160/185 contract): re-creating
@@ -2115,15 +2193,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       };
       log("plan start");
       const planStarted = clock();
-      plan = chooseCombatGoal(state, ladder, actions, groundedCtx, planOpts, (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
+      plan = chooseCombatGoal(state, ladder, availableActions, groundedCtx, planOpts, (g) => actionsForGoal(g, availableActions, combat, availableMission, goal.id));
       // A periodic replan gets 250 ms; if that is not enough for a state that
       // exists, retry once at the cold budget before declaring `unsatisfiable`
       // (136).
       if (!plan && reason === "safety") {
-        plan = chooseCombatGoal(state, ladder, actions, groundedCtx, (g) => ({
+        plan = chooseCombatGoal(state, ladder, availableActions, groundedCtx, (g) => ({
           ...planOpts(g),
           deadlineMs: Math.min(deadline, clock() + D.plan.coldPlanBudgetMs),
-        }), (g) => actionsForGoal(g, actions, combat, missionActions, goal.id));
+        }), (g) => actionsForGoal(g, availableActions, combat, availableMission, goal.id));
       }
       // 246: a crossing is not immediately re-planned in reverse. If the plan's
       // first step is the door we just came through, drop it and re-plan once;
@@ -2131,7 +2209,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (crossingGuard(plan?.steps[0], lastDoorDone, clock())) {
         const first = plan!.steps[0]!;
         log(`door re-issue suppressed id=${first} since=${((clock() - lastDoorDone!.at) / 1000).toFixed(1)}s place=${here() ?? "-"}`);
-        const withoutDoor = actions.filter((act) => act.id !== first);
+        const withoutDoor = availableActions.filter((act) => act.id !== first);
         plan = chooseCombatGoal(state, ladder, withoutDoor, groundedCtx, planOpts, (g) => actionsForGoal(g, withoutDoor, combat, withoutDoor, goal.id));
         if (!plan || crossingGuard(plan.steps[0], lastDoorDone, clock())) {
           log(`door: give up after crossing id=${lastDoorDone!.id} at=${lastDoorDone!.place}`);
@@ -2182,7 +2260,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (plan) planGoalId = attemptedGoal;
       const planMs = clock() - planStarted;
       log(`plan done ${planMs}ms steps=${plan?.steps.length ?? 0} expanded=${plan?.expanded ?? 0}`);
-      exec = undefined;
+      replanned = true;
       stuckCount = 0;
       watchDoors = parts.doors;
       watchPickups = parts.pickups;
@@ -2207,9 +2285,47 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       await sleepRest(loopStart);
       continue;
     }
-    if (!exec || exec.id !== id) {
-      const created = begin(id, pose);
-      if (!created) {
+    // R3: resolve the plan's first action through the runtime once per replan. A same
+    // action/target keeps the instance (no start, no state reset); a committed crossing
+    // survives a safety/threat/door/pickup replan even when the plan's first step differs;
+    // a target change cancels the old instance (its onAbort releases a token) and creates.
+    if (replanned || !exec) {
+      replanned = false;
+      const cut = id.indexOf(":");
+      const plannedKind = cut < 0 ? id : id.slice(0, cut);
+      const plannedArg = cut < 0 ? "" : id.slice(cut + 1);
+      const resolved = runtime.resolve({
+        id,
+        kind: plannedKind,
+        arg: plannedArg,
+        reason: lastReason,
+        create: () => begin(id, pose),
+      });
+      if (resolved.status === "kept") {
+        exec = resolved.step;
+      } else if (resolved.status === "created") {
+        failStreak = 0;
+        if (resolved.step.id.startsWith("takeCover:")) log(`cover start ${resolved.step.id}`);
+        exec = resolved.step;
+        log(`start ${id} t=${secs()}s reason=${lastReason}`);
+        lastReason = "plan";
+      } else if (resolved.status === "exhausted") {
+        // R3d: the action/target is out of its one-retry budget for the run. Block it so the
+        // planner chooses a different action/target (the alternative stand) and never re-creates
+        // it; the bounded wait lets the crowd clear first. No clear/same-id re-approach.
+        blockedActions.add(id);
+        waitUntil = clock() + D.plan.exhaustedWaitMs;
+        log(`planner wait id=${id} ms=${D.plan.exhaustedWaitMs} t=${secs()}s`);
+        pending = "exhausted-wait";
+        plan = undefined;
+        exec = undefined;
+        send({ moveX: 0, moveZ: 0, yaw: pose.yaw });
+        opts.onTick?.();
+        await sleepRest(loopStart);
+        continue;
+      } else {
+        // Unavailable (the binder could not create the step): the existing goal-demote path
+        // (the cover bind failures). The exhausted response is above, not this demote.
         failStreak += 1;
         if (planGoalId !== undefined && planGoalId === failedGoalId) failedGoalCount += 1;
         else {
@@ -2233,11 +2349,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         await sleepRest(loopStart);
         continue;
       }
-      failStreak = 0;
-      if (created.id.startsWith("takeCover:")) log(`cover start ${created.id}`);
-      exec = created;
-      log(`start ${id} t=${secs()}s reason=${lastReason}`);
-      lastReason = "plan";
     }
     const result = exec.tick(pose, tick, clock());
     tick += 1;
@@ -2256,26 +2367,19 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         }
       }
       exec.onDone?.();
+      runtime.done(exec);
       finish(exec);
       pending = `${exec.id} finished`;
       plan = undefined;
       exec = undefined;
       stuckCount = 0;
-      stuckSig = "";
-      stuckRetries = 0;
     } else if (result === "failed") {
       finish(exec, true);
-      // 246: a failed step is not re-issued unchanged. The same step failing
-      // twice at the same place is a dead end: return code 2 to the caller
-      // instead of looping the planner over the same goal.
-      const sig = `${exec.id}|${here() ?? "-"}`;
-      const failed = failedGiveUp(sig, failedSig, failedCount);
-      failedSig = sig;
-      failedCount = failed.count;
-      if (failed.giveUp) {
-        log(`failed: give up id=${exec.id} at=${here() ?? "-"} count=${failed.count}`);
-        return 2;
-      }
+      // R3: the runtime owns the one retry per step. The first failure returns the
+      // retry to the planner (the next resolve re-creates the same action/target);
+      // the second exhausts it, and the runtime then refuses that step so the planner
+      // chooses a different action/goal (the goal-demote path above).
+      runtime.failed(exec);
       pending = `${exec.id} failed`;
       plan = undefined;
       exec = undefined;
@@ -2286,15 +2390,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     } else if (result === "stuck") {
       stuckCount += 1;
       if (stuckCount >= 2) {
-        const sig = `${exec.id}|${(Math.round(pose.x * 4) / 4).toFixed(2)}|${(Math.round(pose.z * 4) / 4).toFixed(2)}`;
-        const outcome = stuckOutcome(sig, stuckSig, stuckRetries);
-        if (outcome.action === "giveup") {
-          log(`stuck: no alternate route id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
-          return 2;
-        }
-        log(`stuck: avoid id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} retry=${outcome.retries}`);
-        stuckSig = sig;
-        stuckRetries = outcome.retries;
+        // R3b: the runtime owns the one-retry budget for failed and stuck alike (the old
+        // stuckOutcome signature policy is gone). The first stuck retries; the second
+        // exhausts the action/target and returns to the planner (the runtime then refuses it).
+        const outcome = runtime.stuck(exec);
+        if (outcome === "retry") log(`stuck: avoid id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} retry=1`);
+        else log(`stuck: exhausted id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
         pending = "stuck";
         plan = undefined;
         exec = undefined;
@@ -2309,6 +2410,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     await sleepRest(loopStart);
   }
   } finally {
+    runtime.abort("mission-end");
+    // The runtime aborts its active step; the seam's onAbort is idempotent (it
+    // releases the token once). Keep the direct hook for a step the runtime has
+    // already detached (a stuck give-up).
     exec?.onAbort?.();
   }
   return 3;

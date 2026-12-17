@@ -18,13 +18,13 @@ const GOLDEN = [
   {
     file: "brains/soldier-default.json",
     fixture: "test/fixtures/brains/soldier-default.resolved.json",
-    hash: "9df3f7dae08f5469de8354a5d49e5998a65f881be2b953d28b08f05c45a7d632",
+    hash: "b7dc8d013ac901039bf20aab4ca1d42ef5c25cdfd5d22c84922b03c063e23e74",
     sources: ["brains/base.json", "brains/soldier-default.json"],
   },
   {
     file: "brains/commander-flank.json",
     fixture: "test/fixtures/brains/commander-flank.resolved.json",
-    hash: "83e7fe9f97cfcf41e93c1276d49edd1d35b2142c9deb15617883bc204c2af16b",
+    hash: "f0938292623458f00024e72437926ef10dfc7f1bab1fc43d56fd4b1b29cfd735",
     sources: ["brains/base.json", "brains/commander-flank.json"],
   },
 ] as const;
@@ -174,4 +174,6 @@ test("golden_snapshots_resolve_byte_equal", () => {
   // The golden values still equal the defaults migration: the soldier's 16 keys.
   assert.equal(DEFAULT_DOCTRINE.movement.walkClearanceM, 0.06);
   assert.equal(DEFAULT_DOCTRINE.team.doneClaimTtlMs, 60_000);
+  assert.equal(DEFAULT_DOCTRINE.plan.exhaustedWaitMs, 1_500);
+  assert.equal(DEFAULT_DOCTRINE.plan.altStandPenaltyM, 1.0);
 });

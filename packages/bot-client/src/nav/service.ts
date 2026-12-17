@@ -1,17 +1,20 @@
 // ARCHITECTURE: R2 — the 338 target union, the typed NavState, the low-level movement service and the full R1
 //   target implementations; the R2d bot-local full-ORCA follower, the fixed-tick velocity book (one per run)
 //   and the shared-safety adoption; the 348 315/322 target-machine removal, the 344 fallback deletion and the
-//   345 beginUnlock named-side caller stay; the 327 token and the 336 arrival remain.
+//   345 beginUnlock named-side caller stay; the 327 token and the 336 arrival remain; the R3d
+//   `standAlt` target is a local alternative stand (a clear point beside the resolved stand).
 // Wiring: the brain builds one NavState (the low-level state plus the goal/door/sticky/collected accessors) and
 //   createNavigator(state); `createLowLevelNav` creates the per-run `VelocityBook` and passes it to the walker;
 //   the target machines' `followFor` uses the R2d follower; the two `makeFollow` sites read `doctrine.nav.*`;
 //   its STEP_BINDERS map the plan step to NavTarget and call Navigator.navigate; the 327 crossPortal seam
-//   (navigate.ts) uses the low-level service; the brain keeps the goal/plan and the one retry.
+//   (navigate.ts) uses the low-level service; the brain keeps the goal/plan and the one retry; the R3d
+//   `standAlt:<key>` plan step maps to the local alternative stand target (the fact key stays the mission key).
 // Order: createLowLevelNav -> the target machines -> createNavigator; the brain's accessors keep
 //   plan/stand/resolvedStand/sticky/collected in sync.
 // Invariants: the R2d functional R2 exit rows (2-bot 2/2/0.714, 8-bot door 6/8/0.34, 8-bot cover 6/8, 16-bot
 //   30 s 16/16/25 s 15/16) are the R2 baseline; the R1/R2 target union/typed/one retry/327/336/344/345 stay;
-//   the 348 315/322 removal; the 344 fallback deletion and the 345 caller; no new planner/fallback/tunable
+//   the 348 315/322 removal; the 344 fallback deletion and the 345 caller; the R3d alternative stand
+//   target is a local stand candidate (not a planner/seam retry); no new planner/fallback/tunable
 //   beyond the `doctrine.nav` schema keys; no service -> brain runtime import.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
@@ -50,6 +53,7 @@ export type NavTarget =
   | { kind: "goToDoor"; door: string; place?: string }
   | { kind: "crossPortal"; door: string; place: string }
   | { kind: "standAt"; key: string }
+  | { kind: "standAlt"; key: string; x: number; y: number; z: number; yaw: number }
   | { kind: "ride"; direction: "up" | "down"; portal: string }
   | { kind: "rideTo"; shaft: string; stop: string }
   | { kind: "unlock"; door: string }
@@ -295,6 +299,60 @@ export function createNavigator(state: NavState): Navigator {
             phase = "press";
             return "running";
           }
+          if (!stopped) {
+            stopped = true;
+            send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
+          }
+          return "done";
+        }
+        return "running";
+      },
+    };
+  };
+
+  /**
+   * R3d — the alternative stand step: a different action/target for the mission STAND goal, a
+   * clear point beside the resolved stand. The fact key stays the mission stand's key; the
+   * resolvedStand is the alternative walk's snapped end (the worldState latches STAND there).
+   * @post `done` within standToleranceM of the alternative stand (and its floor); `stuck`/`failed`.
+   */
+  const beginStandAlt = (
+    key: string,
+    target: { x: number; y: number; z: number; yaw: number },
+    pose: Pose,
+  ): Running | undefined => {
+    const stand = state.stand;
+    if (!stand || stand.key !== key) return undefined;
+    const alt = { x: target.x, y: target.y, z: target.z, yaw: target.yaw };
+    const walked = navCtx.walkPoint(pose, alt, new Set());
+    if (!walked) return undefined;
+    state.resolveStand?.(walked);
+    const goal = state.resolvedStand ?? alt;
+    const here0 = session.world.self();
+    if (here0 && Math.hypot(here0.x - goal.x, here0.z - goal.z) <= D.movement.standToleranceM &&
+        Math.abs(here0.y - goal.y) > D.movement.standGoalY) return undefined;
+    const follow = navCtx.followFor(walked);
+    let stopped = false;
+    return {
+      id: `standAlt:${key}`,
+      kind: "standAlt",
+      arg: key,
+      moving: true,
+      started: clock(),
+      tick(current, nowTick) {
+        const self = session.world.self();
+        if (self && Math.hypot(self.x - goal.x, self.z - goal.z) <= D.movement.standToleranceM) {
+          if (Math.abs(self.y - goal.y) > D.movement.standGoalY) return "failed";
+          if (!stopped) {
+            stopped = true;
+            send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
+          }
+          return "done";
+        }
+        const step = follow.step(current, otherPawns(session), nowTick);
+        send(step.input);
+        if (step.status === "stuck") return "stuck";
+        if (step.status === "arrived") {
           if (!stopped) {
             stopped = true;
             send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
@@ -622,6 +680,8 @@ export function createNavigator(state: NavState): Navigator {
         }
         case "standAt":
           return beginStand(target.key, pose);
+        case "standAlt":
+          return beginStandAlt(target.key, target, pose);
         case "ride":
           return beginRide(`${target.direction}:${target.portal}`, pose);
         case "rideTo":

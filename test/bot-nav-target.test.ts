@@ -85,6 +85,7 @@ test("bot_nav_target_accepts_every_union_kind_and_the_typed_state", () => {
     { kind: "goToDoor", door: "door-1" },
     { kind: "crossPortal", door: "door-1", place: "outside" },
     { kind: "standAt", key: "k" },
+    { kind: "standAlt", key: "k", x: 1, y: 0, z: 2, yaw: 0 },
     { kind: "ride", direction: "up", portal: "shaft" },
     { kind: "rideTo", shaft: "shaft", stop: "shaft@2" },
     { kind: "unlock", door: "door-1" },

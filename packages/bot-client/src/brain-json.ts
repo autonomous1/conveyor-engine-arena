@@ -16,7 +16,8 @@
 //   `extends` chain resolves first (base-first), then the merged object is
 //   validated once and hashed; the expressions are compiled once per load.
 // Invariants: DEFAULT_DOCTRINE equals the constants it replaced (the R2d's doctrine.nav defaults are the
-//   follower's NEIGHBOR_DIST_M/TIME_HORIZON_S/PORTAL_ZONE_M/PORTAL_SPEED_SCALE/STUCK_TICKS)
+//   follower's NEIGHBOR_DIST_M/TIME_HORIZON_S/PORTAL_ZONE_M/PORTAL_SPEED_SCALE/STUCK_TICKS; the
+//   R3c/R3d doctrine.plan defaults are exhaustedWaitMs 1500 and altStandPenaltyM 1.0)
 //   (test: doctrine_defaults_equal_the_constants); the resolved brain carries no
 //   `extends` (test: resolve_extends_merges_base_then_overlay); the evaluator
 //   never calls a function, loops, mutates, or names a TS symbol; a grounding
@@ -40,7 +41,16 @@ import type { PickupPlacement } from "../../../src/shared/pickups.js";
  * @see agents/research/2026-11-28-brain-json-transition.md §4 (the schema)
  */
 export type BrainDoctrine = {
-  plan: { replanMs: number; planBudgetMs: number; threatPlanBudgetMs: number; coldPlanBudgetMs: number };
+  plan: {
+    replanMs: number;
+    planBudgetMs: number;
+    threatPlanBudgetMs: number;
+    coldPlanBudgetMs: number;
+    /** R3c/R3d: the bounded wait after an exhausted action/target before the alternative re-plan. */
+    exhaustedWaitMs: number;
+    /** R3d: the alternative stand action's route penalty over the primary `standAt`. */
+    altStandPenaltyM: number;
+  };
   pursuit: { replanMs: number; driftM: number; windowMs: number; leadM: number };
   attack: {
     fireMinM: number;
@@ -106,7 +116,14 @@ export type BrainDoctrine = {
  *      pre-P0 waits — each is the constant `brain.ts` carried.
  */
 export const DEFAULT_DOCTRINE: BrainDoctrine = {
-  plan: { replanMs: 5_000, planBudgetMs: 600, threatPlanBudgetMs: 1_500, coldPlanBudgetMs: 4_000 },
+  plan: {
+    replanMs: 5_000,
+    planBudgetMs: 600,
+    threatPlanBudgetMs: 1_500,
+    coldPlanBudgetMs: 4_000,
+    exhaustedWaitMs: 1_500,
+    altStandPenaltyM: 1.0,
+  },
   pursuit: { replanMs: 200, driftM: 1, windowMs: 400, leadM: 6 },
   attack: {
     fireMinM: 12,
@@ -215,7 +232,7 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   const doc = section(raw, "doctrine");
   only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team", "nav"], "doctrine");
   const plan = section(doc.plan, "doctrine.plan");
-  only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs"], "doctrine.plan");
+  only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs", "exhaustedWaitMs", "altStandPenaltyM"], "doctrine.plan");
   const pursuit = section(doc.pursuit, "doctrine.pursuit");
   only(pursuit, ["replanMs", "driftM", "windowMs", "leadM"], "doctrine.pursuit");
   const attack = section(doc.attack, "doctrine.attack");
@@ -253,6 +270,8 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       planBudgetMs: num(plan, "planBudgetMs", "doctrine.plan", D.plan.planBudgetMs),
       threatPlanBudgetMs: num(plan, "threatPlanBudgetMs", "doctrine.plan", D.plan.threatPlanBudgetMs),
       coldPlanBudgetMs: num(plan, "coldPlanBudgetMs", "doctrine.plan", D.plan.coldPlanBudgetMs),
+      exhaustedWaitMs: num(plan, "exhaustedWaitMs", "doctrine.plan", D.plan.exhaustedWaitMs),
+      altStandPenaltyM: num(plan, "altStandPenaltyM", "doctrine.plan", D.plan.altStandPenaltyM),
     },
     pursuit: {
       replanMs: num(pursuit, "replanMs", "doctrine.pursuit", D.pursuit.replanMs),
