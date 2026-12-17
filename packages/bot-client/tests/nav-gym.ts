@@ -36,10 +36,12 @@
  * R3b (task 352): `STEP hold` is the runtime-owned committed-crossing suppression (the
  * protected trigger fired and was held, no replan emitted) reported as `suppressedTriggers`;
  * `maxRetriesPerStep` now counts every `STEP retry` (failed and stuck share one budget).
- * R3c (task 353): the planner's response to an exhausted action/target — `planner wait`
- * (the bounded cooldown), `STEP clear` (the runtime entry cleared) and `planner reapproach`
- * (the re-plan) — reported as `plannerWaits`/`stepClears`/`plannerReapproaches`, alongside
- * `demotes`/`noPlans` (the failure path it replaces) and the total contacts.
+ * R3c/R3d (353/354): the planner's response to an exhausted action/target — the bounded
+ * `planner wait`, then the exhausted action/target is blocked for the run and the planner
+ * chooses a different action (the alternative stand, `altStarts`); the same-id `STEP clear`/
+ * `planner reapproach` are removed (their counters `stepClears`/`plannerReapproaches` stay as
+ * the absence evidence), alongside `demotes`/`noPlans` (the failure path it replaces) and the
+ * total contacts.
  * `--runtime-check` runs the deterministic runtime rules (no arena, no host) and prints
  * `RUNTIME check …`; it needs `--tree proto` (the R3 runtime is not in `src` yet).
  *
@@ -115,6 +117,8 @@ export type BotRow = {
   plannerWaits: number;
   plannerReapproaches: number;
   stepClears: number;
+  /** R3d: the alternative stand action's start count (`standAlt:<key>`). */
+  altStarts: number;
   logLines: number;
   lastLog: string;
 };
@@ -169,6 +173,7 @@ export type ScenarioResult = {
   plannerWaits: number;
   plannerReapproaches: number;
   stepClears: number;
+  altStarts: number;
   botsDetail: BotRow[];
   logFile: string | null;
 };
@@ -650,6 +655,7 @@ type LogCounts = {
   plannerWaits: number;
   plannerReapproaches: number;
   stepClears: number;
+  altStarts: number;
 };
 
 /**
@@ -686,6 +692,7 @@ function logCounts(lines: readonly string[]): LogCounts {
   let plannerWaits = 0;
   let plannerReapproaches = 0;
   let stepClears = 0;
+  let altStarts = 0;
   const typedFailures: Record<string, number> = {};
   const failedIds = new Set<string>();
   const failedRetryById = new Map<string, number>();
@@ -754,6 +761,7 @@ function logCounts(lines: readonly string[]): LogCounts {
     }
     if (line.startsWith("start ")) {
       const id = line.slice("start ".length).split(" ", 1)[0] ?? "";
+      if (id.startsWith("standAlt:")) altStarts += 1;
       if (failedIds.has(id)) {
         navRetries += 1;
         const next = (failedRetryById.get(id) ?? 0) + 1;
@@ -816,6 +824,7 @@ function logCounts(lines: readonly string[]): LogCounts {
     plannerWaits,
     plannerReapproaches,
     stepClears,
+    altStarts,
   };
 }
 
@@ -1109,6 +1118,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
         plannerWaits: counts.plannerWaits,
         plannerReapproaches: counts.plannerReapproaches,
         stepClears: counts.stepClears,
+        altStarts: counts.altStarts,
         logLines: seat.logs.length,
         lastLog: seat.logs[seat.logs.length - 1] ?? "",
       };
@@ -1156,6 +1166,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
     const plannerWaits = rows.reduce((sum, row) => sum + row.plannerWaits, 0);
     const plannerReapproaches = rows.reduce((sum, row) => sum + row.plannerReapproaches, 0);
     const stepClears = rows.reduce((sum, row) => sum + row.stepClears, 0);
+    const altStarts = rows.reduce((sum, row) => sum + row.altStarts, 0);
 
     const scenario = spec.name;
     if (opts.logDir) {
@@ -1228,6 +1239,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       plannerWaits,
       plannerReapproaches,
       stepClears,
+      altStarts,
       botsDetail: rows,
       logFile,
     };
@@ -1285,6 +1297,7 @@ export function fingerprint(result: ScenarioResult): Record<string, unknown> {
     plannerWaits: _plannerWaits,
     plannerReapproaches: _plannerReapproaches,
     stepClears: _stepClears,
+    altStarts: _altStarts,
     botsDetail,
     ...rest
   } = result;
@@ -1329,6 +1342,7 @@ export function resultLine(result: ScenarioResult): string {
     `wait=${result.plannerWaits}`,
     `reapproach=${result.plannerReapproaches}`,
     `clear=${result.stepClears}`,
+    `altStarts=${result.altStarts}`,
     `doorGoal=${result.doorGoal}`,
     `sim=${result.simSeconds}s`,
     `real=${result.realMs}ms`,
@@ -1381,7 +1395,6 @@ type R3Runtime = {
   failed(step: R3Step): string;
   stuck(step: R3Step): string;
   suppress(reason: string): boolean;
-  clear(id: string): boolean;
   done(step: R3Step): void;
   abort(reason: string): void;
 };
@@ -1560,23 +1573,25 @@ export async function runRuntimeCheck(): Promise<{ ok: boolean }> {
       `held=${held.join(",")} nonProtected=${nonProtected} nonCrossing=${nonCrossing} holds=${stepLines(lines, "STEP hold")}`);
   }
 
-  // 10. R3c: the planner's re-approach clears the exhausted entry, and the same action/target
-  // is created again with a fresh one-retry attempt (the previous budget stays one).
+  // 10. R3d: the first action/target exhausts (its one retry spent); the planner chooses a
+  // distinct alternative action/target; the exhausted first action persists and is not re-created.
   {
     const lines: string[] = [];
     const rt = make(lines);
     let creates = 0;
-    const id = "goTo:placeA";
-    const create = (): R3Step => { creates += 1; return mk(id, "goTo", "placeA"); };
-    const first = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "initial", create });
-    if (first.step !== undefined) rt.failed(first.step);
-    const retry = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
-    if (retry.step !== undefined) rt.failed(retry.step);
-    const refused = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
-    const cleared = rt.clear(id);
-    const again = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "reapproach", create });
-    check("clear-reapproach", refused.status === "exhausted" && cleared === true && again.status === "created" && again.retried === false && creates === 3 && lines.some((line) => line.includes("STEP clear")),
-      `refused=${refused.status} cleared=${cleared} again=${again.status} retried=${again.retried} creates=${creates} clear=${stepLines(lines, "STEP clear")}`);
+    const firstId = "standAt:point:1,0,1";
+    const altId = "standAlt:point:1,0,1";
+    const createFirst = (): R3Step => { creates += 1; return mk(firstId, "standAt", "point:1,0,1"); };
+    const createAlt = (): R3Step => { creates += 1; return mk(altId, "standAlt", "point:1,0,1"); };
+    const a1 = rt.resolve({ id: firstId, kind: "standAt", arg: "point:1,0,1", reason: "initial", create: createFirst });
+    if (a1.step !== undefined) rt.failed(a1.step);
+    const a2 = rt.resolve({ id: firstId, kind: "standAt", arg: "point:1,0,1", reason: "failed", create: createFirst });
+    if (a2.step !== undefined) rt.failed(a2.step);
+    const a3 = rt.resolve({ id: firstId, kind: "standAt", arg: "point:1,0,1", reason: "failed", create: createFirst });
+    const alt = rt.resolve({ id: altId, kind: "standAlt", arg: "point:1,0,1", reason: "exhausted", create: createAlt });
+    const a4 = rt.resolve({ id: firstId, kind: "standAt", arg: "point:1,0,1", reason: "exhausted", create: createFirst });
+    check("alternative-choice", a3.status === "exhausted" && alt.status === "created" && a4.status === "exhausted" && creates === 3,
+      `first=${a3.status} alt=${alt.status} firstAgain=${a4.status} creates=${creates}`);
   }
   return { ok: failed === 0 };
 }
@@ -1632,6 +1647,7 @@ async function main(): Promise<void> {
     plannerWaits: result.plannerWaits,
     plannerReapproaches: result.plannerReapproaches,
     stepClears: result.stepClears,
+    altStarts: result.altStarts,
     simSeconds: result.simSeconds,
   }));
   mkdirSync(dirname(out), { recursive: true });
