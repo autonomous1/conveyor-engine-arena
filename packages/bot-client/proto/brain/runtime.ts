@@ -16,7 +16,8 @@
 //   brain; a replan never recreates a same-target instance.
 // Invariants: one live instance per action/target; a same-target replan keeps the instance and its state;
 //   a target change cancels and creates; a committed crossing survives a safety/threat/door/pickup
-//   replan; a failed step gets one retry and the second failure returns to the planner.
+//   replan, and `suppress` holds those four triggers before the planner while it is committed;
+//   failed and stuck share one retry per action/target and the second result returns to the planner.
 import type { Running } from "../nav/types.js";
 
 /**
@@ -61,10 +62,15 @@ export type ResolveOutcome =
 export type StepRuntime = {
   /** Resolve the plan's next action against the active step; see the header invariants. */
   resolve(input: ResolveInput): ResolveOutcome;
-  /** The step reported `failed`: one retry per step, the second failure returns to the planner. */
+  /** The step reported `failed`: one retry per step on the shared failed/stuck budget, the second returns to the planner. */
   failed(step: Step): "retry" | "exhausted";
-  /** The step reported `stuck`: detach the instance so the brain's stuck policy can retry it. */
-  stuck(step: Step, retry: boolean): void;
+  /** The step reported `stuck`: the same one-retry budget as `failed` (first retries, second exhausts). */
+  stuck(step: Step): "retry" | "exhausted";
+  /**
+   * A replan trigger fired while the active step is a committed crossing: hold the four
+   * protected reasons (true, logs `STEP hold`) before the planner runs; false otherwise.
+   */
+  suppress(reason: string): boolean;
   /** The step completed: drop its entry. */
   done(step: Step): void;
   /** The mission ended: abort the active step (its token-release hook). */
@@ -105,6 +111,26 @@ export function createStepRuntime(options: StepRuntimeOptions): StepRuntime {
   let activeKey: string | undefined;
   const keyOf = (kind: string, arg: string): string => `${kind}:${arg}`;
   const activeStep = (): Step | undefined => (activeKey === undefined ? undefined : entries.get(activeKey)?.step);
+  /**
+   * Retire a failed or stuck instance on the entry's shared one-retry budget.
+   * @post The first result retries (retries 1, detached, `STEP retry`); the second marks the
+   *       entry exhausted (`STEP abort ... reason=exhausted`) and the action/target is refused.
+   */
+  const retire = (step: Step, reason: "failed" | "stuck"): "retry" | "exhausted" => {
+    const key = keyOf(step.kind, step.arg);
+    const entry = entries.get(key);
+    if (entry === undefined || entry.step !== step) return "exhausted";
+    entry.step = undefined;
+    if (activeKey === key) activeKey = undefined;
+    if (entry.retries < 1) {
+      entry.retries = 1;
+      log(`STEP retry id=${step.id} attempt=2 reason=${reason}`);
+      return "retry";
+    }
+    entry.exhausted = true;
+    log(`STEP abort id=${step.id} reason=exhausted`);
+    return "exhausted";
+  };
 
   return {
     resolve(input) {
@@ -149,28 +175,18 @@ export function createStepRuntime(options: StepRuntimeOptions): StepRuntime {
     },
 
     failed(step) {
-      const key = keyOf(step.kind, step.arg);
-      const entry = entries.get(key);
-      if (entry === undefined || entry.step !== step) return "exhausted";
-      entry.step = undefined;
-      if (activeKey === key) activeKey = undefined;
-      if (entry.retries < 1) {
-        entry.retries = 1;
-        log(`STEP retry id=${step.id} attempt=2 reason=failed`);
-        return "retry";
-      }
-      entry.exhausted = true;
-      log(`STEP abort id=${step.id} reason=exhausted`);
-      return "exhausted";
+      return retire(step, "failed");
     },
 
-    stuck(step, retry) {
-      const key = keyOf(step.kind, step.arg);
-      const entry = entries.get(key);
-      if (entry === undefined || entry.step !== step) return;
-      entry.step = undefined;
-      if (activeKey === key) activeKey = undefined;
-      log(`STEP ${retry ? "retry" : "abort"} id=${step.id} reason=stuck${retry ? "" : " exhausted=1"}`);
+    stuck(step) {
+      return retire(step, "stuck");
+    },
+
+    suppress(reason) {
+      const active = activeStep();
+      if (active === undefined || !active.committed || !protectedReplans.has(reason)) return false;
+      log(`STEP hold id=${active.id} reason=${reason} committed=1`);
+      return true;
     },
 
     done(step) {

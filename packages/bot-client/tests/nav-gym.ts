@@ -33,6 +33,9 @@
  * kept the instance), `STEP abort` (target/committed/exhausted), `STEP retry` (the one retry
  * or a stuck avoid), `STEP refuse` (the retry budget spent) — and reports `stepKeeps`,
  * `stepAborts`, `stepRetries`, `stepRefuses`, `crossingReplans` alongside the R0–R2 rows.
+ * R3b (task 352): `STEP hold` is the runtime-owned committed-crossing suppression (the
+ * protected trigger fired and was held, no replan emitted) reported as `suppressedTriggers`;
+ * `maxRetriesPerStep` now counts every `STEP retry` (failed and stuck share one budget).
  * `--runtime-check` runs the deterministic runtime rules (no arena, no host) and prints
  * `RUNTIME check …`; it needs `--tree proto` (the R3 runtime is not in `src` yet).
  *
@@ -100,6 +103,8 @@ export type BotRow = {
   stepRefuses: number;
   /** R3: replans observed while a crossing step was open (kept vs replaced). */
   crossingReplans: number;
+  /** R3b: protected triggers that fired and were suppressed while a committed crossing was active. */
+  suppressedTriggers: number;
   logLines: number;
   lastLog: string;
 };
@@ -148,6 +153,7 @@ export type ScenarioResult = {
   stepRetries: number;
   stepRefuses: number;
   crossingReplans: number;
+  suppressedTriggers: number;
   botsDetail: BotRow[];
   logFile: string | null;
 };
@@ -623,6 +629,7 @@ type LogCounts = {
   stepRetries: number;
   stepRefuses: number;
   crossingReplans: number;
+  suppressedTriggers: number;
 };
 
 /**
@@ -631,7 +638,10 @@ type LogCounts = {
  * open step finished (a `STEP keep`/`STEP abort`/`STEP retry` closes the open
  * step instead). R3: `committedReplans` is a committed crossing actually replaced
  * (`STEP abort ... reason=committed`); `crossingReplans` is any safety/threat/
- * door/pickup replan while a crossing step is open (kept or replaced).
+ * door/pickup replan while a crossing step is open (kept or replaced). R3b:
+ * `suppressedTriggers` counts the `STEP hold` events (a protected trigger held
+ * while a committed crossing was active); `maxRetriesPerStep` now counts every
+ * `STEP retry` (failed and stuck share the runtime's one-retry budget).
  */
 function logCounts(lines: readonly string[]): LogCounts {
   let retries = 0;
@@ -648,9 +658,11 @@ function logCounts(lines: readonly string[]): LogCounts {
   let stepRetries = 0;
   let stepRefuses = 0;
   let crossingReplans = 0;
+  let suppressedTriggers = 0;
   const typedFailures: Record<string, number> = {};
   const failedIds = new Set<string>();
-  const retriesById = new Map<string, number>();
+  const failedRetryById = new Map<string, number>();
+  const stuckRetryById = new Map<string, number>();
   let open: string | undefined;
   for (const line of lines) {
     if (line.startsWith("NAV fail ")) {
@@ -660,6 +672,10 @@ function logCounts(lines: readonly string[]): LogCounts {
     }
     if (line.startsWith("STEP keep ")) {
       stepKeeps += 1;
+      continue;
+    }
+    if (line.startsWith("STEP hold ")) {
+      suppressedTriggers += 1;
       continue;
     }
     if (line.startsWith("STEP abort ")) {
@@ -672,6 +688,16 @@ function logCounts(lines: readonly string[]): LogCounts {
     }
     if (line.startsWith("STEP retry ")) {
       stepRetries += 1;
+      // R3b: the per-step retry count includes failed and stuck (the same runtime budget).
+      // A failed tick retry is counted when its retry instance starts (below); a stuck retry
+      // is counted here (the stuck path has no `finish ... failed`).
+      if (/reason=stuck\b/.test(line)) {
+        const id = /id=(\S+)/.exec(line)?.[1] ?? "";
+        const next = (stuckRetryById.get(id) ?? 0) + 1;
+        stuckRetryById.set(id, next);
+        const total = next + (failedRetryById.get(id) ?? 0);
+        if (total > maxRetriesPerStep) maxRetriesPerStep = total;
+      }
       open = undefined;
       continue;
     }
@@ -683,9 +709,10 @@ function logCounts(lines: readonly string[]): LogCounts {
       const id = line.slice("start ".length).split(" ", 1)[0] ?? "";
       if (failedIds.has(id)) {
         navRetries += 1;
-        const next = (retriesById.get(id) ?? 0) + 1;
-        retriesById.set(id, next);
-        if (next > maxRetriesPerStep) maxRetriesPerStep = next;
+        const next = (failedRetryById.get(id) ?? 0) + 1;
+        failedRetryById.set(id, next);
+        const total = next + (stuckRetryById.get(id) ?? 0);
+        if (total > maxRetriesPerStep) maxRetriesPerStep = total;
       }
       if (open !== undefined) {
         stateResets += 1;
@@ -736,6 +763,7 @@ function logCounts(lines: readonly string[]): LogCounts {
     stepRetries,
     stepRefuses,
     crossingReplans,
+    suppressedTriggers,
   };
 }
 
@@ -1023,6 +1051,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
         stepRetries: counts.stepRetries,
         stepRefuses: counts.stepRefuses,
         crossingReplans: counts.crossingReplans,
+        suppressedTriggers: counts.suppressedTriggers,
         logLines: seat.logs.length,
         lastLog: seat.logs[seat.logs.length - 1] ?? "",
       };
@@ -1064,6 +1093,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
     const stepRetries = rows.reduce((sum, row) => sum + row.stepRetries, 0);
     const stepRefuses = rows.reduce((sum, row) => sum + row.stepRefuses, 0);
     const crossingReplans = rows.reduce((sum, row) => sum + row.crossingReplans, 0);
+    const suppressedTriggers = rows.reduce((sum, row) => sum + row.suppressedTriggers, 0);
 
     const scenario = spec.name;
     if (opts.logDir) {
@@ -1130,6 +1160,7 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       stepRetries,
       stepRefuses,
       crossingReplans,
+      suppressedTriggers,
       botsDetail: rows,
       logFile,
     };
@@ -1181,6 +1212,7 @@ export function fingerprint(result: ScenarioResult): Record<string, unknown> {
     stepRetries: _stepRetries,
     stepRefuses: _stepRefuses,
     crossingReplans: _crossingReplans,
+    suppressedTriggers: _suppressedTriggers,
     botsDetail,
     ...rest
   } = result;
@@ -1217,6 +1249,7 @@ export function resultLine(result: ScenarioResult): string {
     `stepRetry=${result.stepRetries}`,
     `stepRefuse=${result.stepRefuses}`,
     `crossingReplans=${result.crossingReplans}`,
+    `hold=${result.suppressedTriggers}`,
     `doorGoal=${result.doorGoal}`,
     `sim=${result.simSeconds}s`,
     `real=${result.realMs}ms`,
@@ -1267,7 +1300,8 @@ type R3Runtime = {
     retried?: boolean;
   };
   failed(step: R3Step): string;
-  stuck(step: R3Step, retry: boolean): void;
+  stuck(step: R3Step): string;
+  suppress(reason: string): boolean;
   done(step: R3Step): void;
   abort(reason: string): void;
 };
@@ -1395,6 +1429,56 @@ export async function runRuntimeCheck(): Promise<{ ok: boolean }> {
     const again = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "safety", create });
     check("done-frees-entry", again.status === "created" && creates === 2, `creates=${creates} status=${again.status}`);
   }
+
+  // 7. R3b: stuck shares the failed one-retry budget; the second stuck exhausts/refuses.
+  {
+    const lines: string[] = [];
+    const rt = make(lines);
+    let creates = 0;
+    const id = "goTo:placeA";
+    const create = (): R3Step => { creates += 1; return mk(id, "goTo", "placeA"); };
+    const first = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "initial", create });
+    const r1 = first.step === undefined ? "none" : rt.stuck(first.step);
+    const retried = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "stuck", create });
+    const r2 = retried.step === undefined ? "none" : rt.stuck(retried.step);
+    const refused = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "stuck", create });
+    check("stuck-one-retry", r1 === "retry" && retried.status === "created" && retried.retried === true && r2 === "exhausted" && refused.status === "exhausted" && creates === 2,
+      `creates=${creates} first=${r1} retried=${retried.status} second=${r2} refuse=${refused.status}`);
+  }
+
+  // 8. R3b: the failed retry and the stuck retry share one budget (a failed then a stuck exhausts).
+  {
+    const lines: string[] = [];
+    const rt = make(lines);
+    let creates = 0;
+    const id = "goTo:placeA";
+    const create = (): R3Step => { creates += 1; return mk(id, "goTo", "placeA"); };
+    const first = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "initial", create });
+    const r1 = first.step === undefined ? "none" : rt.failed(first.step);
+    const retried = rt.resolve({ id, kind: "goTo", arg: "placeA", reason: "failed", create });
+    const r2 = retried.step === undefined ? "none" : rt.stuck(retried.step);
+    check("stuck-shares-failed-budget", r1 === "retry" && retried.status === "created" && r2 === "exhausted" && creates === 2,
+      `first=${r1} retried=${retried.status} next=${r2}`);
+  }
+
+  // 9. R3b: the committed crossing suppresses the four protected triggers (STEP hold), not a
+  // non-protected reason or a non-crossing step.
+  {
+    const lines: string[] = [];
+    const aborts: string[] = [];
+    const rt = make(lines);
+    const cp = rt.resolve({ id: "crossPortal:door:outside", kind: "crossPortal", arg: "door:outside", reason: "initial", create: () => mk("crossPortal:door:outside", "crossPortal", "door:outside", aborts) });
+    const held: string[] = [];
+    for (const reason of ["safety", "threat", "door", "pickup"]) {
+      if (rt.suppress(reason)) held.push(reason);
+    }
+    const nonProtected = rt.suppress("plan");
+    const rt2 = make([]);
+    rt2.resolve({ id: "standAt:point:1,0,1", kind: "standAt", arg: "point:1,0,1", reason: "initial", create: () => mk("standAt:point:1,0,1", "standAt", "point:1,0,1") });
+    const nonCrossing = rt2.suppress("safety");
+    check("committed-suppressed", cp.status === "created" && held.length === 4 && nonProtected === false && nonCrossing === false && aborts.length === 0 && lines.some((line) => line.includes("STEP hold") && line.includes("reason=safety") && line.includes("committed=1")),
+      `held=${held.join(",")} nonProtected=${nonProtected} nonCrossing=${nonCrossing} holds=${stepLines(lines, "STEP hold")}`);
+  }
   return { ok: failed === 0 };
 }
 
@@ -1443,6 +1527,7 @@ async function main(): Promise<void> {
     stepRetries: result.stepRetries,
     stepRefuses: result.stepRefuses,
     crossingReplans: result.crossingReplans,
+    suppressedTriggers: result.suppressedTriggers,
     simSeconds: result.simSeconds,
   }));
   mkdirSync(dirname(out), { recursive: true });
