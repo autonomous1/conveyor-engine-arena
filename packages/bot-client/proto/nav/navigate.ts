@@ -35,6 +35,7 @@ import { failureLine, type NavFailureReason } from "./failures.js";
 import { createBotFollower, type BotFollower } from "./follow.js";
 import type { VelocityBook } from "./velocity.js";
 
+/** The seam's shared context: the session, doctrine, log/send/clock and the walk helpers. */
 export type NavContext = {
   session: BotSession;
   doctrine: BrainDoctrine;

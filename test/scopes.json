@@ -12,6 +12,6 @@
     "client": ["^client-", "^qa-", "^scene-", "^gamepad-", "^hud-", "^audio", "^options-", "^input-", "^landing-", "^anim-", "^info-probe", "^hit-marker", "^map-marker", "^instance-mesh", "^shadows", "^svg-bounds", "^look\\.test", "^rates\\.test", "^aabb-debug", "^pawn-"],
     "shared": ["^shared-", "^wire-", "^snapshot-", "^scene-graph", "^hitscan-", "^movements-", "^pickups-", "^elevators(\\.|-|$)", "^doors-", "^velocity", "^tick-", "^rate-limited-log", "^bake-map", "^building-profile", "^placements-file", "^manifest", "^example", "^invariants", "^tag-coverage", "^ray-"],
     "meta": ["^codemap-", "^module-", "^contract-", "^test-scope", "^scopes", "^kb-", "^probe-", "^ga-"],
-    "r3": ["^nav-", "^bots-nav-", "^bots-", "^goap", "^flee", "^wander-", "^elevator-(?!exit)", "^floor-grid-index", "^route\\.test", "^step\\.test", "^bot-(?!brain\\.test|brain-real-graph|elevator)"]
+    "r3": ["^nav-(?!passage)", "^bots-nav-", "^bots-", "^goap", "^flee", "^wander-", "^elevator-(?!exit)", "^floor-grid-index", "^route\\.test", "^step\\.test", "^bot-(?!brain\\.test|brain-real-graph|elevator|nav-aabbs|team-json|escape-door)"]
   }
 }

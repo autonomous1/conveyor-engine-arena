@@ -44,14 +44,19 @@ export const WALK_GRID_CELL = 0.25;
 
 /** 267: the thread's lookahead to the centerline point (research §6). */
 export const THREAD_LOOKAHEAD = 0.4;
+/** 267: the threading input scale inside the door aperture. */
 export const THREAD_SPEED_SCALE = 0.27;
 
+/** 267: the distance to the wall plane at which threading engages. */
 export const THREAD_ENTER_M = 1.5;
 
+/** 267: the distance past the wall plane at which threading completes. */
 export const THREAD_EXIT_M = 0.25;
 
+/** 267: the per-step re-thread cap. */
 export const THREAD_MAX_RETHREAD = 3;
 
+/** 267: the minimum free half-width for a threadable passage. */
 export const THREAD_MIN_HALF = 0.025;
 
 /**
@@ -226,11 +231,13 @@ export function doorGate(session: BotSession): (portal: ScenePortal) => Gate {
   };
 }
 
+/** The current pose's other pawns in the follower's input shape. */
 export function otherPawns(session: BotSession): FollowPawn[] {
   const radius = session.world.pawnRadius;
   return session.world.others().map((pawn) => ({ id: pawn.id, x: pawn.x, z: pawn.z, radius }));
 }
 
+/** The session's baked regions file, when the world exposes one. */
 export function bakedRegions(session: BotSession): BakedRegionsFile | undefined {
   const read = (session.world as { regions?: () => BakedRegionsFile | undefined }).regions;
   return read ? read() : undefined;
@@ -241,6 +248,7 @@ function legOpts(session: BotSession, cache: ReturnType<typeof createNavCache>):
   return regions ? { cache, regions } : { cache };
 }
 
+/** The navigation view: the world AABBs and doors with the omitted sources filtered. */
 export function navView(session: BotSession, omit: ReadonlySet<string>) {
   const bodies = session.world.doors();
   const byId = new Map(bodies.map((door) => [door.id, door]));
@@ -334,6 +342,7 @@ export function gridFor(
   return grid;
 }
 
+/** The grid start floor: the pawn's feet (never below the place base). */
 export function placeY(graph: SceneGraph, pose: Pose): number {
   // @why The grid must start on the pawn's feet, not the place's base: a
   //      crate-top pickup solved from the outside base (0) walks off the crate.
@@ -373,6 +382,7 @@ export function nearestFreeCell(grid: Grid, x: number, z: number, metres: number
   return best ? { x: best.x, z: best.z } : undefined;
 }
 
+/** Normalize a path point (tuple or named) to the triple form. */
 export function triple(point: Triple | { x: number; y: number; z: number }): Triple {
   if (Array.isArray(point)) return [point[0], point[1], point[2]];
   return [point.x, point.y, point.z];

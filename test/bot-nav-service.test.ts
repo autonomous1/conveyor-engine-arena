@@ -8,6 +8,7 @@ import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 import { createNavCache } from "../src/shared/nav/legs.ts";
 import {
   createLowLevelNav,
+  createNavigator,
   type LowLevelNav,
   type NavState,
   type NavTarget,

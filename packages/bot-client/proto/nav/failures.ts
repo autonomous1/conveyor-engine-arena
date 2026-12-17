@@ -18,6 +18,7 @@ export type NavFailureReason =
   | "door-shut"
   | "token-timeout";
 
+/** One seam failure: the typed reason plus the optional phase detail for the log. */
 export type NavFailure = {
   reason: NavFailureReason;
   /** The phase the seam was in; for the log, not for control flow. */

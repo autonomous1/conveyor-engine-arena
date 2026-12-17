@@ -26,6 +26,7 @@ import { createVelocityBook, type VelocityBook } from "./velocity.js";
 /** A path point: the R1 `Walk.points` triple or a named point. */
 export type BotPathPoint = readonly [number, number, number] | { x: number; y: number; z: number };
 
+/** The bot-local follower inputs: the capsule radius, portal zone, ORCA tunables and the per-run velocity book. */
 export type BotFollowerOptions = {
   /** Own capsule radius; default is the arena pawn. */
   radius?: number;
@@ -49,6 +50,7 @@ export type BotFollowerOptions = {
   log?: (line: string) => void;
 };
 
+/** The follower's one step entry point: the ORCA-advised input for the current fixed tick. */
 export type BotFollower = {
   step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep;
 };
@@ -73,9 +75,13 @@ const STUCK_PROGRESS = 0.25;
 const APERTURE_STUCK_TICKS = 20;
 /** The R2 named constants (the review §3 starting defaults). */
 export const NEIGHBOR_DIST_M = 3.0;
+/** The ORCA time horizon default, seconds (the doctrine overrides it). */
 export const TIME_HORIZON_S = 2.0;
+/** The portal speed-cap zone default, meters. */
 export const PORTAL_ZONE_M = 2.5;
+/** The follower speed scale inside the portal zone. */
 export const PORTAL_SPEED_SCALE = 0.7;
+/** The follower no-progress window, ticks. */
 export const STUCK_TICKS = 40;
 /** The shared follower's proven safety constants (R2d): the side-push gap/cap, the probes, the side probe. */
 const AVOID_GAP = 1.5;

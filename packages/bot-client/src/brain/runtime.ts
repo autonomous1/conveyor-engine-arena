@@ -44,6 +44,7 @@ export function isCrossingStep(kind: string, arg: string): boolean {
   return kind === "crossPortal" || kind === "goToDoor" || (kind === "goTo" && arg === "outside");
 }
 
+/** The plan step the brain asks the runtime to resolve against the active instance. */
 export type ResolveInput = {
   /** The plan's step id. */
   id: string;
@@ -55,12 +56,14 @@ export type ResolveInput = {
   create: () => Running | undefined;
 };
 
+/** The resolve result: kept/created, unavailable (the binder refused), or exhausted. */
 export type ResolveOutcome =
   | { status: "created"; step: Step; retried: boolean }
   | { status: "kept"; step: Step }
   | { status: "unavailable" }
   | { status: "exhausted" };
 
+/** The per-run runtime: resolve the plan step, suppress protected replans, and own the active instance. */
 export type StepRuntime = {
   /** Resolve the plan's next action against the active step; see the header invariants. */
   resolve(input: ResolveInput): ResolveOutcome;
@@ -81,6 +84,7 @@ export type StepRuntime = {
   active(): Step | undefined;
 };
 
+/** The runtime's construction options: the log sink plus the crossing/protected-replan overrides. */
 export type StepRuntimeOptions = {
   log: (line: string) => void;
   /** Crossing test override; defaults to `isCrossingStep`. */

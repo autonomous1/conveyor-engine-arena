@@ -11,8 +11,10 @@
 // Invariants: fixed virtual tick, no wall-clock/`Math.random`/`Date.now` reads, one history per brain
 //   run, sorted ids, jump rejection; no protocol/`world.ts` change; the shared `src/shared/nav/follow.ts`
 //   is not edited.
+/** A planar velocity on the fixed virtual tick. */
 export type PlanarVelocity = { x: number; z: number };
 
+/** A pose sample the book integrates: the entity id and its planar position. */
 export type VelocityPose = { id?: number; x: number; z: number };
 
 type BookSample = { tick: number; x: number; z: number; vx: number; vz: number };
@@ -20,6 +22,7 @@ type BookSample = { tick: number; x: number; z: number; vx: number; vz: number }
 /** A pose jump over this in one tick is a teleport, not a velocity. */
 export const TELEPORT_M = 1.0;
 
+/** The fixed-tick pose book: observe, velocityOf and selfVelocity. */
 export type VelocityBook = {
   observe(tick: number, self: VelocityPose, others: readonly VelocityPose[]): void;
   velocityOf(id: number | undefined): PlanarVelocity;

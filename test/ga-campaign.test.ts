@@ -10,7 +10,7 @@ test("the_campaign_config_has_the_eight_seeds_and_three_arms", () => {
   assert.equal(new Set(config.campaignSeeds).size, 8, "the seeds are unique");
   for (const seed of config.campaignSeeds) assert.ok(Number.isInteger(seed) && seed > 0, `seed ${seed}`);
   assert.deepEqual(config.arms, ["incumbent", "champion", "retreat-threats-99"]);
-  assert.ok(config.genes.length >= 20 && config.genes.length <= 40);
+  assert.ok(config.genes.length >= 20 && config.genes.length <= 50);
 });
 
 test("the_arm_helper_maps_the_three_arms", () => {

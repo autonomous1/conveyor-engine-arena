@@ -7,10 +7,13 @@ import type { Passage } from "../../../../src/shared/nav/follow.js";
 import type { Pose } from "../../../../src/shared/nav/follow.js";
 import type { NavFailureReason } from "./failures.js";
 
+/** A world-space point (x, y, z). */
 export type Triple = [number, number, number];
 
+/** The one step-result vocabulary. */
 export type TickStatus = "running" | "done" | "failed" | "stuck";
 
+/** One active navigation step: its identity, tick and the goal/abort/failure hooks. */
 export type Running = {
   id: string;
   /** The binder that built it, and its raw argument: the executor's typed binding (177). */
@@ -28,6 +31,7 @@ export type Running = {
   failure?: NavFailureReason;
 };
 
+/** A planned walk: the path points, grid, door and the optional passage/thread data. */
 export type Walk = {
   points: Triple[];
   grid: Grid;
@@ -40,6 +44,7 @@ export type Walk = {
   thread?: DoorThreadGeometry;
 };
 
+/** The use-press state machine (one press, then the optional second press). */
 export type UseState = {
   started: number;
   sent: boolean;
@@ -47,6 +52,7 @@ export type UseState = {
   secondAt: number;
 };
 
+/** The 267 door-thread corridor geometry (the wall normal, gap and side). */
 export type DoorThreadGeometry = {
   doorId: string;
   /** The clear wall gap at the portal line (min with the portal width). */
@@ -65,6 +71,7 @@ export type DoorThreadGeometry = {
   side: 1 | -1;
 };
 
+/** One thread tick's input and diagnostics. */
 export type DoorThreadStep = {
   entered: boolean;
   done: boolean;
