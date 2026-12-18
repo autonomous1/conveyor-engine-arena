@@ -12,12 +12,16 @@
 //   calls `navigateCrossPortal`; the seam's `makeFollow` uses `createBotFollower` with the context's velocity
 //   book and `doctrine.nav.*` tunables; the brain's other door steps still call `pressDoor` from here.
 // Order: the context is built after `walkToPoint`/`send` exist and before `STEP_BINDERS`; a step's token is
-//   released on its goal completion, its abort, its failure, or its clear (each logs a release reason).
+//   released on its goal completion, its abort, its failure, or its clear (each logs a release reason);
+//   the slot phase follows the live queue head (the idempotent request; a live index change re-plans the
+//   slot walk from the current pose).
 // Invariants: a hard failure releases the token and reports one typed reason; the seam never retries a hard
 //   failure internally (the R3 runtime owns the one retry per step); the step reports `committed` for a
 //   crossing (the runtime protects it from the four navigation replans); the goal-completion hook
 //   releases the token even at the place threshold (the R0 finding 7 leak); the R2 follower/velocity book
-//   and the 344/345 target/state contract stay; no new planner/fallback beyond the `doctrine.nav` schema.
+//   and the 344/345 target/state contract stay; the R5-365 slot phase re-reads the idempotent
+//   `portalQueue.request` each tick and re-plans only on a live index change; no new planner/fallback
+//   beyond the `doctrine.nav` schema.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import {
@@ -137,6 +141,9 @@ export function pressDoor(
  *       reports a typed `failure` (and releases the token) on a hard failure.
  *       The `onGoal` hook releases the token when the brain's goal completes at
  *       the place threshold; `onAbort` releases it when the mission ends.
+ * @invariant The slot phase follows the live queue head: an index change updates the ticket and
+ *            re-plans the slot walk from the current pose (test: r5_crossPortal_slot_follows_the_live_queue_head).
+ * @see PortalQueue
  */
 export function navigateCrossPortal(
   ctx: NavContext,

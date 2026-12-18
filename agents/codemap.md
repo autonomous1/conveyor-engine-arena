@@ -30,11 +30,11 @@ packages/bot-client/src/brain/ (5 files, 1888 lines)
   runtime.ts 222L 8x — Task 331 R3 — the typed step runtime.
   sense.ts 237L 12x — Task 332 R4 — the sense layer.
   steps.ts 1022L 14x — Task 332 R4 — the steps layer: the action-id -> step adapters and the attack pursuer.
-packages/bot-client/src/nav/ (7 files, 2852 lines)
+packages/bot-client/src/nav/ (7 files, 2869 lines)
   failures.ts 32L 3x
   follow.ts 629L 9x
   move.ts 882L 32x
-  navigate.ts 415L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
+  navigate.ts 432L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
   service.ts 718L 7x
   types.ts 86L 7x
   velocity.ts 90L 5x
@@ -887,19 +887,21 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/sense.t
 - `createWalker` fn :690 `(state: LowLevelState)` — The four low-level walk helpers the brain's `begin*` adapters call.
   calls: `bakedRegions`, `createBotFollower`, `doorPassage`, `doorStand`, `doorThreadGeometry`, `floorBase`, `gridFor`, `legOpts`, `navView`, `nearestFreeCell`, `placeAt`, `placeY`, `planLegs`, `planPath`, `planRoute`, `portalGap`, `walkCell`
 
-### packages/bot-client/src/nav/navigate.ts (415)
+### packages/bot-client/src/nav/navigate.ts (432)
 Task 329 R1 — the navigation seam's cross-portal macro.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain/runtime.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/failures.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/nav/velocity.ts, packages/bot-client/src/portal-queue.ts, src/shared/nav/follow.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/nav/service.ts
-- `NavContext` type :39 `= { session: BotSession; doctrine: BrainDoctrine; clock: () => number; log: (line: string) => void; send: (input: FollowInput) => void; velocityBook: VelocityB…` — The seam's shared context: the session, doctrine, log/send/clock and the walk helpers.
-- `otherPawns` fn (local) :54 `(session: BotSession): FollowPawn[]` — The current pose's other pawns, in the follower's input shape.
-- `makeFollow` fn (local) :60 `(session: BotSession, walked: Walk, book: VelocityBook, log: (line: string) => void, nav: BrainDoctrine["nav"]): BotFollower` — The follower for one walk (the 327 `makeFollow`; R2 owns the follower itself).
+- `NavContext` type :43 `= { session: BotSession; doctrine: BrainDoctrine; clock: () => number; log: (line: string) => void; send: (input: FollowInput) => void; velocityBook: VelocityB…` — The seam's shared context: the session, doctrine, log/send/clock and the walk helpers.
+- `otherPawns` fn (local) :58 `(session: BotSession): FollowPawn[]` — The current pose's other pawns, in the follower's input shape.
+- `makeFollow` fn (local) :64 `(session: BotSession, walked: Walk, book: VelocityBook, log: (line: string) => void, nav: BrainDoctrine["nav"]): BotFollower` — The follower for one walk (the 327 `makeFollow`; R2 owns the follower itself).
   calls: `createBotFollower`
-- `pressDoor` fn :87 `(session: BotSession, doorId: string, use: UseState, pose: Pose, now: number, send: (command: FollowInput) => void, useWaitMs: number, unlock: boolean): TickSt…` — Move the door press helper behind the seam (R1).
+- `pressDoor` fn :91 `(session: BotSession, doorId: string, use: UseState, pose: Pose, now: number, send: (command: FollowInput) => void, useWaitMs: number, unlock: boolean): TickSt…` — Move the door press helper behind the seam (R1).
   `@post` `done` when the leaf is open (or the lock is cleared), `failed` on the use wait; `running` otherwise.
   calls: `wishTo`
-- `navigateCrossPortal` fn :141 `(ctx: NavContext, id: string, arg: string, pose: Pose): Step | undefined` — `Navigate({ kind: "crossPortal", doorId, farPlace })`: the 327 macro, wrapped.
+- `navigateCrossPortal` fn :148 `(ctx: NavContext, id: string, arg: string, pose: Pose): Step | undefined` — `Navigate({ kind: "crossPortal", doorId, farPlace })`: the 327 macro, wrapped.
+  `@invariant` The slot phase follows the live queue head: an index change updates the ticket and re-plans the slot walk from the current pose (test: r5_crossPortal_slot_follows_the_live_queue_head).
   `@post` The returned step's `tick` reports `done` only after the clear; it reports a typed `failure` (and releases the token) on a hard failure. The `onGoal` hook releases the token when the brain's goal completes at the place threshold; `onAbort` releases it when the mission ends.
+  `@see`
   calls: `createDoorThread`, `doorThreadGeometry`, `failureLine`, `makeFollow`, `otherPawns`, `placeAt`, `portalGap`, `pressDoor`, `standFree`
 
 ### packages/bot-client/src/nav/service.ts (718)
@@ -5423,7 +5425,7 @@ used by: src/util/bake-map-page.ts
 `MailboxFiles` packages/bot-client/src/mailbox.ts:37 type
 `MailboxOptions` packages/bot-client/src/mailbox.ts:49 type
 `main` src/server/auth/token-cli.ts:292 async fn
-`makeFollow` packages/bot-client/src/nav/navigate.ts:60 fn
+`makeFollow` packages/bot-client/src/nav/navigate.ts:64 fn
 `MANIFEST_REF` src/server/game-files-fetch.ts:8 const
 `MANIFEST_REF` src/server/load-game.ts:12 const
 `MANIFEST` src/server/game-files-node.ts:12 const
@@ -5534,10 +5536,10 @@ used by: src/util/bake-map-page.ts
 `multiply` src/shared/svg-bounds.ts:28 fn
 `navBoxes` src/shared/nav/grid.ts:184 fn
 `NavCache` src/shared/nav/legs.ts:46 type
-`NavContext` packages/bot-client/src/nav/navigate.ts:39 type
+`NavContext` packages/bot-client/src/nav/navigate.ts:43 type
 `NavFailure` packages/bot-client/src/nav/failures.ts:22 type
 `NavFailureReason` packages/bot-client/src/nav/failures.ts:13 type
-`navigateCrossPortal` packages/bot-client/src/nav/navigate.ts:141 fn
+`navigateCrossPortal` packages/bot-client/src/nav/navigate.ts:148 fn
 `Navigator` packages/bot-client/src/nav/service.ts:85 interface
 `NavStand` packages/bot-client/src/nav/service.ts:52 type
 `NavState` packages/bot-client/src/nav/service.ts:72 type
@@ -5624,7 +5626,7 @@ used by: src/util/bake-map-page.ts
 `OTHER_DOT_R` src/client/map-marker.ts:52 const
 `OTHER_PLAYER_COLOR` src/client/map-marker.ts:48 const
 `otherPawns` packages/bot-client/src/nav/move.ts:235 fn
-`otherPawns` packages/bot-client/src/nav/navigate.ts:54 fn
+`otherPawns` packages/bot-client/src/nav/navigate.ts:58 fn
 `OtherPlayer` src/client/map-marker.ts:57 type
 `otherPlayerDots` src/client/map-marker.ts:86 fn
 `out` src/util/bake-map.ts:52 const
@@ -5904,7 +5906,7 @@ used by: src/util/bake-map-page.ts
 `presentDiag` src/client/diag.ts:117 fn
 `presentFaultHud` src/client/diag.ts:220 fn
 `presentShot` src/client/shot-view.ts:20 fn
-`pressDoor` packages/bot-client/src/nav/navigate.ts:87 fn
+`pressDoor` packages/bot-client/src/nav/navigate.ts:91 fn
 `PROBE_STEP` packages/bot-client/src/nav/follow.ts:90 const
 `PROBE_STEP` src/shared/nav/follow.ts:55 const
 `PROBE` packages/bot-client/src/nav/follow.ts:89 const

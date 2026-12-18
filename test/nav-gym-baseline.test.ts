@@ -101,7 +101,7 @@ const DOOR_2_PLACE_BOTS: Array<[number, number, number, number, number]> = [
   [19, 0, 14.428, 0, 0],
 ];
 
-/** The R1 seam product row: eight bots, one team, the main hall door. */
+/** The 365 live-queue-slot row: eight bots, one team, the main hall door (the 8th crosses). */
 const DOOR_8: Summary = {
   scenario: "door",
   bots: 8,
@@ -110,40 +110,40 @@ const DOOR_8: Summary = {
   brainId: "soldier-default",
   timeoutS: 25,
   simSeconds: 25,
-  goalsMet: 6,
-  failed: { "3": 2 },
-  timeToGoalS: { mean: 13.442, max: 21.4 },
-  pathOverDirect: { mean: 1.871, max: 3.231 },
-  pathM: 228.285,
+  goalsMet: 7,
+  failed: { "3": 1 },
+  timeToGoalS: { mean: 14.386, max: 23.95 },
+  pathOverDirect: { mean: 2.237, max: 4.62 },
+  pathM: 280.501,
   retries: 0,
   retriesPer100m: 0,
-  replans: 6,
+  replans: 8,
   stuck: 0,
   wallContacts: 3,
-  botBotContacts: 20,
+  botBotContacts: 22,
   wallContactsPerMin: 7.2,
-  botBotContactsPerMin: 48,
+  botBotContactsPerMin: 52.8,
   stateResets: 0,
   crossingStateResets: 0,
   committedReplans: 0,
-  crossings: 7,
+  crossings: 8,
   backAndForth: 0,
   placeReversals: 0,
-  doorThroughputBotPerS: 0.34,
+  doorThroughputBotPerS: 0.421,
   firstCrossS: 3.9,
-  lastCrossS: 24.5,
+  lastCrossS: 22.9,
 };
 
 const DOOR_8_BOTS: Array<[number, number, number, number, number]> = [
   // id, code, pathM, wall contacts, bot-bot contacts
   [18, 0, 22.693, 0, 4],
-  [19, 0, 21.725, 0, 2],
-  [20, 0, 28.151, 0, 1],
-  [21, 0, 21.555, 0, 2],
-  [22, 0, 49.395, 0, 5],
-  [23, 0, 47.396, 3, 5],
-  [24, 3, 21.506, 0, 0],
-  [25, 3, 15.864, 0, 1],
+  [19, 0, 21.819, 0, 3],
+  [20, 0, 29.774, 0, 1],
+  [21, 0, 26.925, 0, 1],
+  [22, 0, 34.885, 0, 6],
+  [23, 0, 45.314, 0, 4],
+  [24, 0, 46.24, 1, 1],
+  [25, 3, 52.851, 2, 2],
 ];
 
 function botTuples(rows: readonly BotRow[]): Array<[number, number, number, number, number]> {
@@ -198,12 +198,12 @@ test("nav gym 351: the 2-bot place goal releases the token on goal completion", 
   }
 });
 
-test("nav gym 351: the 8-bot door matches the R2d functional row", { timeout: 360_000 }, async () => {
+test("nav gym 351: the 8-bot door matches the 365 live-queue-slot row", { timeout: 360_000 }, async () => {
   const { result, summary, rows } = await scenario(8, 25);
   assert.deepEqual(summary, DOOR_8);
   assert.deepEqual(botTuples(rows), DOOR_8_BOTS);
-  assert.equal(summary.goalsMet, 6);
-  assert.equal(summary.crossings, 7);
+  assert.equal(summary.goalsMet, 7);
+  assert.equal(summary.crossings, 8);
   assert.equal(result.doorGoal, "rally");
   // R1 observables live only on the raw result: fingerprint() strips them.
   assert.deepEqual(result.typedFailures, {});
