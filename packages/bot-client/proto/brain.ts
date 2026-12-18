@@ -5,7 +5,7 @@
 // ARCHITECTURE: The thin bot entry and mission loop: goal claim, the R3 step runtime/step binding wiring,
 //   the R4 module composition (sense/policy/planner/steps), the team door pin and the crossing guard,
 //   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface;
-//   the R5-363 local `standAlt2` third stand candidate and the stuck-`dt` duration instrumentation live here.
+//   the R5-363 stuck-`dt` duration instrumentation lives here.
 // Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world and builds one
 //   mission sense (createMissionSense), the policy/grounding calls (combatFactsFor/groundMission), the planner
 //   (choosePlan) and one step binding (createStepBinding) per run; the R3 `StepRuntime` (brain/runtime.ts)
@@ -23,12 +23,12 @@
 //   crossing is not reversed within 10 s; every plan/replan/safety/deadline decision reads the injected
 //   clock; one brain file travels with each session/run — no process-global doctrine/policy; the module
 //   boundaries are the R4 import graph (policy→sense, planner→policy, steps/runtime→nav/shared); the
-//   R5-363 `standAlt2` action costs the shared penalty plus 1.0 m and the stuck durations are measured
-//   from the first stuck tick (the 2 s follower window + the debounce + the 1.5 s hold).
+//   the stuck durations are measured from the first stuck tick (the 2 s follower window +
+//   the debounce + the 1.5 s hold).
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, WorldState } from "../../../src/shared/bots/goap.js";
-import { AT, buildWorldState, STAND } from "../../../src/shared/bots/state.js";
+import { buildWorldState, STAND } from "../../../src/shared/bots/state.js";
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { INPUT_HZ } from "../../../src/shared/look.js";
 import type { FollowInput, Pose } from "../../../src/shared/nav/follow.js";
@@ -80,27 +80,6 @@ export { wallAhead, slideYaw, clampClearEnd, runAttack } from "./brain/steps.js"
 
 const STEP_MS = 1000 / INPUT_HZ;
 
-/** R5 363: the second local stand alternative (a third stand candidate after the primary and the shared standAlt). */
-const ALT_STAND_MIN_M = 0.5;
-const ALT_STAND_MPS = 4;
-const ALT_STAND2_EXTRA_M = 1.0;
-/**
- * The local second alternative stand action: the same mission STAND effect at the second clear ring point,
- * costed above the shared standAlt so the planner tries it only after the primary and standAlt are blocked.
- * @invariant The action id is `standAlt2:<key>`; the pre/eff/usable match the shared standAlt; the target is
- *            resolved by the brain's `altStand2` (the steps' targetFor) (test: r5_stand_alt2_action_and_binder).
- * @see alternativeStandAction
- */
-function alternativeStand2Action(stand: Stand, penaltyM: number): Action<BotCtx> {
-  const metres = (s: WorldState, ctx: BotCtx): number => ctx.routeCost(String(s[AT]), stand.place, s);
-  return {
-    id: `standAlt2:${stand.key}`,
-    pre: { [AT]: stand.place },
-    eff: { [STAND]: stand.key },
-    usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
-    cost: (s, ctx) => (Math.max(ALT_STAND_MIN_M, metres(s, ctx)) + penaltyM + ALT_STAND2_EXTRA_M) / ALT_STAND_MPS,
-  };
-}
 /** A pawn this far above its place's base stands on a raised surface (a crate top). */
 /**
  * Extra walk-grid radius on the attack's point walks (`planPursuit`/`planToPoint`).
@@ -513,8 +492,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   const blockedActions = new Set<string>();
   /** R3d: the alternative stand target (a clear point beside the mission stand), if one exists. */
   let altStand: { key: string; x: number; y: number; z: number; yaw: number } | undefined;
-  /** R5 363: the second local alternative stand point (the second clear ring point). */
-  let altStand2: { key: string; x: number; y: number; z: number; yaw: number } | undefined;
   let failStreak = 0;
   /** 254: the goal of the last plan; two failed first steps demote it for one plan. */
   let planGoalId: string | undefined;
@@ -600,17 +577,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (altPoint !== undefined) {
         altStand = { key: stand.key, ...altPoint };
         log(`ALTSTAND key=${stand.key} at=${altPoint.x.toFixed(2)},${altPoint.z.toFixed(2)}`);
-        // R5 363: a second clear ring point for the corridor's both-stand exhaustion; a local
-        // alternative action (the shared groundActions grounds only the one standAlt).
-        const alt2 = alternativeStandPoint(stand, graph, (x, y, z) =>
-          Math.hypot(x - altPoint.x, z - altPoint.z) >= 0.05 && standFree(session, x, z, y, D.movement.walkClearanceM));
-        if (alt2 !== undefined) {
-          altStand2 = { key: stand.key, ...alt2 };
-          const second = alternativeStand2Action(stand, D.plan.altStandPenaltyM);
-          if (!actions.some((row) => row.id === second.id)) actions.push(second);
-          if (!missionActions.some((row) => row.id === second.id)) missionActions.push(second);
-          log(`ALTSTAND2 key=${stand.key} at=${alt2.x.toFixed(2)},${alt2.z.toFixed(2)}`);
-        }
       } else {
         // The R3d prototype grounds the alternative only when a clear point exists; the shared
         // grounding is point-agnostic, so drop the action in this degenerate case.
@@ -701,7 +667,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     session,
     navigator,
     altStand: () => altStand,
-    altStand2: () => altStand2,
     log,
     error,
     clock,
