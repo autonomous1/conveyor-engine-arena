@@ -8,10 +8,10 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (15 files, 8586 lines)
+packages/bot-client/src/ (15 files, 8538 lines)
   brain-genome.ts 135L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1370L 36x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
-  brain.ts 2582L 25x — 20 Hz executor.
+  brain.ts 2534L 25x — 20 Hz executor.
   cli.ts 369L 1x — `ce-bot` — connect and idle, or run a mission.
   commands.ts 2277L 18x — The bot command layer: twenty-two typed handlers over a connected BotSession.
   connection.ts 494L 8x — Headless arena client.
@@ -26,12 +26,12 @@ packages/bot-client/src/ (15 files, 8586 lines)
   world.ts 559L 10x — Arena world model for a connected bot.
 packages/bot-client/src/brain/ (1 files, 222 lines)
   runtime.ts 222L 8x — Task 331 R3 — the typed step runtime.
-packages/bot-client/src/nav/ (7 files, 2840 lines)
+packages/bot-client/src/nav/ (7 files, 2841 lines)
   failures.ts 32L 3x
   follow.ts 629L 9x
   move.ts 882L 32x
   navigate.ts 415L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
-  service.ts 706L 7x
+  service.ts 707L 7x
   types.ts 86L 7x
   velocity.ts 90L 5x
 src/ (6 files, 441 lines)
@@ -141,8 +141,8 @@ src/shared/ (26 files, 7702 lines)
   spawn-frame.ts 31L 3x
   svg-bounds.ts 144L 5x — Map extents from the `bounds` layer of an Inkscape design SVG.
   wire.ts 39L 2x — Snapshot revival shared by the browser client and a Node or Worker bot.
-src/shared/bots/ (10 files, 2976 lines)
-  actions.ts 936L 13x — Grounded GOAP actions over the scene graph.
+src/shared/bots/ (10 files, 3005 lines)
+  actions.ts 965L 14x — Grounded GOAP actions over the scene graph.
   aim.ts 127L 5x — FightBack aim.
   arbiter.ts 378L 24x — Goal arbitration for a host wander bot.
   bot-tuning.ts 62L 2x
@@ -152,7 +152,7 @@ src/shared/bots/ (10 files, 2976 lines)
   goap.ts 131L 8x
   sense.ts 696L 18x — Observe-only surroundings for a wander bot.
   state.ts 136L 15x — World-state keys for the shared planner.
-src/shared/nav/ (8 files, 3466 lines)
+src/shared/nav/ (8 files, 3497 lines)
   follow.ts 502L 12x — Turns a world path into the input frame a player would send.
   funnel.ts 270L 2x — String-pull a region path into movement waypoints.
   grid.ts 728L 12x — Occupancy grid for one place.
@@ -160,7 +160,7 @@ src/shared/nav/ (8 files, 3466 lines)
   path.ts 200L 4x
   regions.ts 585L 16x — Search and door overlay for a baked region adjacency graph.
   route.ts 660L 15x — Portal sequence over a scene graph.
-  stand.ts 116L 5x
+  stand.ts 147L 6x
 src/util/ (4 files, 785 lines)
   bake-map-page.ts 95L — Headless page opened by `bake-map.ts`.
   bake-map.ts 406L — `npm run bake:map`.
@@ -315,7 +315,7 @@ used by: packages/bot-client/src/brain-genome.ts, packages/bot-client/src/brain.
   `@why` The role map is data, so a squad composition is a `brains/roles.json` edit; the caller logs `SELECT ... no-brain` before connecting.
   calls: `loadBrain`, `loadRoles`
 
-### packages/bot-client/src/brain.ts (2582)
+### packages/bot-client/src/brain.ts (2534)
 20 Hz executor.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain/runtime.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/missions.ts, packages/bot-client/src/nav/failures.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/service.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/predict.ts, src/shared/bots/actions.ts, src/shared/bots/cover.ts, src/shared/bots/goals.ts, src/shared/bots/goap.ts, src/shared/bots/state.ts, src/shared/hitscan.ts, src/shared/look.ts, src/shared/movements.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/path.ts, src/shared/nav/route.ts, src/shared/nav/stand.ts, src/shared/pickups.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/cli.ts, packages/bot-client/src/commands.ts
@@ -327,121 +327,113 @@ used by: packages/bot-client/src/cli.ts, packages/bot-client/src/commands.ts
 - `WALK_CLEARANCE` const :172 `= DEFAULT_DOCTRINE.movement.walkClearanceM` — Extra walk-grid radius on the attack's point walks (`planPursuit`/`planToPoint`).
   `@invariant` The walk margin is 6 cm and the default 0 keeps every other grid (test: walk_clearance_widens_the_grid_radius).
   `@why` 281: the resolved pose sits at `pawnRadius` (`dist 0.392–0.408`), so a zero-margin grid lets the follower's chord graze the face; 6 cm keeps a clear cell off it without narrowing the 1.073 m door leaf.
-- `ALT_STAND_MIN_M` const (local) :174 `= 0.5` — R3d — the alternative stand's cost model, mirroring the shared `standAt` (MIN_M 0.5 m, WALK_MPS 4).
-- `ALT_STAND_MPS` const (local) :175 `= 4`
-- `alternativeStandAction` fn (local) :189 `(stand: Stand, penaltyM: number): Action<BotCtx>` — R3d — a second stand action for the mission `STAND: key` goal: a clear stand point beside the resolved stand, a distinct action id/target t…
-  `@invariant` The alternative is a different action id/target with its own one-retry; the primary is never re-created (test: alternative_choice).
-  `@post` The action's id is `standAlt:<key>`; eff `STAND: key`; pre `at: stand.place`; the cost is the primary's route cost plus `penaltyM` (the `doctrine.plan.altStandPenaltyM` tunable) so the planner prefers the primary.
-- `alternativeStandPoint` fn (local) :205 `(session: BotSession, graph: SceneGraph, stand: Stand, clearance: number): { x: number; y: number; z: number; yaw: number } | undefined` — R3d — the alternative stand point: the nearest clear point in the same place, 0.4–1.0 m from the resolved stand (a different stand/approach…
-  `@post` Undefined when no ring point is clear and in the stand's place.
-  calls: `placeAt`, `standFree`
-- `NO_GRAPH` const (local) :225 `= "no scene graph (token lacks scene-graph scope?)"`
-- `BrainOptions` type :239 `= { now?: () => number; timeoutMs?: number; predictOwned?: boolean; log?: (line: string) => void; error?: (line: string) => void; onTick?: () => void; maxExpan…` — Mission tuning: timeout, local prediction, log sinks, planner expansion caps, and the per-plan budget.
-- `StepBinder` type (local) :274 `= (id: string, arg: string, pose: Pose) => Running | undefined` — One plan-step kind to its binder.
-- `PatrolLegOutcome` type :286 `= { action: "advance" | "retry" | "skip" | "stop" | "propagate"; consecutiveSkips: number }` — The patrol leg policy (201), pure so the matrix can drive it.
-- `patrolLegOutcome` fn :292 `(code: number, noPlan: string | null, consecutiveSkips: number, retried: boolean): PatrolLegOutcome` — The patrol leg outcome for one leg.
+- `NO_GRAPH` const (local) :173 `= "no scene graph (token lacks scene-graph scope?)"`
+- `BrainOptions` type :187 `= { now?: () => number; timeoutMs?: number; predictOwned?: boolean; log?: (line: string) => void; error?: (line: string) => void; onTick?: () => void; maxExpan…` — Mission tuning: timeout, local prediction, log sinks, planner expansion caps, and the per-plan budget.
+- `StepBinder` type (local) :222 `= (id: string, arg: string, pose: Pose) => Running | undefined` — One plan-step kind to its binder.
+- `PatrolLegOutcome` type :234 `= { action: "advance" | "retry" | "skip" | "stop" | "propagate"; consecutiveSkips: number }` — The patrol leg policy (201), pure so the matrix can drive it.
+- `patrolLegOutcome` fn :240 `(code: number, noPlan: string | null, consecutiveSkips: number, retried: boolean): PatrolLegOutcome` — The patrol leg outcome for one leg.
   `@post` The retry/skip/stop/propagate rule above; the leg index survives a dead leg.
-- `runMission` async fn :310 `(session: BotSession, mission: Mission, opts: BrainOptions = {}): Promise<number>` — Run one goal, or loop a patrol until the timeout.
+- `runMission` async fn :258 `(session: BotSession, mission: Mission, opts: BrainOptions = {}): Promise<number>` — Run one goal, or loop a patrol until the timeout.
   calls: `patrolLegOutcome`, `reach`, `runAttack`, `runBrain`, `standAt`
-- `claimGoal` async fn :367 `(session: BotSession, key: string, deadline: number, log: (line: string) => void): Promise<boolean>` — Wait until this pawn owns `key` in the host claim table.
+- `claimGoal` async fn :315 `(session: BotSession, key: string, deadline: number, log: (line: string) => void): Promise<boolean>` — Wait until this pawn owns `key` in the host claim table.
   `@post` True when owned (and renews every 10 s while owned); false at the deadline.
   calls: `delay`
-- `VocabularyInput` type :398 `= { clock: HpClock; now: number; target?: number; enemies?: ReadonlySet<number>; ctx?: BotCtx; policy?: BrainPolicy; onNote?: (line: string) => void; }` — The vocabulary input: the live values a fact, a goal priority or an action cost reads, from the brain file's policy tier (P1).
-- `requirePolicy` fn (local) :411 `(input: VocabularyInput): BrainPolicy` — The policy is the vocabulary (P1): a brain file without one is a load-time contract violation by the time a plan runs, so name it here rath…
-- `observe` fn (local) :417 `(input: VocabularyInput, session: BotSession, policy: BrainPolicy): PolicyObservation` — The observation for one plan build.
+- `VocabularyInput` type :346 `= { clock: HpClock; now: number; target?: number; enemies?: ReadonlySet<number>; ctx?: BotCtx; policy?: BrainPolicy; onNote?: (line: string) => void; }` — The vocabulary input: the live values a fact, a goal priority or an action cost reads, from the brain file's policy tier (P1).
+- `requirePolicy` fn (local) :359 `(input: VocabularyInput): BrainPolicy` — The policy is the vocabulary (P1): a brain file without one is a load-time contract violation by the time a plan runs, so name it here rath…
+- `observe` fn (local) :365 `(input: VocabularyInput, session: BotSession, policy: BrainPolicy): PolicyObservation` — The observation for one plan build.
   calls: `observeCombat`
-- `combatFactsFor` fn :432 `(session: BotSession, input: VocabularyInput, mission?: Goal): Record<string, Fact>` — The combat facts for one state build from the policy's `facts`; the state's mission flags are stamped before the facts evaluate.
+- `combatFactsFor` fn :380 `(session: BotSession, input: VocabularyInput, mission?: Goal): Record<string, Fact>` — The combat facts for one state build from the policy's `facts`; the state's mission flags are stamped before the facts evaluate.
   `@post` The policy path sets `missionAssault`/`missionPriority`/`missionDead` from the caller's goal before any fact reads them.
   calls: `observe`, `policyFacts`, `requirePolicy`
-- `combatActionsFor` fn :447 `(session: BotSession, input: VocabularyInput): Action<BotCtx>[]` — The grounded action set for one plan from the policy's action templates.
+- `combatActionsFor` fn :395 `(session: BotSession, input: VocabularyInput): Action<BotCtx>[]` — The grounded action set for one plan from the policy's action templates.
   calls: `observe`, `policyActions`, `requirePolicy`
-- `combatGoalsFor` fn :459 `(session: BotSession, state: WorldState, mission: Goal | undefined, input: VocabularyInput): Goal[]` — The goal ladder for one plan from the policy's goals; the mission row is substituted by `policyGoals`.
+- `combatGoalsFor` fn :407 `(session: BotSession, state: WorldState, mission: Goal | undefined, input: VocabularyInput): Goal[]` — The goal ladder for one plan from the policy's goals; the mission row is substituted by `policyGoals`.
   calls: `observe`, `policyGoals`, `requirePolicy`
-- `chooseCombatGoal` fn :478 `(state: WorldState, goals: readonly Goal[], actions: readonly Action<BotCtx>[], ctx: BotCtx, optsFor: (goal: Goal) => PlanOptions, actionsFor?: (goal: Goal) =>…` — Highest-priority goal that plans, with a per-goal heuristic (moved from the P1 policy seam, so the old hard-coded vocabulary module could b…
+- `chooseCombatGoal` fn :426 `(state: WorldState, goals: readonly Goal[], actions: readonly Action<BotCtx>[], ctx: BotCtx, optsFor: (goal: Goal) => PlanOptions, actionsFor?: (goal: Goal) =>…` — Highest-priority goal that plans, with a per-goal heuristic (moved from the P1 policy seam, so the old hard-coded vocabulary module could b…
   `@post` Same ranking and tie rule as `chooseGoal` (priority, then array order); `actionsFor` narrows the action set per goal (an assault order plans with the combat set alone).
   calls: `plan`, `satisfies`
-- `combatHeuristic` fn :504 `(goal: Goal, actions: readonly Action<BotCtx>[], ctx: BotCtx): (s: WorldState) => number` — A floor heuristic for a goal, in seconds: the cheapest action whose effect satisfies the goal (the P1 policy seam moved it here).
+- `combatHeuristic` fn :452 `(goal: Goal, actions: readonly Action<BotCtx>[], ctx: BotCtx): (s: WorldState) => number` — A floor heuristic for a goal, in seconds: the cheapest action whose effect satisfies the goal (the P1 policy seam moved it here).
   `@post` 0 for goals with no satisfying action; the cheapest such cost otherwise.
   calls: `satisfies`
-- `actionsForGoal` fn :530 `(goal: Goal, actions: readonly Action<BotCtx>[], combat: readonly Action<BotCtx>[], missionActions: readonly Action<BotCtx>[] = actions, missionId: string = go…` — The per-goal action set: a `threatDown` goal plans with the combat set alone; the mission goal uses its own grounding; any other goal uses …
+- `actionsForGoal` fn :478 `(goal: Goal, actions: readonly Action<BotCtx>[], combat: readonly Action<BotCtx>[], missionActions: readonly Action<BotCtx>[] = actions, missionId: string = go…` — The per-goal action set: a `threatDown` goal plans with the combat set alone; the mission goal uses its own grounding; any other goal uses …
   `@post` A combat goal gets `combat`; the mission goal gets `missionActions`; any other goal gets `actions` (the defaults keep the pure-test call small).
   `@why` A mission goal must not inherit the ladder union's extra places (the e1 exit) or leave the shared route through a combat action (254).
-- `heuristicFor` fn :551 `(goal: Goal, estimate: (s: WorldState) => number, combat: readonly Action<BotCtx>[], ctx: BotCtx): (s: WorldState) => number` — The per-goal plan heuristic: a `threatDown` goal keeps the combat floor; any other goal uses the shared estimate alone.
+- `heuristicFor` fn :499 `(goal: Goal, estimate: (s: WorldState) => number, combat: readonly Action<BotCtx>[], ctx: BotCtx): (s: WorldState) => number` — The per-goal plan heuristic: a `threatDown` goal keeps the combat floor; any other goal uses the shared estimate alone.
   `@post` A non-combat goal gets `estimate` unchanged; a combat goal gets `max(estimate, combatHeuristic(goal, combat, ctx))`.
   `@why` The ladder applied the max and the combined action set to every goal; for a mission goal that pair is inadmissible and returned the 6-step e1 route instead of the shared 5-step (254).
   calls: `combatHeuristic`
-- `wallAhead` fn :573 `(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): boolean` — Is a box within `dist` of the short segment ahead?
+- `wallAhead` fn :521 `(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number): boolean` — Is a box within `dist` of the short segment ahead?
   `@post` The segment/box overlap is tested in XZ after the radius expansion, and boxes outside the body's y range are ignored.
   `@why` 247: the straight fallback and the cover hold walked perpendicular into a wall; the walk class fell 6→1 with the slide (a sub-guard, not the outside-combat fix).
-- `slideYaw` fn :622 `(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number, offsets: readonly number[]): number` — The first yaw offset that is clear ahead, or 0 (cornered).
+- `slideYaw` fn :570 `(session: BotSession, at: { x: number; y: number; z: number }, yaw: number, dist: number, offsets: readonly number[]): number` — The first yaw offset that is clear ahead, or 0 (cornered).
   `@invariant` The slide is a sub-guard: a clear yaw is returned unchanged and a cornered pawn still walks straight (test: slideYaw_keeps_a_cornered_yaw).
   `@post` A clear yaw is returned unchanged; a cornered pawn keeps the input yaw (it may still contact).
   `@why` 247: the slide is a sub-guard, not the outside-combat fix; a cornered pawn still walks straight and may still contact.
   calls: `wallAhead`
-- `DoorDone` type :637 `= { id: string; at: number; place: string }` — The last finished door step, for the crossing guard.
-- `crossingGuard` fn :647 `(firstStep: string | undefined, lastDoorDone: DoorDone | undefined, now: number): boolean` — A finished door crossing is not immediately re-planned in reverse: the next plan's first step is the same door within 10 s.
+- `DoorDone` type :585 `= { id: string; at: number; place: string }` — The last finished door step, for the crossing guard.
+- `crossingGuard` fn :595 `(firstStep: string | undefined, lastDoorDone: DoorDone | undefined, now: number): boolean` — A finished door crossing is not immediately re-planned in reverse: the next plan's first step is the same door within 10 s.
   `@invariant` A finished crossing is not reversed within 10 s (test: crossingGuard_suppresses_the_reverse_step_within_10s).
   `@post` Only the first step is considered; false outside the 10 s window.
-- `crossingArm` fn :664 `(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined` — The crossing guard's arming input: the pending door once the following `goTo` has changed the pawn's place (the far side), not on the near-…
+- `crossingArm` fn :612 `(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined` — The crossing guard's arming input: the pending door once the following `goTo` has changed the pawn's place (the far side), not on the near-…
   `@invariant` The crossing guard arms on the far-side place change, not the near-stand door-step done (test: crossingArm_returns_the_pending_door_only_on_a_place_change).
   `@post` Returns `pendingDoor` only when `here` differs from its place; undefined otherwise (the 10 s window lives in `crossingGuard`).
-- `canonPlace` fn :678 `(place: string): string` — Place ids disagree on the building's `-0` suffix (`…cbake-0.floor-1.hall` in the graph, `…cbake.floor-1.hall` from `placeAt`) — compare the…
+- `canonPlace` fn :626 `(place: string): string` — Place ids disagree on the building's `-0` suffix (`…cbake-0.floor-1.hall` in the graph, `…cbake.floor-1.hall` from `placeAt`) — compare the…
   `@post` The first `-0` immediately before a dot is dropped; everything else is unchanged.
   `@why` 323: the exact compare skipped every main door and the nearest fallback pinned the interior room door.
-- `teamDoorPin` fn :697 `(portals: readonly ScenePortal[], from: string, to: string, cx: number, cz: number): { door: string; far: string; d: number } | undefined` — 325: the one door a team order exits by — a door whose sides are `from` and `to`, nearest the team centroid.
+- `teamDoorPin` fn :645 `(portals: readonly ScenePortal[], from: string, to: string, cx: number, cz: number): { door: string; far: string; d: number } | undefined` — 325: the one door a team order exits by — a door whose sides are `from` and `to`, nearest the team centroid.
   `@invariant` The team door's far side is the place the plan crosses to (test: teamdoor_pin_picks_the_exit_over_the_nearest_room_door).
   `@post` The nearest unlocked door connecting the two places (compared canonically), `far` carrying the portal's own place id; undefined when no door joins them. Ties break on the door id (deterministic per seat).
   `@why` 324: with several leaves off the hall, "nearest door" pinned an interior room door at the staging invocation while the arm logged the exit; the forced step crossed the room door and the walk aimed at the outside point through the wall.
   calls: `canonPlace`
-- `teamDoorStep` fn :732 `(first: string, hall: string | undefined, pin: { door: string; far: string } | undefined): string | undefined` — 325: the forced march step for a pin, or undefined when forcing would cross a door whose far side is not the plan's destination.
+- `teamDoorStep` fn :680 `(first: string, hall: string | undefined, pin: { door: string; far: string } | undefined): string | undefined` — 325: the forced march step for a pin, or undefined when forcing would cross a door whose far side is not the plan's destination.
   `@invariant` Do not force a door whose far side is not the destination (test: teamdoor_step_is_skipped_without_an_exit_door).
   `@post` `goToDoor:<pin.door>:<hall>` only when the first step walks to the pin's far place and the pawn is not already outside; undefined otherwise (the plan is left to planPath).
-- `teamCentroid` fn (local) :747 `(session: BotSession, operatorId?: number): { x: number; z: number } | undefined` — The centroid of the session's own team (the operator excluded) — the seats read the same pawns, so each computes the same point and the sam…
+- `teamCentroid` fn (local) :695 `(session: BotSession, operatorId?: number): { x: number; z: number } | undefined` — The centroid of the session's own team (the operator excluded) — the seats read the same pawns, so each computes the same point and the sam…
   `@post` Undefined without a self; with no roster team, the self alone.
-- `playerOnSegment` fn (local) :765 `(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, player: { x: number; y: number; z: number }, radius: number, height: numbe…`
-- `shutDoorBoxes` fn (local) :785 `(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }>`
-- `interceptPoint` fn (local) :805 `(pose: { x: number; z: number }, target: { x: number; z: number }, velocity: { x: number; z: number }, speed: number, leadM: number): { x: number; z: number }` — Intercept point for a target moving at `velocity`, from `pose` at `speed`.
+- `playerOnSegment` fn (local) :713 `(from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, player: { x: number; y: number; z: number }, radius: number, height: numbe…`
+- `shutDoorBoxes` fn (local) :733 `(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }>`
+- `interceptPoint` fn (local) :753 `(pose: { x: number; z: number }, target: { x: number; z: number }, velocity: { x: number; z: number }, speed: number, leadM: number): { x: number; z: number }` — Intercept point for a target moving at `velocity`, from `pose` at `speed`.
   `@post` The point is ahead of the target along its velocity; the path stays 2D.
   `@why` The velocity is a two-pose difference, so a snapshot jump can read as 30 m/s; cap it at the walker's speed or the intercept leaves the graph.
-- `clampClearEnd` fn :842 `(session: BotSession, points: readonly Triple[], trace: ((line: string) => void) | undefined, clearance: number): Triple[]` — Trim a planned polyline at the last point whose capsule clears every box and shut door leaf by the 281 walk margin.
+- `clampClearEnd` fn :790 `(session: BotSession, points: readonly Triple[], trace: ((line: string) => void) | undefined, clearance: number): Triple[]` — Trim a planned polyline at the last point whose capsule clears every box and shut door leaf by the 281 walk margin.
   `@invariant` The clamp keeps the first point and trims only the end (test: clampClearEnd_trims_the_end_at_a_wall).
   `@invariant` A blocked first point returns the original list (test: clampClearEnd_keeps_the_original_when_the_first_point_is_blocked).
   `@post` The first point is always kept; when even it is blocked the original list comes back and `clear=0` is logged (the de-wedge case is `beginDoor`'s).
   `@why` 283: the pursuit intercept / retreat point can sit on or beyond a face, so the follower is commanded across it (the 281 after's `pursue` slam had `wish=0.07,1.00 dot=1.00`); the grid's cell margin cannot stop the goal. Keep the last clear point and let the attack re-plan from there.
   calls: `capsuleOverlapsAabb`, `shutDoorBoxes`
-- `planPursuit` fn (local) :883 `(session: BotSession, pose: Pose, target: { x: number; y: number; z: number }, velocity: { x: number; z: number }, cache: ReturnType<typeof createNavCache>, pu…` — Plan a pursuit walk to the target's intercept point.
+- `planPursuit` fn (local) :831 `(session: BotSession, pose: Pose, target: { x: number; y: number; z: number }, velocity: { x: number; z: number }, cache: ReturnType<typeof createNavCache>, pu…` — Plan a pursuit walk to the target's intercept point.
   `@post` The intercept is ahead of the live target; the plan is 2D (the target's y is kept).
   `@why` The polyline can detour around geometry the straight line cannot, and the intercept shortens the chase; the straight line stays the fallback.
   calls: `bakedRegions`, `clampClearEnd`, `doorGate`, `gridFor`, `interceptPoint`, `navView`, `placeY`, `planPath`
-- `planToPoint` fn (local) :912 `(session: BotSession, pose: Pose, point: { x: number; z: number; y?: number }, cache: ReturnType<typeof createNavCache>, trace: ((line: string) => void) | unde…` — Plan a walk to one point and return its points/grid for `createFollower`.
+- `planToPoint` fn (local) :860 `(session: BotSession, pose: Pose, point: { x: number; z: number; y?: number }, cache: ReturnType<typeof createNavCache>, trace: ((line: string) => void) | unde…` — Plan a walk to one point and return its points/grid for `createFollower`.
   `@why` Task 177: the retreat picks one escape/cover point and walks it once; this is `planPursuit`'s `planPath` → `createFollower` shape without the interception prediction.
   calls: `bakedRegions`, `clampClearEnd`, `doorGate`, `gridFor`, `navView`, `placeY`, `planPath`
-- `runAttack` async fn :941 `(session: BotSession, targetId: number, opts: BrainOptions = {}): Promise<number>` — Shoot a named pawn until its health frame says dead, it disappears, the bot runs out of ammo or dies, or the deadline passes.
+- `runAttack` async fn :889 `(session: BotSession, targetId: number, opts: BrainOptions = {}): Promise<number>` — Shoot a named pawn until its health frame says dead, it disappears, the bot runs out of ammo or dies, or the deadline passes.
   `@invariant` The refusal is the self and the operator only; a roster foe reaches the planner (test: a_roster_foe_is_not_refused_by_the_old_player_guard).
   `@post` Returns 0 on dead, 2 on refused/lost/no_ammo/died/no_dag/retreat, 3 on timeout; no shot whose eye-to-target corridor contains a friend or the operator. The retreat plans one cover/away point and holds when none plans.
   calls: `angleDiff`, `createFollower`, `createNavCache`, `delay`, `hasLineOfSightDag`, `moveIntent`, `nearestCover`, `otherPawns`, `planPursuit`, `planToPoint`, `playerOnSegment`, `pursuitStalled`, `shutDoorBoxes`, `slideYaw`, `wallAhead`
-- `runBrain` async fn :1464 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>` — Claim the goal id when the host supports claims, run the executor, and release the claim on every exit.
+- `runBrain` async fn :1412 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>` — Claim the goal id when the host supports claims, run the executor, and release the claim on every exit.
   `@post` 0 met, 2 no plan/target, 3 timeout or lost claim.
   calls: `claimGoal`, `runBrainInner`
-- `runBrainInner` async fn (local) :1495 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>`
-  calls: `actionsForGoal`, `alternativeStandAction`, `alternativeStandPoint`, `angleDiff`, `buildWorldState`, `chooseCombatGoal`, `combatActionsFor`, `combatFactsFor`, `combatGoalsFor`, `createBotContext`, `createMotionPredictor`, `createNavCache`, `createNavigator`, `createStepRuntime`, `crossingArm`, `crossingGuard`, `delay`, `doorGate`, `estimateSeconds`, `floorBoxes`, `goTo`, `groundActions`, `heuristicFor`, `noPlanReason` … (+14 more)
-- `waitForGraph` async fn (local) :2423 `(session: BotSession, deadline: number, error: (line: string) => void, graphWaitMs: number): Promise<boolean>`
+- `runBrainInner` async fn (local) :1443 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>`
+  calls: `actionsForGoal`, `alternativeStandPoint`, `angleDiff`, `buildWorldState`, `chooseCombatGoal`, `combatActionsFor`, `combatFactsFor`, `combatGoalsFor`, `createBotContext`, `createMotionPredictor`, `createNavCache`, `createNavigator`, `createStepRuntime`, `crossingArm`, `crossingGuard`, `delay`, `doorGate`, `estimateSeconds`, `floorBoxes`, `goTo`, `groundActions`, `heuristicFor`, `noPlanReason`, `pickup` … (+14 more)
+- `waitForGraph` async fn (local) :2375 `(session: BotSession, deadline: number, error: (line: string) => void, graphWaitMs: number): Promise<boolean>`
   calls: `delay`
-- `watchParts` fn (local) :2441 `(session: BotSession, enemies?: ReadonlySet<number>): { doors: string; pickups: string; threat: string }` — Face the leaf with `wishTo` (scale 0 holds) and press use.
+- `watchParts` fn (local) :2393 `(session: BotSession, enemies?: ReadonlySet<number>): { doors: string; pickups: string; threat: string }` — Face the leaf with `wishTo` (scale 0 holds) and press use.
   calls: `threatWatchKey`
-- `pickupGone` fn (local) :2452 `(session: BotSession, id: string): boolean`
-- `floorBoxes` fn (local) :2458 `(session: BotSession): FloorBox[]`
-- `outsideGridFor` fn (local) :2473 `(session: BotSession, graph: SceneGraph, omit: ReadonlySet<string>, cache: ReturnType<typeof createNavCache>): Grid | undefined`
+- `pickupGone` fn (local) :2404 `(session: BotSession, id: string): boolean`
+- `floorBoxes` fn (local) :2410 `(session: BotSession): FloorBox[]`
+- `outsideGridFor` fn (local) :2425 `(session: BotSession, graph: SceneGraph, omit: ReadonlySet<string>, cache: ReturnType<typeof createNavCache>): Grid | undefined`
   calls: `buildGrid`, `navBoxes`, `navView`, `specForPlace`
-- `pushPoint` fn (local) :2512 `(out: Triple[], point: Triple): void`
-- `angleDiff` fn (local) :2518 `(a: number, b: number): number`
-- `satisfies` fn (local) :2525 `(state: WorldState, want: WorldState): boolean`
-- `placeWanted` fn (local) :2531 `(goal: Goal): string | undefined` — The place a goal names, if any (`at` for reach goals; stand goals use the stand).
-- `noPlanReason` fn (local) :2541 `(session: BotSession, place: string | undefined, pose: Pose, gate: (portal: ScenePortal) => Gate): string` — Why the plan was empty.
+- `pushPoint` fn (local) :2464 `(out: Triple[], point: Triple): void`
+- `angleDiff` fn (local) :2470 `(a: number, b: number): number`
+- `satisfies` fn (local) :2477 `(state: WorldState, want: WorldState): boolean`
+- `placeWanted` fn (local) :2483 `(goal: Goal): string | undefined` — The place a goal names, if any (`at` for reach goals; stand goals use the stand).
+- `noPlanReason` fn (local) :2493 `(session: BotSession, place: string | undefined, pose: Pose, gate: (portal: ScenePortal) => Gate): string` — Why the plan was empty.
   `@post` Lowercase-hyphen, matching the command host's `no plan: ([a-z-]+)` capture.
   calls: `planRoute`
-- `delay` fn (local) :2553 `(ms: number): Promise<void>`
-- `sleepRest` async fn (local) :2557 `(started: number): Promise<void>`
+- `delay` fn (local) :2505 `(ms: number): Promise<void>`
+- `sleepRest` async fn (local) :2509 `(started: number): Promise<void>`
   calls: `delay`
 
 ### packages/bot-client/src/cli.ts (369)
@@ -848,17 +840,17 @@ used by: packages/bot-client/src/nav/service.ts
   `@post` The returned step's `tick` reports `done` only after the clear; it reports a typed `failure` (and releases the token) on a hard failure. The `onGoal` hook releases the token when the brain's goal completes at the place threshold; `onAbort` releases it when the mission ends.
   calls: `createDoorThread`, `doorThreadGeometry`, `failureLine`, `makeFollow`, `otherPawns`, `placeAt`, `portalGap`, `pressDoor`, `standFree`
 
-### packages/bot-client/src/nav/service.ts (706)
+### packages/bot-client/src/nav/service.ts (707)
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/nav/velocity.ts, src/shared/bots/goap.ts, src/shared/look.ts, src/shared/nav/follow.ts, src/shared/nav/legs.ts, src/shared/nav/route.ts, src/shared/nav/stand.ts, src/shared/pickups.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/brain.ts
-- `NavStand` type :48 `= { key: string; x: number; y: number; z: number; yaw: number }` — The current goal's stand (the 338 boundary; the R1c-2a stand state).
-- `NavTarget` type :51 `= | { kind: "goTo"; place: string } | { kind: "goToDoor"; door: string; place?: string } | { kind: "crossPortal"; door: string; place: string } | { kind: "stan…` — The 338 target union.
-- `NavState` type :68 `= LowLevelState & { plan?: Plan; stand?: Stand; resolvedStand?: NavStand; standYawSet?: boolean; operatorId?: number; sticky?: string; collected?: Set<string>;…` — The explicit per-run state the 338 target implementations read.
-- `Navigator` interface :81 `{ navigate(target: NavTarget, pose: Pose): Running | undefined }` — The one movement API the brain may call; a hard failure is the brain's one retry.
-- `LowLevelNav` type :86 `= NavContext & { here: () => string | undefined; gate: (portal: ScenePortal) => Gate; cache: ReturnType<typeof createNavCache>; walkPlace: (place: string, pose…` — The low-level movement API the target implementations and the crossPortal seam call.
-- `createLowLevelNav` fn :107 `(state: NavState): LowLevelNav` — Build the low-level service for one brain run.
+- `NavStand` type :49 `= { key: string; x: number; y: number; z: number; yaw: number }` — The current goal's stand (the 338 boundary; the R1c-2a stand state).
+- `NavTarget` type :52 `= | { kind: "goTo"; place: string } | { kind: "goToDoor"; door: string; place?: string } | { kind: "crossPortal"; door: string; place: string } | { kind: "stan…` — The 338 target union.
+- `NavState` type :69 `= LowLevelState & { plan?: Plan; stand?: Stand; resolvedStand?: NavStand; standYawSet?: boolean; operatorId?: number; sticky?: string; collected?: Set<string>;…` — The explicit per-run state the 338 target implementations read.
+- `Navigator` interface :82 `{ navigate(target: NavTarget, pose: Pose): Running | undefined }` — The one movement API the brain may call; a hard failure is the brain's one retry.
+- `LowLevelNav` type :87 `= NavContext & { here: () => string | undefined; gate: (portal: ScenePortal) => Gate; cache: ReturnType<typeof createNavCache>; walkPlace: (place: string, pose…` — The low-level movement API the target implementations and the crossPortal seam call.
+- `createLowLevelNav` fn :108 `(state: NavState): LowLevelNav` — Build the low-level service for one brain run.
   calls: `createVelocityBook`, `createWalker`, `pressDoor`
-- `createNavigator` fn :139 `(state: NavState): Navigator` — Build the R1c-2a Navigator for one brain run.
+- `createNavigator` fn :140 `(state: NavState): Navigator` — Build the R1c-2a Navigator for one brain run.
   calls: `cabCentre`, `capsuleOverlapsAabb`, `createLowLevelNav`, `navigateCrossPortal`, `otherPawns`, `pickupBoxSource`, `pickupTaken`, `rideExitTarget`, `stopOf`, `wishTo`
 
 ### packages/bot-client/src/nav/types.ts (86)
@@ -3437,113 +3429,117 @@ used by: packages/bot-client/src/connection.ts, src/client/net.ts
 - `revive` fn :13 `(value: unknown): unknown` — revive.
 - `asSnapshot` fn :28 `(envelope: Record<string, unknown>): IncomingSnapshot` — as Snapshot.
 
-### src/shared/bots/actions.ts (936)
+### src/shared/bots/actions.ts (965)
 Grounded GOAP actions over the scene graph.
 imports: src/shared/bots/goap.ts, src/shared/bots/state.ts, src/shared/nav/route.ts, src/shared/nav/stand.ts, src/shared/pickups.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/commands.ts, src/server/bot-brain.ts
-- `WALK_MPS` const (local) :31 `= 4` — Travel estimate, metres per second.
-- `ACT_S` const (local) :33 `= 0.5` — Short use or pickup, in seconds.
-- `MIN_M` const (local) :35 `= 0.5` — Smallest positive route, in metres, when a stand point is already the anchor.
-- `BotCtx` type :40 `= { graph: SceneGraph; routeCost(fromPlace: string, toPlace: string, s: WorldState): number; routeBound(fromPlace: string, toPlace: string, s: WorldState): num…` — Bot Ctx type.
-- `Point` type (local) :57 `= { x: number; y: number; z: number }`
-- `DoorBit` type (local) :59 `= { id: string; locked: boolean }`
-- `createBotContext` fn :64 `(graph: SceneGraph, pickups: readonly PickupPlacement[] = [], opts: { position?: () => Point | undefined } = {}): BotCtx` — Creates Bot Context.
+- `WALK_MPS` const (local) :36 `= 4` — Travel estimate, metres per second.
+- `ACT_S` const (local) :38 `= 0.5` — Short use or pickup, in seconds.
+- `MIN_M` const (local) :40 `= 0.5` — Smallest positive route, in metres, when a stand point is already the anchor.
+- `BotCtx` type :45 `= { graph: SceneGraph; routeCost(fromPlace: string, toPlace: string, s: WorldState): number; routeBound(fromPlace: string, toPlace: string, s: WorldState): num…` — Bot Ctx type.
+- `Point` type (local) :62 `= { x: number; y: number; z: number }`
+- `DoorBit` type (local) :64 `= { id: string; locked: boolean }`
+- `createBotContext` fn :69 `(graph: SceneGraph, pickups: readonly PickupPlacement[] = [], opts: { position?: () => Point | undefined } = {}): BotCtx` — Creates Bot Context.
   calls: `cachedMetres`, `createRoadCache`, `doorBits`, `feet`, `minActionSeconds`
-- `groundActions` fn :98 `(graph: SceneGraph, pickups: readonly PickupPlacement[], goals?: readonly { want: WorldState }[], stand?: Stand, prefer?: PortalPreference): Action<BotCtx>[]` — One action per place, door, locked leaf, and pickup.
+- `groundActions` fn :103 `(graph: SceneGraph, pickups: readonly PickupPlacement[], goals?: readonly { want: WorldState }[], stand?: Stand, prefer?: PortalPreference, altStandPenaltyM = …` — One action per place, door, locked leaf, and pickup.
   `@why` A key pickup is grounded only when `lockedAlternative` names that key, cheapest alternative first, so unused keys never enter the search.
-  calls: `doorId`, `doorPortals`, `goTo`, `goToDoor`, `pickup`, `pickupsForGoals`, `pickupsInOrder`, `placeOfPickup`, `portalAllowed`, `portalCandidates`, `rankedKeys`, `relevantPlaces`, `rideTargets`, `rideTo`, `standAt`, `unlock`
-- `standAt` fn :163 `(stand: Stand): Action<BotCtx>` — Stand at a resolved point and face it.
+  calls: `alternativeStandAction`, `doorId`, `doorPortals`, `goTo`, `goToDoor`, `pickup`, `pickupsForGoals`, `pickupsInOrder`, `placeOfPickup`, `portalAllowed`, `portalCandidates`, `rankedKeys`, `relevantPlaces`, `rideTargets`, `rideTo`, `standAt`, `unlock`
+- `standAt` fn :173 `(stand: Stand): Action<BotCtx>` — Stand at a resolved point and face it.
   `@post` `stand:<key>` is true; `at` is the stand's place.
   calls: `memoMetres`
-- `goTo` fn :180 `(place: string): Action<BotCtx>`
+- `alternativeStandAction` fn :192 `(stand: Stand, penaltyM: number): Action<BotCtx>` — R3d — a second stand action for the mission `STAND: key` goal: a distinct action id the planner can choose after the primary `standAt` acti…
+  `@invariant` The alternative is a distinct action id/target with the primary's STAND effect; the penalty keeps the primary cheaper (test: shared_alternative_stand_action_adds_the_penalty).
+  `@post` The id is `standAlt:<key>`; eff `STAND: key`; pre `at: stand.place`; the cost is the primary's route cost plus `penaltyM` so the planner prefers the primary.
+  calls: `memoMetres`
+- `goTo` fn :209 `(place: string): Action<BotCtx>`
   `@pre` `at` is a place id present in the scene graph.
   `@post` `at = <place>`.
   `@why` Cost divides route metres by 4 m/s, not MOVE_SPEED 5, to allow for turns and doors.
   calls: `memoMetres`
-- `goToDoor` fn :203 `(door: string, place: string, stand: Point): Action<BotCtx>` — Stand on one side of a leaf.
+- `goToDoor` fn :232 `(door: string, place: string, stand: Point): Action<BotCtx>` — Stand on one side of a leaf.
   `@pre` A route exists on the reachable side of the door.
   `@post` `at = door:<doorId>`.
   calls: `atDoor`, `doorSideFact`, `memoMetres`, `metresToSide`
-- `RideTarget` type (local) :214 `= { shaft: string; stop: string }`
-- `rideTargets` fn (local) :221 `(graph: SceneGraph, goals: readonly { want: WorldState }[] | undefined, stand?: Stand): RideTarget[]` — Ride targets for stop goals, a stand, and place goals above the ground floor.
+- `RideTarget` type (local) :243 `= { shaft: string; stop: string }`
+- `rideTargets` fn (local) :250 `(graph: SceneGraph, goals: readonly { want: WorldState }[] | undefined, stand?: Stand): RideTarget[]` — Ride targets for stop goals, a stand, and place goals above the ground floor.
   `@post` A ground-floor place adds no ride; upper place goals add the stop on their floor.
   calls: `stopOf`
-- `rideTo` fn :262 `(graph: SceneGraph, shaft: string, stop: string): Action<BotCtx>` — One cab edge to `stop` in `shaft`.
+- `rideTo` fn :291 `(graph: SceneGraph, shaft: string, stop: string): Action<BotCtx>` — One cab edge to `stop` in `shaft`.
   `@post` `at = stop`; cost is Infinity when no portal connects the two stops.
   calls: `elevatorPortals`, `stopOf`
-- `elevatorPortals` fn :284 `(graph: SceneGraph): ScenePortal[]` — Every elevator portal, sorted by id.
+- `elevatorPortals` fn :313 `(graph: SceneGraph): ScenePortal[]` — Every elevator portal, sorted by id.
   `@post` Deterministic order; no duplicate ids.
   calls: `byText`
-- `ride` fn :292 `(portal: ScenePortal, reverse = false): Action<BotCtx>` — One cab edge from the lower stop's place to the upper stop's place.
+- `ride` fn :321 `(portal: ScenePortal, reverse = false): Action<BotCtx>` — One cab edge from the lower stop's place to the upper stop's place.
   `@post` `at = portal.b`; the executor summons the cab and rides it.
-- `unlock` fn :310 `(door: string, key: string): Action<BotCtx>`
+- `unlock` fn :339 `(door: string, key: string): Action<BotCtx>`
   `@invariant` The key stays held. One key opens every leaf that names it. (test: unlock_keeps_key)
   `@pre` `at` is `door:<id>`, `doorLocked:<id>` is true, `hasKey:<key>` is true.
   `@post` `doorLocked:<id>` is false and `doorOpen:<id>` is true.
   calls: `atDoor`, `doorLockedFact`, `doorOpenFact`, `hasKeyFact`
-- `pickup` fn :324 `(item: PickupPlacement, place: string): Action<BotCtx>`
+- `pickup` fn :353 `(item: PickupPlacement, place: string): Action<BotCtx>`
   `@pre` `at` is the place containing the pickup, and `avail:<id>` is true.
   `@post` `hasKey:<id>` / `hasWeapon` / `hasAmmo` (per kind) is true, and `avail:<id>` is false.
   calls: `availFact`, `hasKeyFact`, `holdingFact`
-- `placeOfPickup` fn :345 `(graph: SceneGraph, item: PickupPlacement): string` — Place under the pickup, or `outside`.
+- `placeOfPickup` fn :374 `(graph: SceneGraph, item: PickupPlacement): string` — Place under the pickup, or `outside`.
   `@post` The first sample that lands inside a place wins.
   calls: `placeAt`
-- `feet` fn (local) :356 `(item: PickupPlacement): Point`
-- `doorId` fn (local) :364 `(portal: ScenePortal): string`
-- `doorSideFact` fn (local) :369 `(door: string): string` — Side stood on after `goToDoor`.
-- `byText` fn (local) :373 `(a: string, b: string): number`
-- `doorPortals` fn (local) :377 `(graph: SceneGraph): ScenePortal[]`
+- `feet` fn (local) :385 `(item: PickupPlacement): Point`
+- `doorId` fn (local) :393 `(portal: ScenePortal): string`
+- `doorSideFact` fn (local) :398 `(door: string): string` — Side stood on after `goToDoor`.
+- `byText` fn (local) :402 `(a: string, b: string): number`
+- `doorPortals` fn (local) :406 `(graph: SceneGraph): ScenePortal[]`
   calls: `byText`, `doorId`
-- `portalByDoor` fn (local) :387 `(graph: SceneGraph, door: string): ScenePortal | undefined`
+- `portalByDoor` fn (local) :416 `(graph: SceneGraph, door: string): ScenePortal | undefined`
   calls: `doorId`
-- `sides` fn (local) :394 `(portal: ScenePortal): Array<{ place: string; point: Point }>`
+- `sides` fn (local) :423 `(portal: ScenePortal): Array<{ place: string; point: Point }>`
   calls: `vec`
-- `vec` fn (local) :401 `(value: [number, number, number]): Point`
-- `gateFor` fn (local) :409 `(portal: ScenePortal, s: WorldState): Gate` — Door gate for one simulated state.
+- `vec` fn (local) :430 `(value: [number, number, number]): Point`
+- `gateFor` fn (local) :438 `(portal: ScenePortal, s: WorldState): Gate` — Door gate for one simulated state.
   calls: `doorId`, `doorLockedFact`, `doorOpenFact`
-- `metresToSide` fn (local) :419 `(s: WorldState, ctx: BotCtx, place: string, stand: Point): number`
+- `metresToSide` fn (local) :448 `(s: WorldState, ctx: BotCtx, place: string, stand: Point): number`
   calls: `nearestPlacePoint`, `walkToStand`
-- `nearestPlacePoint` fn (local) :432 `(graph: SceneGraph, place: string, stand: Point): number` — Distance from `stand` to the nearest edge of the place polygon.
-- `walkToStand` fn (local) :450 `(graph: SceneGraph, place: string, stand: Point): number`
+- `nearestPlacePoint` fn (local) :461 `(graph: SceneGraph, place: string, stand: Point): number` — Distance from `stand` to the nearest edge of the place polygon.
+- `walkToStand` fn (local) :479 `(graph: SceneGraph, place: string, stand: Point): number`
   calls: `anchorForPlace`
-- `estimateSeconds` fn :470 `(goal: { want: WorldState }, ctx: BotCtx, pickups: readonly PickupPlacement[], stand?: Stand): (s: WorldState) => number` — Seconds still to pay.
+- `estimateSeconds` fn :499 `(goal: { want: WorldState }, ctx: BotCtx, pickups: readonly PickupPlacement[], stand?: Stand): (s: WorldState) => number` — Seconds still to pay.
   `@invariant` Finite whenever a walk to the goal exists, including a start at `door:<id>` for an already-open leaf; Infinity only when the goal is genuinely unreachable. (test: estimateSeconds_is_finite_at_an_open_door_token)
   `@post` Finite at every state on a ride path — the start, either stop, the goal place — in both directions; Infinity only when neither a walk nor a ride can reach the goal.
   calls: `anchorForPlace`, `doorOpenFact`, `doorSideFact`, `doorSideIndex`, `elevatorPortals`, `gateFor`, `goalPlace`, `hasKeyFact`, `holdingFact`, `holdingId`, `placeOfPickup`, `planRoute`
-- `pickupsInOrder` fn (local) :636 `(pickups: readonly PickupPlacement[], ranked: readonly string[]): PickupPlacement[]`
+- `pickupsInOrder` fn (local) :665 `(pickups: readonly PickupPlacement[], ranked: readonly string[]): PickupPlacement[]`
   calls: `byText`
-- `pickupsForGoals` fn (local) :652 `(pickups: readonly PickupPlacement[], goals: readonly { want: WorldState }[], ranked: readonly string[]): PickupPlacement[]` — Keys a locked door asks for, plus the pickups named by the goal.
+- `pickupsForGoals` fn (local) :681 `(pickups: readonly PickupPlacement[], goals: readonly { want: WorldState }[], ranked: readonly string[]): PickupPlacement[]` — Keys a locked door asks for, plus the pickups named by the goal.
   calls: `pickupsInOrder`
-- `relevantPlaces` fn (local) :670 `(graph: SceneGraph, pickups: readonly PickupPlacement[], goals: readonly { want: WorldState }[]): string[]`
+- `relevantPlaces` fn (local) :699 `(graph: SceneGraph, pickups: readonly PickupPlacement[], goals: readonly { want: WorldState }[]): string[]`
   calls: `placeOfPickup`
-- `doorSideIndex` fn (local) :684 `(graph: SceneGraph): Map<string, [string, string]>`
-- `goalPlace` fn (local) :694 `(goal: { want: WorldState }, graph: SceneGraph, pickups: readonly PickupPlacement[]): string | undefined`
+- `doorSideIndex` fn (local) :713 `(graph: SceneGraph): Map<string, [string, string]>`
+- `goalPlace` fn (local) :723 `(goal: { want: WorldState }, graph: SceneGraph, pickups: readonly PickupPlacement[]): string | undefined`
   calls: `holdingId`, `placeOfPickup`
-- `holdingId` fn (local) :707 `(goal: { want: WorldState }): string | undefined`
-- `memoMetres` fn (local) :715 `(read: (s: WorldState, ctx: BotCtx) => number): (s: WorldState, ctx: BotCtx) => number`
-- `doorBits` fn (local) :726 `(graph: SceneGraph): DoorBit[]`
+- `holdingId` fn (local) :736 `(goal: { want: WorldState }): string | undefined`
+- `memoMetres` fn (local) :744 `(read: (s: WorldState, ctx: BotCtx) => number): (s: WorldState, ctx: BotCtx) => number`
+- `doorBits` fn (local) :755 `(graph: SceneGraph): DoorBit[]`
   calls: `doorId`, `doorPortals`
-- `gateKey` fn (local) :731 `(doors: readonly DoorBit[], s: WorldState, cache: WeakMap<WorldState, string>): string` — One character per door, in `doorBits` order.
+- `gateKey` fn (local) :760 `(doors: readonly DoorBit[], s: WorldState, cache: WeakMap<WorldState, string>): string` — One character per door, in `doorBits` order.
   calls: `doorLockedFact`, `doorOpenFact`
-- `minActionSeconds` fn (local) :745 `(graph: SceneGraph): number`
-- `cachedMetres` fn (local) :755 `(graph: SceneGraph, fromPlace: string, toPlace: string, s: WorldState, pickupPoints: ReadonlyMap<string, Point>, doors: readonly DoorBit[], rows: Map<string, M…`
+- `minActionSeconds` fn (local) :774 `(graph: SceneGraph): number`
+- `cachedMetres` fn (local) :784 `(graph: SceneGraph, fromPlace: string, toPlace: string, s: WorldState, pickupPoints: ReadonlyMap<string, Point>, doors: readonly DoorBit[], rows: Map<string, M…`
   calls: `costRow`, `gateKey`, `stepBack`, `stepOffDoor`
-- `costRow` fn (local) :787 `(graph: SceneGraph, fromPlace: string, s: WorldState, pickupPoints: ReadonlyMap<string, Point>, roads: RoadCache, loose: boolean): Map<string, number>` — One strict (or have-key) Dijkstra from each origin, then the min positive cost per place.
+- `costRow` fn (local) :816 `(graph: SceneGraph, fromPlace: string, s: WorldState, pickupPoints: ReadonlyMap<string, Point>, roads: RoadCache, loose: boolean): Map<string, number>` — One strict (or have-key) Dijkstra from each origin, then the min positive cost per place.
   calls: `gateFor`, `originsFor`, `routePlaceCosts`
-- `stepBack` fn (local) :818 `(graph: SceneGraph, fromPlace: string, toPlace: string, s: WorldState): number | undefined` — Leave the leaf back onto the side `goToDoor` stood on.
+- `stepBack` fn (local) :847 `(graph: SceneGraph, fromPlace: string, toPlace: string, s: WorldState): number | undefined` — Leave the leaf back onto the side `goToDoor` stood on.
   calls: `doorSideFact`, `portalByDoor`, `sides`, `walkToStand`
-- `stepOffDoor` fn (local) :829 `(graph: SceneGraph, fromPlace: string, toPlace: string, s: WorldState): number | undefined`
+- `stepOffDoor` fn (local) :858 `(graph: SceneGraph, fromPlace: string, toPlace: string, s: WorldState): number | undefined`
   calls: `gateFor`, `portalByDoor`
-- `originsFor` fn (local) :840 `(graph: SceneGraph, fromPlace: string, pickupPoints: ReadonlyMap<string, Point>, s: WorldState): Point[]`
+- `originsFor` fn (local) :869 `(graph: SceneGraph, fromPlace: string, pickupPoints: ReadonlyMap<string, Point>, s: WorldState): Point[]`
   calls: `anchorForPlace`, `doorSideFact`, `gateFor`, `portalByDoor`, `sides`
-- `anchorForPlace` fn (local) :867 `(graph: SceneGraph, id: string): Point | undefined`
+- `anchorForPlace` fn (local) :896 `(graph: SceneGraph, id: string): Point | undefined`
   calls: `interiorSamples`, `placeAt`
-- `interiorSamples` fn (local) :876 `(place: { polygon: Array<[number, number]>; bounds: { minX: number; maxX: number; minZ: number; maxZ: number } }): Array<[number, number]>`
-- `rankedKeys` fn (local) :897 `(graph: SceneGraph): string[]` — Keys named by a locked alternative, cheapest route first.
+- `interiorSamples` fn (local) :905 `(place: { polygon: Array<[number, number]>; bounds: { minX: number; maxX: number; minZ: number; maxZ: number } }): Array<[number, number]>`
+- `rankedKeys` fn (local) :926 `(graph: SceneGraph): string[]` — Keys named by a locked alternative, cheapest route first.
   calls: `byText`, `locksFromGraph`, `noteAlternative`
-- `locksFromGraph` fn (local) :908 `(graph: SceneGraph): WorldState`
+- `locksFromGraph` fn (local) :937 `(graph: SceneGraph): WorldState`
   calls: `doorId`, `doorLockedFact`, `doorOpenFact`
-- `noteAlternative` fn (local) :919 `(graph: SceneGraph, fromId: string, toId: string, state: WorldState, best: Map<string, number>): void`
+- `noteAlternative` fn (local) :948 `(graph: SceneGraph, fromId: string, toId: string, state: WorldState, best: Map<string, number>): void`
   calls: `anchorForPlace`, `gateFor`, `planRoute`
 
 ### src/shared/bots/aim.ts (127)
@@ -4103,18 +4099,22 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/nav/move.ts, 
 - `pop` fn (local) :635 `(heap: number[], cost: number[], place: number[], seq: number[], order: Uint32Array): number`
   calls: `less`
 
-### src/shared/nav/stand.ts (116)
+### src/shared/nav/stand.ts (147)
 imports: src/shared/nav/follow.ts, src/shared/nav/route.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/brain.ts, packages/bot-client/src/missions.ts, packages/bot-client/src/nav/service.ts, src/shared/bots/actions.ts, src/shared/bots/goals.ts
-- `StandTarget` type :12 `= | { kind: "point"; x: number; y: number; z: number; yaw?: number } | { kind: "door"; doorId: string; side?: "in" | "out"; place?: string }` — Stand Target type.
-- `Stand` type :19 `= { place: string; key: string; x: number; y: number; z: number; yaw: number }` — Stand type.
-- `DoorView` type :25 `= { id: string; position: [number, number, number]; yaw: number; hinge: "left" | "right"; size: [number, number, number]; open?: boolean; locked?: boolean; }` — Geometry + state a door stand needs.
+- `StandTarget` type :16 `= | { kind: "point"; x: number; y: number; z: number; yaw?: number } | { kind: "door"; doorId: string; side?: "in" | "out"; place?: string }` — Stand Target type.
+- `Stand` type :23 `= { place: string; key: string; x: number; y: number; z: number; yaw: number }` — Stand type.
+- `DoorView` type :29 `= { id: string; position: [number, number, number]; yaw: number; hinge: "left" | "right"; size: [number, number, number]; open?: boolean; locked?: boolean; }` — Geometry + state a door stand needs.
   `@see`
-- `standKey` fn :39 `(target: StandTarget): string` — Stable key for a target, before the graph is available.
+- `standKey` fn :43 `(target: StandTarget): string` — Stable key for a target, before the graph is available.
   `@post` A point key has three decimals; a door key is `<id>:<side|auto>`.
-- `resolveStand` fn :52 `(target: StandTarget, graph: SceneGraph, doors: readonly DoorView[], opts: { from?: Vec3Like } = {}): Stand | undefined` — Resolve a target to its place, point, and facing yaw.
+- `resolveStand` fn :56 `(target: StandTarget, graph: SceneGraph, doors: readonly DoorView[], opts: { from?: Vec3Like } = {}): Stand | undefined` — Resolve a target to its place, point, and facing yaw.
   `@post` The place is the side's `placeAt` id. An explicit side or place wins; with `from`, the nearest side reachable under the live doors wins; with no `from`, an exterior door prefers `out`, then `in`.
   calls: `doorStand`, `placeAt`, `planRoute`, `standKey`
+- `alternativeStandPoint` fn :129 `(stand: Stand, graph: SceneGraph, clear: (x: number, y: number, z: number) => boolean): { x: number; y: number; z: number; yaw: number } | undefined` — R3d — the alternative stand point: the nearest clear point in the same place, 0.4–1.0 m from the resolved stand (a different stand/approach…
+  `@invariant` Every returned point is in the stand's place and 0.4–1.0 m from it (test: shared_alternative_stand_point_is_the_clear_ring).
+  `@post` Undefined when no ring point is clear and in the stand's place.
+  calls: `placeAt`
 
 ### src/util/bake-map-page.ts (95)
 Headless page opened by `bake-map.ts`.
@@ -4229,9 +4229,9 @@ used by: src/util/bake-map-page.ts
 `absPath` src/server/auth/token-cli.ts:35 fn
 `absSq` packages/bot-client/src/nav/follow.ts:100 fn
 `ACK_COALESCE_MS` packages/bot-client/src/connection.ts:44 const
-`ACT_S` src/shared/bots/actions.ts:33 const
+`ACT_S` src/shared/bots/actions.ts:38 const
 `Action` src/shared/bots/goap.ts:9 type
-`actionsForGoal` packages/bot-client/src/brain.ts:530 fn
+`actionsForGoal` packages/bot-client/src/brain.ts:478 fn
 `addInstances` src/util/bake-scene.ts:199 fn
 `admitFire` src/shared/hitscan.ts:183 fn
 `admitGrenade` src/shared/grenade.ts:152 fn
@@ -4243,15 +4243,13 @@ used by: src/util/bake-map-page.ts
 `aimSigma` src/shared/bots/aim.ts:20 fn
 `alignDoor` src/shared/nav/funnel.ts:233 fn
 `ALL_OPS` packages/bot-client/src/brain-json.ts:592 const
-`ALT_STAND_MIN_M` packages/bot-client/src/brain.ts:174 const
-`ALT_STAND_MPS` packages/bot-client/src/brain.ts:175 const
 `alternative` src/shared/nav/route.ts:540 fn
-`alternativeStandAction` packages/bot-client/src/brain.ts:189 fn
-`alternativeStandPoint` packages/bot-client/src/brain.ts:205 fn
+`alternativeStandAction` src/shared/bots/actions.ts:192 fn
+`alternativeStandPoint` src/shared/nav/stand.ts:129 fn
 `AMMO_PICKUP` src/shared/pickups.ts:17 const
 `anchorDegrees` src/client/arena-scene.ts:716 fn
-`anchorForPlace` src/shared/bots/actions.ts:867 fn
-`angleDiff` packages/bot-client/src/brain.ts:2518 fn
+`anchorForPlace` src/shared/bots/actions.ts:896 fn
+`angleDiff` packages/bot-client/src/brain.ts:2470 fn
 `angleOf` src/shared/bots/cover.ts:59 fn
 `ANGRY_STAND_M` src/server/game.ts:397 const
 `AnyPlace` src/shared/scene-graph.ts:72 type
@@ -4408,7 +4406,7 @@ used by: src/util/bake-map-page.ts
 `BotAuthRejected.code` packages/bot-client/src/connection.ts:19 readonly prop
 `BotAuthRejected.reason` packages/bot-client/src/connection.ts:20 readonly prop
 `BotAuthRejected` packages/bot-client/src/connection.ts:18 class
-`BotCtx` src/shared/bots/actions.ts:40 type
+`BotCtx` src/shared/bots/actions.ts:45 type
 `BotFollower` packages/bot-client/src/nav/follow.ts:54 type
 `BotFollowerOptions` packages/bot-client/src/nav/follow.ts:30 type
 `BotInput` packages/bot-client/src/input.ts:27 type
@@ -4442,7 +4440,7 @@ used by: src/util/bake-map-page.ts
 `BrainDoctrine` packages/bot-client/src/brain-json.ts:43 type
 `BrainFile` packages/bot-client/src/brain-json.ts:178 type
 `brainOf` packages/bot-client/src/team-json.ts:163 fn
-`BrainOptions` packages/bot-client/src/brain.ts:239 type
+`BrainOptions` packages/bot-client/src/brain.ts:187 type
 `BrainPolicy` packages/bot-client/src/brain-json.ts:562 type
 `BrainResolution` packages/bot-client/src/brain-json.ts:361 type
 `browserCanvas` src/client/bot-label.ts:62 fn
@@ -4467,7 +4465,7 @@ used by: src/util/bake-map-page.ts
 `ButtonEdge.step` src/shared/gamepad-map.ts:111 method
 `ButtonEdge` src/shared/gamepad-map.ts:108 class
 `byScore` src/shared/bots/flee.ts:253 fn
-`byText` src/shared/bots/actions.ts:373 fn
+`byText` src/shared/bots/actions.ts:402 fn
 `byThreat` src/shared/bots/flee.ts:246 fn
 `Cab` src/client/elevator-room.ts:28 type
 `Cab` src/server/elevators.ts:55 type
@@ -4480,14 +4478,14 @@ used by: src/util/bake-map-page.ts
 `cached` src/server/load-game.ts:22 let
 `cachedBrain` packages/bot-client/src/brain-json.ts:1263 let
 `cachedGrid` src/shared/nav/legs.ts:300 fn
-`cachedMetres` src/shared/bots/actions.ts:755 fn
+`cachedMetres` src/shared/bots/actions.ts:784 fn
 `callElevator` src/shared/elevators.ts:93 fn
 `cameraAim` src/client/info-probe.ts:74 fn
 `candidateBox` src/shared/info-probe.ts:531 fn
 `canonicalize` src/shared/scene-graph.ts:167 fn
 `canonicalJson` packages/bot-client/src/brain-json.ts:369 fn
 `canonicalJson` src/shared/scene-graph.ts:163 fn
-`canonPlace` packages/bot-client/src/brain.ts:678 fn
+`canonPlace` packages/bot-client/src/brain.ts:626 fn
 `canStand` src/server/game.ts:747 fn
 `canvasDraw` src/client/scene-map.ts:854 fn
 `canvasPng` src/util/bake-map-page.ts:75 fn
@@ -4522,7 +4520,7 @@ used by: src/util/bake-map-page.ts
 `checkShaft` src/shared/scene-graph.ts:358 fn
 `checkStairJoins` src/shared/scene-graph.ts:388 fn
 `CHEST` src/shared/bots/cover.ts:53 const
-`chooseCombatGoal` packages/bot-client/src/brain.ts:478 fn
+`chooseCombatGoal` packages/bot-client/src/brain.ts:426 fn
 `chooseGoal` src/shared/bots/goap.ts:114 fn
 `choosePortal` src/shared/nav/route.ts:365 fn
 `chooseWanderGoal` src/server/game.ts:475 fn
@@ -4532,12 +4530,12 @@ used by: src/util/bake-map-page.ts
 `Claim` src/server/claims.ts:7 type
 `claimClearSpawn` src/server/game.ts:1163 fn
 `ClaimFrame` src/server/claims.ts:8 type
-`claimGoal` packages/bot-client/src/brain.ts:367 async fn
+`claimGoal` packages/bot-client/src/brain.ts:315 async fn
 `ClaimRow` src/shared/bot-protocol.ts:125 type
 `Claims` src/server/auth/tokens.ts:42 type
 `ClaimsFrame` src/shared/bot-protocol.ts:129 type
 `clamp` src/shared/nav/regions.ts:459 fn
-`clampClearEnd` packages/bot-client/src/brain.ts:842 fn
+`clampClearEnd` packages/bot-client/src/brain.ts:790 fn
 `clampHealth` src/shared/health.ts:66 fn
 `clampPitch` src/shared/look.ts:56 fn
 `clearBearings` src/shared/bots/sense.ts:352 fn
@@ -4565,10 +4563,10 @@ used by: src/util/bake-map-page.ts
 `collectObjectSamples` src/client/scene-map.ts:214 fn
 `collectTouches` src/shared/pickups.ts:205 fn
 `CollisionBox` src/server/game-manifest.ts:904 type
-`combatActionsFor` packages/bot-client/src/brain.ts:447 fn
-`combatFactsFor` packages/bot-client/src/brain.ts:432 fn
-`combatGoalsFor` packages/bot-client/src/brain.ts:459 fn
-`combatHeuristic` packages/bot-client/src/brain.ts:504 fn
+`combatActionsFor` packages/bot-client/src/brain.ts:395 fn
+`combatFactsFor` packages/bot-client/src/brain.ts:380 fn
+`combatGoalsFor` packages/bot-client/src/brain.ts:407 fn
+`combatHeuristic` packages/bot-client/src/brain.ts:452 fn
 `Command` packages/bot-client/src/commands.ts:88 type
 `CommandArgs` packages/bot-client/src/commands.ts:60 type
 `CommandArtifact` packages/bot-client/src/commands.ts:105 type
@@ -4606,7 +4604,7 @@ used by: src/util/bake-map-page.ts
 `copyBox` src/shared/hitscan.ts:446 fn
 `cornersOf` src/client/scene-map.ts:648 fn
 `costInPlaces` src/shared/bots/flee.ts:131 fn
-`costRow` src/shared/bots/actions.ts:787 fn
+`costRow` src/shared/bots/actions.ts:816 fn
 `costsFrom` src/shared/nav/route.ts:481 fn
 `countText` src/client/rates.ts:104 fn
 `CoverOptions` src/shared/bots/cover.ts:31 type
@@ -4623,7 +4621,7 @@ used by: src/util/bake-map-page.ts
 `createArenaMessages` src/server/messages.ts:48 fn
 `createArenaScene` src/client/arena-scene.ts:218 fn
 `createAudit` src/shared/audit.ts:111 fn
-`createBotContext` src/shared/bots/actions.ts:64 fn
+`createBotContext` src/shared/bots/actions.ts:69 fn
 `createBotFollower` packages/bot-client/src/nav/follow.ts:327 fn
 `createBotInput` packages/bot-client/src/input.ts:52 fn
 `createBotLabelHost` src/server/bot-label.ts:70 fn
@@ -4655,12 +4653,12 @@ used by: src/util/bake-map-page.ts
 `createInfoProbe` src/client/info-probe.ts:119 fn
 `createInfoSession` src/shared/info-probe.ts:367 fn
 `createLaserBeams` src/client/laser.ts:28 fn
-`createLowLevelNav` packages/bot-client/src/nav/service.ts:107 fn
+`createLowLevelNav` packages/bot-client/src/nav/service.ts:108 fn
 `createMatchTelemetry` src/server/telemetry.ts:62 fn
 `createMind` src/shared/bots/arbiter.ts:203 fn
 `createMotionPredictor` packages/bot-client/src/predict.ts:56 fn
 `createNavCache` src/shared/nav/legs.ts:74 fn
-`createNavigator` packages/bot-client/src/nav/service.ts:139 fn
+`createNavigator` packages/bot-client/src/nav/service.ts:140 fn
 `createOptionsDialog` src/client/options.ts:472 fn
 `createOptionsModel` src/client/options.ts:312 fn
 `createPadReader` src/shared/gamepad-map.ts:255 fn
@@ -4687,9 +4685,9 @@ used by: src/util/bake-map-page.ts
 `createWalker` packages/bot-client/src/nav/move.ts:690 fn
 `crossesInterior` src/shared/nav/funnel.ts:207 fn
 `crossesShutLeaf` src/server/game.ts:617 fn
-`crossingArm` packages/bot-client/src/brain.ts:664 fn
+`crossingArm` packages/bot-client/src/brain.ts:612 fn
 `crossingGridArea` src/shared/nav/grid.ts:105 fn
-`crossingGuard` packages/bot-client/src/brain.ts:647 fn
+`crossingGuard` packages/bot-client/src/brain.ts:595 fn
 `d` src/run.ts:19 const
 `DamageCause` src/shared/health.ts:28 type
 `DamageNote` src/shared/health.ts:54 type
@@ -4722,7 +4720,7 @@ used by: src/util/bake-map-page.ts
 `Deferred` src/util/bake-map.ts:396 type
 `deferred` src/util/bake-map.ts:398 fn
 `DEG` src/shared/bots/aim.ts:9 const
-`delay` packages/bot-client/src/brain.ts:2553 fn
+`delay` packages/bot-client/src/brain.ts:2505 fn
 `deliverAuditFrame` src/server/audit.ts:11 fn
 `deliverBotLabelFrames` src/server/bot-label.ts:21 fn
 `deliverHealthFrames` src/server/health.ts:56 fn
@@ -4757,12 +4755,12 @@ used by: src/util/bake-map-page.ts
 `DOOR_SWING_SECONDS` src/client/arena-scene.ts:395 const
 `DOOR_USE_OUTWARD_M` src/shared/doors.ts:28 const
 `DoorAxis` src/shared/nav/funnel.ts:17 type
-`DoorBit` src/shared/bots/actions.ts:59 type
-`doorBits` src/shared/bots/actions.ts:726 fn
+`DoorBit` src/shared/bots/actions.ts:64 type
+`doorBits` src/shared/bots/actions.ts:755 fn
 `DoorBlockers` src/server/doors.ts:49 type
 `DoorBody` packages/bot-client/src/world.ts:48 type
 `DoorDef` src/client/info-probe.ts:26 type
-`DoorDone` packages/bot-client/src/brain.ts:637 type
+`DoorDone` packages/bot-client/src/brain.ts:585 type
 `doorFlags` src/server/game.ts:776 fn
 `DoorFrame` src/shared/doors.ts:40 type
 `doorFrame` src/shared/doors.ts:77 fn
@@ -4771,7 +4769,7 @@ used by: src/util/bake-map-page.ts
 `doorGate` packages/bot-client/src/nav/move.ts:218 fn
 `DoorGate` src/server/doors.ts:30 type
 `DoorHome` src/client/elevator-room.ts:26 type
-`doorId` src/shared/bots/actions.ts:364 fn
+`doorId` src/shared/bots/actions.ts:393 fn
 `doorInReach` src/shared/doors.ts:186 fn
 `doorKey` src/shared/nav/legs.ts:348 fn
 `doorLeafBox` src/shared/doors.ts:120 fn
@@ -4784,14 +4782,14 @@ used by: src/util/bake-map-page.ts
 `doorPick` src/client/info-probe.ts:204 fn
 `DoorPick` src/shared/info-probe.ts:209 type
 `doorPortalIds` src/server/game.ts:805 fn
-`doorPortals` src/shared/bots/actions.ts:377 fn
+`doorPortals` src/shared/bots/actions.ts:406 fn
 `DoorQueue` packages/bot-client/src/portal-queue.ts:24 type
 `DoorRig` src/client/arena-scene.ts:436 type
 `DoorRuntime` src/shared/doors.ts:50 type
 `DoorShape` src/shared/doors.ts:162 type
 `DoorSide` src/shared/nav/follow.ts:157 type
-`doorSideFact` src/shared/bots/actions.ts:369 fn
-`doorSideIndex` src/shared/bots/actions.ts:684 fn
+`doorSideFact` src/shared/bots/actions.ts:398 fn
+`doorSideIndex` src/shared/bots/actions.ts:713 fn
 `doorSignature` src/server/game.ts:849 fn
 `doorsOnPath` src/server/game.ts:855 fn
 `doorsOnRoute` src/server/game.ts:822 fn
@@ -4807,7 +4805,7 @@ used by: src/util/bake-map-page.ts
 `DoorUseResult` src/server/doors.ts:101 type
 `doorUseVolume` src/shared/doors.ts:109 fn
 `DoorUseVolume` src/shared/doors.ts:65 type
-`DoorView` src/shared/nav/stand.ts:25 type
+`DoorView` src/shared/nav/stand.ts:29 type
 `doorYawRadians` src/shared/doors.ts:93 fn
 `dpadX` src/shared/gamepad-map.ts:230 fn
 `dpadY` src/shared/gamepad-map.ts:223 fn
@@ -4830,7 +4828,7 @@ used by: src/util/bake-map-page.ts
 `ElevatorPhase` src/shared/elevators.ts:35 type
 `ElevatorPlace` src/shared/scene-graph.ts:55 type
 `elevatorPolygonBounds` src/shared/elevators.ts:151 fn
-`elevatorPortals` src/shared/bots/actions.ts:284 fn
+`elevatorPortals` src/shared/bots/actions.ts:313 fn
 `ElevatorRoomDebug` src/client/elevator-room.ts:52 type
 `ElevatorRooms` src/client/elevator-room.ts:65 interface
 `ElevatorRoomVisuals` src/client/elevator-room.ts:44 type
@@ -4860,7 +4858,7 @@ used by: src/util/bake-map-page.ts
 `ESCAPE_REPLAN_MS` src/server/bot-brain.ts:57 const
 `ESCAPE_TRIES` src/server/game.ts:507 const
 `escapeVerdict` src/shared/bots/arbiter.ts:292 fn
-`estimateSeconds` src/shared/bots/actions.ts:470 fn
+`estimateSeconds` src/shared/bots/actions.ts:499 fn
 `EVADE_COOLDOWN_MS` src/shared/bots/arbiter.ts:89 const
 `EVADE_DWELL_MS` src/shared/bots/arbiter.ts:84 const
 `EVADE_HURT_PRIORITY` src/shared/bots/arbiter.ts:54 const
@@ -4928,7 +4926,7 @@ used by: src/util/bake-map-page.ts
 `FAR` src/shared/movements.ts:244 const
 `FAR` src/util/map-camera.ts:23 const
 `faultKey` src/client/diag.ts:156 fn
-`feet` src/shared/bots/actions.ts:356 fn
+`feet` src/shared/bots/actions.ts:385 fn
 `FIGHT_PRIORITY` src/shared/bots/arbiter.ts:104 const
 `FightFacts` src/shared/bots/arbiter.ts:144 type
 `fightVerdict` src/shared/bots/arbiter.ts:263 fn
@@ -4980,7 +4978,7 @@ used by: src/util/bake-map-page.ts
 `floorBase` packages/bot-client/src/nav/move.ts:352 fn
 `FloorBox` src/server/elevators.ts:35 type
 `FloorBox` src/shared/movements.ts:192 type
-`floorBoxes` packages/bot-client/src/brain.ts:2458 fn
+`floorBoxes` packages/bot-client/src/brain.ts:2410 fn
 `floorHeight` src/shared/movements.ts:396 fn
 `floorHeightIndexed` src/shared/movements.ts:470 fn
 `FloorIndex` src/shared/movements.ts:249 type
@@ -5037,8 +5035,8 @@ used by: src/util/bake-map-page.ts
 `gamepadProfileFromStored` src/shared/look.ts:272 fn
 `GamepadProfileName` src/shared/look.ts:193 type
 `Gate` src/shared/nav/route.ts:30 type
-`gateFor` src/shared/bots/actions.ts:409 fn
-`gateKey` src/shared/bots/actions.ts:731 fn
+`gateFor` src/shared/bots/actions.ts:438 fn
+`gateKey` src/shared/bots/actions.ts:760 fn
 `gateSignature` src/shared/nav/route.ts:145 fn
 `gauss` src/shared/bots/aim.ts:123 fn
 `GENE_PATHS` packages/bot-client/src/brain-genome.ts:76 const
@@ -5052,9 +5050,9 @@ used by: src/util/bake-map-page.ts
 `GOAL_SCALE` src/shared/nav/follow.ts:41 const
 `Goal` src/shared/bots/goap.ts:20 type
 `GoalId` src/shared/bots/arbiter.ts:41 type
-`goalPlace` src/shared/bots/actions.ts:694 fn
-`goTo` src/shared/bots/actions.ts:180 fn
-`goToDoor` src/shared/bots/actions.ts:203 fn
+`goalPlace` src/shared/bots/actions.ts:723 fn
+`goTo` src/shared/bots/actions.ts:209 fn
+`goToDoor` src/shared/bots/actions.ts:232 fn
 `GRENADE_ARMING_S` src/shared/grenade.ts:76 const
 `GRENADE_BLAST_MIN_PERCENT` src/shared/grenade.ts:35 const
 `GRENADE_BLAST_RADIUS` src/shared/grenade.ts:29 const
@@ -5089,7 +5087,7 @@ used by: src/util/bake-map-page.ts
 `GridOptions` src/shared/nav/grid.ts:51 type
 `GROUND_SPEED_TAU` src/shared/anim-speed.ts:23 const
 `GROUND_SPEED_TELEPORT` src/shared/anim-speed.ts:28 const
-`groundActions` src/shared/bots/actions.ts:98 fn
+`groundActions` src/shared/bots/actions.ts:103 fn
 `GROUNDED_SOLE` src/client/pawn-feet.ts:15 const
 `Grounding` packages/bot-client/src/brain-json.ts:1120 type
 `groundingId` packages/bot-client/src/brain-json.ts:1128 fn
@@ -5118,7 +5116,7 @@ used by: src/util/bake-map-page.ts
 `helloFrame` packages/bot-client/src/connection.ts:405 fn
 `helloModel` src/shared/model-choice.ts:8 fn
 `HELP` packages/bot-client/src/cli.ts:16 const
-`heuristicFor` packages/bot-client/src/brain.ts:551 fn
+`heuristicFor` packages/bot-client/src/brain.ts:499 fn
 `HIDDEN` src/client/placements.ts:6 const
 `HIT_DAMAGE` src/shared/health.ts:19 const
 `HIT_EPS` src/shared/hitscan.ts:43 const
@@ -5132,7 +5130,7 @@ used by: src/util/bake-map-page.ts
 `hold` src/shared/nav/follow.ts:468 fn
 `holdAngry` src/server/game.ts:403 fn
 `holdingFact` src/shared/bots/state.ts:76 fn
-`holdingId` src/shared/bots/actions.ts:707 fn
+`holdingId` src/shared/bots/actions.ts:736 fn
 `horizontal` src/client/scene-map.ts:748 fn
 `HostBotBrain` src/server/bot-brain.ts:123 type
 `HostBotBrainOptions` src/server/bot-brain.ts:81 type
@@ -5183,8 +5181,8 @@ used by: src/util/bake-map-page.ts
 `installWanderDebug` src/server/wander-debug-node.ts:11 fn
 `instanceMesh` src/client/arena-scene.ts:758 fn
 `InstancePose` src/client/arena-scene.ts:605 type
-`interceptPoint` packages/bot-client/src/brain.ts:805 fn
-`interiorSamples` src/shared/bots/actions.ts:876 fn
+`interceptPoint` packages/bot-client/src/brain.ts:753 fn
+`interiorSamples` src/shared/bots/actions.ts:905 fn
 `interpretPlacements` src/server/placements-file.ts:67 fn
 `InventoryFrame` src/shared/bot-protocol.ts:24 type
 `INVERT_Y_STORAGE_KEY` src/client/options.ts:38 const
@@ -5330,7 +5328,7 @@ used by: src/util/bake-map-page.ts
 `locate` src/shared/nav/regions.ts:422 fn
 `LOCKED_PASS` src/shared/nav/route.ts:73 const
 `LockedAlternative` src/shared/nav/route.ts:51 type
-`locksFromGraph` src/shared/bots/actions.ts:908 fn
+`locksFromGraph` src/shared/bots/actions.ts:937 fn
 `locksMatch` src/shared/scene-graph.ts:397 fn
 `logBuiltProp` src/server/game-manifest.ts:744 fn
 `logField` src/server/main.ts:137 fn
@@ -5346,7 +5344,7 @@ used by: src/util/bake-map-page.ts
 `losGate` src/shared/hitscan.ts:390 fn
 `lowerRootToFeet` src/client/pawn-feet.ts:51 fn
 `lowestIdleSole` src/client/pawn-feet.ts:130 fn
-`LowLevelNav` packages/bot-client/src/nav/service.ts:86 type
+`LowLevelNav` packages/bot-client/src/nav/service.ts:87 type
 `LowLevelState` packages/bot-client/src/nav/move.ts:674 type
 `macroPath` src/shared/nav/path.ts:115 fn
 `Mailbox` packages/bot-client/src/mailbox.ts:63 type
@@ -5413,7 +5411,7 @@ used by: src/util/bake-map-page.ts
 `MEMBER_KEYS` packages/bot-client/src/team-json.ts:57 const
 `member` packages/bot-client/src/team-json.ts:150 fn
 `memberAt` packages/bot-client/src/team-json.ts:182 fn
-`memoMetres` src/shared/bots/actions.ts:715 fn
+`memoMetres` src/shared/bots/actions.ts:744 fn
 `mergeBrainObjects` packages/bot-client/src/brain-json.ts:408 fn
 `mergeById` packages/bot-client/src/brain-json.ts:391 fn
 `mergeDoctrine` packages/bot-client/src/brain-json.ts:231 fn
@@ -5421,13 +5419,13 @@ used by: src/util/bake-map-page.ts
 `meshFor` src/client/aabb-debug.ts:148 fn
 `meshMinY` src/client/arena-scene.ts:534 fn
 `meta` src/util/bake-map.ts:55 const
-`metresToSide` src/shared/bots/actions.ts:419 fn
+`metresToSide` src/shared/bots/actions.ts:448 fn
 `midpoint` src/shared/nav/funnel.ts:49 fn
 `MIN_DWELL_S` src/shared/elevators.ts:19 const
 `MIN_HIT_DISTANCE` src/shared/hitscan.ts:41 const
 `MIN_HP` src/shared/health.ts:15 const
-`MIN_M` src/shared/bots/actions.ts:35 const
-`minActionSeconds` src/shared/bots/actions.ts:745 fn
+`MIN_M` src/shared/bots/actions.ts:40 const
+`minActionSeconds` src/shared/bots/actions.ts:774 fn
 `Mind` src/shared/bots/arbiter.ts:161 type
 `MindSense` src/shared/bots/arbiter.ts:110 type
 `mint` src/server/auth/tokens.ts:123 async fn
@@ -5466,10 +5464,10 @@ used by: src/util/bake-map-page.ts
 `NavFailure` packages/bot-client/src/nav/failures.ts:22 type
 `NavFailureReason` packages/bot-client/src/nav/failures.ts:13 type
 `navigateCrossPortal` packages/bot-client/src/nav/navigate.ts:141 fn
-`Navigator` packages/bot-client/src/nav/service.ts:81 interface
-`NavStand` packages/bot-client/src/nav/service.ts:48 type
-`NavState` packages/bot-client/src/nav/service.ts:68 type
-`NavTarget` packages/bot-client/src/nav/service.ts:51 type
+`Navigator` packages/bot-client/src/nav/service.ts:82 interface
+`NavStand` packages/bot-client/src/nav/service.ts:49 type
+`NavState` packages/bot-client/src/nav/service.ts:69 type
+`NavTarget` packages/bot-client/src/nav/service.ts:52 type
 `navView` packages/bot-client/src/nav/move.ts:252 fn
 `NavView` src/server/game.ts:294 type
 `navView` src/server/game.ts:837 fn
@@ -5480,13 +5478,13 @@ used by: src/util/bake-map-page.ts
 `nearestExisting` src/server/auth/token-cli.ts:67 fn
 `nearestFreeCell` packages/bot-client/src/nav/move.ts:365 fn
 `nearestNote` src/server/doors.ts:264 fn
-`nearestPlacePoint` src/shared/bots/actions.ts:432 fn
+`nearestPlacePoint` src/shared/bots/actions.ts:461 fn
 `nearGoal` src/server/game.ts:753 fn
 `NEIGHBOR_DIST_M` packages/bot-client/src/nav/follow.ts:77 const
 `nextGamepadProfile` src/shared/look.ts:304 fn
 `nextReloadCandidate` packages/bot-client/src/commands.ts:327 fn
 `nextStopUp` src/shared/elevators.ts:209 fn
-`NO_GRAPH` packages/bot-client/src/brain.ts:225 const
+`NO_GRAPH` packages/bot-client/src/brain.ts:173 const
 `NO_PORTALS` src/shared/scene-graph.ts:195 const
 `NOCLIP_BIT` src/shared/movements.ts:591 const
 `NOCLIP_RADIUS` src/shared/movements.ts:630 const
@@ -5500,13 +5498,13 @@ used by: src/util/bake-map-page.ts
 `NodeLike` src/client/audio.ts:28 type
 `nodeOnly` src/client/node-stub.ts:9 fn
 `nonEmpty` packages/bot-client/src/team-json.ts:78 fn
-`noPlanReason` packages/bot-client/src/brain.ts:2541 fn
+`noPlanReason` packages/bot-client/src/brain.ts:2493 fn
 `normalize` packages/bot-client/src/nav/follow.ts:102 fn
 `normalize` src/client/node-stub.ts:33 const
 `NOSE_MOUNT` src/client/grenade.ts:20 const
 `NOSE` src/client/grenade.ts:18 const
 `NOTE_MAX` packages/bot-client/src/mailbox.ts:28 const
-`noteAlternative` src/shared/bots/actions.ts:919 fn
+`noteAlternative` src/shared/bots/actions.ts:948 fn
 `noteArenaInterest` src/server/game.ts:114 fn
 `noteGroundSpeed` src/shared/anim-speed.ts:73 fn
 `noteVelocitySpeed` src/shared/anim-speed.ts:133 fn
@@ -5520,7 +5518,7 @@ used by: src/util/bake-map-page.ts
 `objectAabb` src/client/info-probe.ts:101 fn
 `OBJECTIVE_KEYS` packages/bot-client/src/team-json.ts:59 const
 `OBSERVE_STORAGE_KEY` src/client/options.ts:50 const
-`observe` packages/bot-client/src/brain.ts:417 fn
+`observe` packages/bot-client/src/brain.ts:365 fn
 `observe` src/client/main.ts:19 const
 `observeCombat` packages/bot-client/src/brain-json.ts:955 fn
 `ObstacleWorld` src/server/doors.ts:39 type
@@ -5548,7 +5546,7 @@ used by: src/util/bake-map-page.ts
 `orient` src/shared/nav/regions.ts:413 fn
 `orientDoorFrame` src/client/arena-scene.ts:724 fn
 `oriented` src/shared/nav/funnel.ts:65 fn
-`originsFor` src/shared/bots/actions.ts:840 fn
+`originsFor` src/shared/bots/actions.ts:869 fn
 `OTHER_DOT_R` src/client/map-marker.ts:52 const
 `OTHER_PLAYER_COLOR` src/client/map-marker.ts:48 const
 `otherPawns` packages/bot-client/src/nav/move.ts:235 fn
@@ -5556,7 +5554,7 @@ used by: src/util/bake-map-page.ts
 `OtherPlayer` src/client/map-marker.ts:57 type
 `otherPlayerDots` src/client/map-marker.ts:86 fn
 `out` src/util/bake-map.ts:52 const
-`outsideGridFor` packages/bot-client/src/brain.ts:2473 fn
+`outsideGridFor` packages/bot-client/src/brain.ts:2425 fn
 `OutsidePlace` src/shared/scene-graph.ts:102 type
 `overlapVolume` src/shared/doors.ts:170 fn
 `overlayShutDoors` src/shared/nav/regions.ts:163 fn
@@ -5648,8 +5646,8 @@ used by: src/util/bake-map-page.ts
 `PathReason` src/shared/nav/path.ts:16 type
 `pathsIn` src/shared/building-profile.ts:294 fn
 `PathView` src/shared/nav/path.ts:21 type
-`PatrolLegOutcome` packages/bot-client/src/brain.ts:286 type
-`patrolLegOutcome` packages/bot-client/src/brain.ts:292 fn
+`PatrolLegOutcome` packages/bot-client/src/brain.ts:234 type
+`patrolLegOutcome` packages/bot-client/src/brain.ts:240 fn
 `PAWN_YAW_STEP` src/shared/movements.ts:85 const
 `Pawn` src/client/presentation.ts:25 type
 `pawnBodies` src/server/pickups.ts:17 fn
@@ -5676,20 +5674,20 @@ used by: src/util/bake-map-page.ts
 `pickLocomotion` src/shared/anim-speed.ts:111 fn
 `pickRespawnSpawn` src/shared/health.ts:270 fn
 `PICKUP_AT_PREFIX` src/shared/bots/state.ts:42 const
-`pickup` src/shared/bots/actions.ts:324 fn
+`pickup` src/shared/bots/actions.ts:353 fn
 `pickupBoxSource` src/shared/pickups.ts:98 fn
 `pickupCandidates` src/server/pickups.ts:42 fn
 `pickupCorners` src/client/info-probe.ts:227 fn
 `pickupFrame` src/shared/pickups.ts:125 fn
 `PickupFrame` src/shared/pickups.ts:48 type
-`pickupGone` packages/bot-client/src/brain.ts:2452 fn
+`pickupGone` packages/bot-client/src/brain.ts:2404 fn
 `PickupGrant` src/shared/pickups.ts:86 type
 `PickupHost` src/shared/pickups.ts:273 interface
 `PickupKind` src/shared/pickups.ts:24 type
 `PickupPick` src/shared/info-probe.ts:222 type
 `PickupPlacement` src/shared/pickups.ts:29 type
-`pickupsForGoals` src/shared/bots/actions.ts:652 fn
-`pickupsInOrder` src/shared/bots/actions.ts:636 fn
+`pickupsForGoals` src/shared/bots/actions.ts:681 fn
+`pickupsInOrder` src/shared/bots/actions.ts:665 fn
 `PickupSounds` src/client/pickup-sound.ts:57 interface
 `pickupTaken` packages/bot-client/src/nav/move.ts:624 fn
 `PITCH_LIMIT` src/shared/look.ts:51 const
@@ -5713,7 +5711,7 @@ used by: src/util/bake-map-page.ts
 `placementRefsOf` src/server/game-manifest.ts:918 fn
 `placementsFrom` packages/bot-client/src/world.ts:495 fn
 `PlacementVisibility` src/client/placements.ts:28 interface
-`placeOfPickup` src/shared/bots/actions.ts:345 fn
+`placeOfPickup` src/shared/bots/actions.ts:374 fn
 `placeOrder` src/shared/nav/route.ts:266 fn
 `placePawn` src/server/game.ts:1219 fn
 `placeProps` src/util/bake-scene.ts:172 async fn
@@ -5724,7 +5722,7 @@ used by: src/util/bake-map-page.ts
 `placeStaticInstances` src/client/arena-scene.ts:617 fn
 `placeWallModel` src/client/arena-scene.ts:818 fn
 `placeWalls` src/util/bake-scene.ts:79 async fn
-`placeWanted` packages/bot-client/src/brain.ts:2531 fn
+`placeWanted` packages/bot-client/src/brain.ts:2483 fn
 `placeY` packages/bot-client/src/nav/move.ts:346 fn
 `Plan` src/shared/bots/goap.ts:21 type
 `plan` src/shared/bots/goap.ts:55 fn
@@ -5739,13 +5737,13 @@ used by: src/util/bake-map-page.ts
 `PlannedWalk` src/server/game.ts:288 type
 `PlanOptions` src/shared/bots/goap.ts:38 type
 `planPath` src/shared/nav/path.ts:30 fn
-`planPursuit` packages/bot-client/src/brain.ts:883 fn
+`planPursuit` packages/bot-client/src/brain.ts:831 fn
 `planRoute` src/shared/nav/route.ts:172 fn
-`planToPoint` packages/bot-client/src/brain.ts:912 fn
+`planToPoint` packages/bot-client/src/brain.ts:860 fn
 `planWanderTarget` src/server/game.ts:567 fn
 `planWanderTo` src/server/game.ts:583 fn
 `PlanXZ` src/shared/nav/grid.ts:72 type
-`playerOnSegment` packages/bot-client/src/brain.ts:765 fn
+`playerOnSegment` packages/bot-client/src/brain.ts:713 fn
 `playerRoster` src/server/players.ts:9 fn
 `PlayersFrame` src/shared/bot-protocol.ts:121 type
 `playersMoved` src/client/map-marker.ts:101 fn
@@ -5765,7 +5763,7 @@ used by: src/util/bake-map-page.ts
 `Point` src/client/door-sound.ts:27 type
 `Point` src/client/elevator-sound.ts:21 type
 `Point` src/client/pickup-sound.ts:49 type
-`Point` src/shared/bots/actions.ts:57 type
+`Point` src/shared/bots/actions.ts:62 type
 `Point` src/shared/nav/follow.ts:159 type
 `Point` src/shared/nav/route.ts:75 type
 `pointAt` src/shared/bots/cover.ts:55 fn
@@ -5797,7 +5795,7 @@ used by: src/util/bake-map-page.ts
 `PORTAL_ZONE_M` packages/bot-client/src/nav/follow.ts:81 const
 `portalAllowed` src/shared/nav/route.ts:338 fn
 `portalApproach` src/shared/nav/funnel.ts:180 fn
-`portalByDoor` src/shared/bots/actions.ts:387 fn
+`portalByDoor` src/shared/bots/actions.ts:416 fn
 `PortalCandidate` src/shared/nav/route.ts:308 type
 `portalCandidates` src/shared/nav/route.ts:399 fn
 `portalDoors` src/server/game.ts:803 const
@@ -5868,7 +5866,7 @@ used by: src/util/bake-map-page.ts
 `push` src/shared/nav/regions.ts:545 fn
 `push` src/shared/nav/route.ts:615 fn
 `pushCollision` src/server/game-manifest.ts:1481 fn
-`pushPoint` packages/bot-client/src/brain.ts:2512 fn
+`pushPoint` packages/bot-client/src/brain.ts:2464 fn
 `pushPoint` src/shared/nav/funnel.ts:43 fn
 `pushPortal` src/shared/scene-graph.ts:352 fn
 `pushSample` src/client/scene-map.ts:582 fn
@@ -5890,7 +5888,7 @@ used by: src/util/bake-map-page.ts
 `raiseSteps` src/shared/nav/grid.ts:285 fn
 `RANK` src/shared/info-probe.ts:85 const
 `Ranked` src/shared/bots/flee.ts:144 type
-`rankedKeys` src/shared/bots/actions.ts:897 fn
+`rankedKeys` src/shared/bots/actions.ts:926 fn
 `RateLimitedLog` src/server/rate-limited-log.ts:16 type
 `RateSample` src/client/rates.ts:15 type
 `rateText` src/client/rates.ts:99 fn
@@ -5951,7 +5949,7 @@ used by: src/util/bake-map-page.ts
 `rejectLine` packages/bot-client/src/cli.ts:147 fn
 `relative` src/client/node-stub.ts:37 const
 `releasePickupObstacle` src/server/pickups.ts:59 fn
-`relevantPlaces` src/shared/bots/actions.ts:670 fn
+`relevantPlaces` src/shared/bots/actions.ts:699 fn
 `reloadVerdict` packages/bot-client/src/commands.ts:337 fn
 `renderInChrome` src/util/bake-map.ts:98 async fn
 `RenderPawn` src/client/elevator-room.ts:59 type
@@ -5968,7 +5966,7 @@ used by: src/util/bake-map-page.ts
 `report` src/bench-cli.ts:5 const
 `reportFrameFault` src/client/diag.ts:228 fn
 `reportWrite` src/server/fire.ts:221 fn
-`requirePolicy` packages/bot-client/src/brain.ts:411 fn
+`requirePolicy` packages/bot-client/src/brain.ts:359 fn
 `RESERVED_IDS` src/server/placements-file.ts:12 const
 `resetMind` src/shared/bots/arbiter.ts:210 fn
 `resolve` src/client/node-stub.ts:41 const
@@ -5985,7 +5983,7 @@ used by: src/util/bake-map-page.ts
 `resolvePlacementsPath` src/server/game-files-node.ts:40 fn
 `resolveRaw` packages/bot-client/src/brain-json.ts:456 fn
 `resolvesInsideRepo` src/server/auth/token-cli.ts:77 fn
-`resolveStand` src/shared/nav/stand.ts:52 fn
+`resolveStand` src/shared/nav/stand.ts:56 fn
 `resolveSurfaceExplosionSheet` src/client/explosion.ts:655 fn
 `RESPAWN_MS` src/shared/health.ts:23 const
 `respawnPawn` src/server/game.ts:1134 fn
@@ -6000,11 +5998,11 @@ used by: src/util/bake-map-page.ts
 `rewriteAssetUris` src/client/solo.ts:96 fn
 `rgba` src/client/scene-map.ts:795 fn
 `RIDE_Y_TOL_M` src/shared/elevators.ts:23 const
-`ride` src/shared/bots/actions.ts:292 fn
+`ride` src/shared/bots/actions.ts:321 fn
 `rideExitTarget` packages/bot-client/src/nav/move.ts:631 fn
-`RideTarget` src/shared/bots/actions.ts:214 type
-`rideTargets` src/shared/bots/actions.ts:221 fn
-`rideTo` src/shared/bots/actions.ts:262 fn
+`RideTarget` src/shared/bots/actions.ts:243 type
+`rideTargets` src/shared/bots/actions.ts:250 fn
+`rideTo` src/shared/bots/actions.ts:291 fn
 `RoadCache` src/shared/nav/route.ts:99 type
 `RoadNet` src/shared/nav/route.ts:94 type
 `Roads` src/shared/nav/route.ts:229 type
@@ -6035,12 +6033,12 @@ used by: src/util/bake-map-page.ts
 `RouteStep` src/shared/nav/route.ts:40 type
 `Row` src/client/diag.ts:74 type
 `RUN_SPEED_M_S` src/shared/movements.ts:168 const
-`runAttack` packages/bot-client/src/brain.ts:941 async fn
+`runAttack` packages/bot-client/src/brain.ts:889 async fn
 `runBench` src/bench.ts:22 fn
-`runBrain` packages/bot-client/src/brain.ts:1464 async fn
-`runBrainInner` packages/bot-client/src/brain.ts:1495 async fn
+`runBrain` packages/bot-client/src/brain.ts:1412 async fn
+`runBrainInner` packages/bot-client/src/brain.ts:1443 async fn
 `runCli` packages/bot-client/src/cli.ts:156 async fn
-`runMission` packages/bot-client/src/brain.ts:310 async fn
+`runMission` packages/bot-client/src/brain.ts:258 async fn
 `Running` packages/bot-client/src/nav/types.ts:17 type
 `runtime` src/client/elevator-room.ts:183 fn
 `RVO_EPSILON` packages/bot-client/src/nav/follow.ts:92 const
@@ -6060,7 +6058,7 @@ used by: src/util/bake-map-page.ts
 `SampleMeta` src/client/scene-map.ts:178 type
 `sampleMove` src/shared/look.ts:357 fn
 `sampleRegionPoint` src/server/game.ts:717 fn
-`satisfies` packages/bot-client/src/brain.ts:2525 fn
+`satisfies` packages/bot-client/src/brain.ts:2477 fn
 `satisfies` src/shared/bots/goap.ts:23 fn
 `saveBotLabels` src/client/options.ts:249 fn
 `saveFireDebug` src/client/options.ts:153 fn
@@ -6160,21 +6158,21 @@ used by: src/util/bake-map-page.ts
 `shouldYield` src/shared/nav/follow.ts:122 fn
 `SHOW_COLLISION_STORAGE_KEY` src/client/options.ts:22 const
 `SHOW_SCENE_MAP_STORAGE_KEY` src/client/options.ts:30 const
-`shutDoorBoxes` packages/bot-client/src/brain.ts:785 fn
+`shutDoorBoxes` packages/bot-client/src/brain.ts:733 fn
 `shutDoorBoxes` src/shared/bots/cover.ts:41 fn
 `shutDoors` src/shared/nav/legs.ts:388 fn
 `shutIds` src/server/game.ts:829 fn
 `shutNearStand` packages/bot-client/src/nav/move.ts:200 fn
 `SIDE_PROBE` packages/bot-client/src/nav/follow.ts:91 const
 `SIDE_PROBE` src/shared/nav/follow.ts:57 const
-`sides` src/shared/bots/actions.ts:394 fn
+`sides` src/shared/bots/actions.ts:423 fn
 `signedIn` src/client/auth-key.ts:163 fn
 `signingKeyFile` src/server/auth/token-cli.ts:49 fn
 `SKIN_PARENT_DROP` src/client/pawn-feet.ts:14 const
 `skinnedSoleGap` src/client/pawn-feet.ts:26 fn
 `sleep` src/util/bake-map.ts:392 fn
-`sleepRest` packages/bot-client/src/brain.ts:2557 async fn
-`slideYaw` packages/bot-client/src/brain.ts:622 fn
+`sleepRest` packages/bot-client/src/brain.ts:2509 async fn
+`slideYaw` packages/bot-client/src/brain.ts:570 fn
 `Slot` src/client/bot-label.ts:55 type
 `Slot` src/client/explosion.ts:326 type
 `Slot` src/client/placements.ts:8 type
@@ -6233,14 +6231,14 @@ used by: src/util/bake-map-page.ts
 `stamp` src/shared/hitscan.ts:466 let
 `stanceAt` src/shared/nav/grid.ts:348 fn
 `STAND` src/shared/bots/state.ts:33 const
-`Stand` src/shared/nav/stand.ts:19 type
-`standAt` src/shared/bots/actions.ts:163 fn
+`Stand` src/shared/nav/stand.ts:23 type
+`standAt` src/shared/bots/actions.ts:173 fn
 `standAt` src/shared/bots/goals.ts:45 fn
 `standFree` packages/bot-client/src/nav/move.ts:144 fn
 `StandGoal` src/shared/bots/goals.ts:38 type
-`standKey` src/shared/nav/stand.ts:39 fn
+`standKey` src/shared/nav/stand.ts:43 fn
 `standoffPoint` src/shared/grenade.ts:435 fn
-`StandTarget` src/shared/nav/stand.ts:12 type
+`StandTarget` src/shared/nav/stand.ts:16 type
 `startArenaServer` src/server/main.ts:295 async fn
 `startPropAnimation` src/server/game.ts:151 fn
 `startSolo` src/client/solo.ts:14 async fn
@@ -6257,11 +6255,11 @@ used by: src/util/bake-map-page.ts
 `STEP_MS` packages/bot-client/src/brain.ts:159 const
 `STEP_SLOP` src/shared/movements.ts:99 const
 `Step` packages/bot-client/src/brain/runtime.ts:30 type
-`stepBack` src/shared/bots/actions.ts:818 fn
-`StepBinder` packages/bot-client/src/brain.ts:274 type
+`stepBack` src/shared/bots/actions.ts:847 fn
+`StepBinder` packages/bot-client/src/brain.ts:222 type
 `stepElevator` src/shared/elevators.ts:106 fn
 `stepGrenade` src/shared/grenade.ts:340 fn
-`stepOffDoor` src/shared/bots/actions.ts:829 fn
+`stepOffDoor` src/shared/bots/actions.ts:858 fn
 `StepRuntime` packages/bot-client/src/brain/runtime.ts:67 type
 `StepRuntimeOptions` packages/bot-client/src/brain/runtime.ts:88 type
 `stepStop` src/shared/elevators.ts:217 fn
@@ -6321,10 +6319,10 @@ used by: src/util/bake-map-page.ts
 `TAU` src/shared/bots/sense.ts:204 const
 `TeamArenaView` packages/bot-client/src/team-json.ts:51 type
 `teamAssignedCrate` packages/bot-client/src/commands.ts:430 fn
-`teamCentroid` packages/bot-client/src/brain.ts:747 fn
+`teamCentroid` packages/bot-client/src/brain.ts:695 fn
 `teamColors` src/client/map-marker.ts:72 fn
-`teamDoorPin` packages/bot-client/src/brain.ts:697 fn
-`teamDoorStep` packages/bot-client/src/brain.ts:732 fn
+`teamDoorPin` packages/bot-client/src/brain.ts:645 fn
+`teamDoorStep` packages/bot-client/src/brain.ts:680 fn
 `TeamFile` packages/bot-client/src/team-json.ts:39 type
 `teamMap` src/client/net.ts:137 fn
 `TeamMember` packages/bot-client/src/team-json.ts:26 type
@@ -6410,7 +6408,7 @@ used by: src/util/bake-map-page.ts
 `unit` src/shared/hitscan.ts:617 fn
 `unitOpen` src/server/bot-brain.ts:967 fn
 `UNKNOWN` src/client/diag.ts:11 const
-`unlock` src/shared/bots/actions.ts:310 fn
+`unlock` src/shared/bots/actions.ts:339 fn
 `unmet` src/shared/bots/goap.ts:27 fn
 `UP` src/client/arena-scene.ts:599 const
 `UP` src/client/scene-map.ts:187 const
@@ -6431,7 +6429,7 @@ used by: src/util/bake-map-page.ts
 `Vec3Like` src/shared/nav/route.ts:35 type
 `Vec` packages/bot-client/src/nav/follow.ts:94 type
 `vec` packages/bot-client/src/nav/follow.ts:99 fn
-`vec` src/shared/bots/actions.ts:401 fn
+`vec` src/shared/bots/actions.ts:430 fn
 `vec` src/shared/nav/regions.ts:355 fn
 `VelocityBook` packages/bot-client/src/nav/velocity.ts:26 type
 `VelocityPose` packages/bot-client/src/nav/velocity.ts:18 type
@@ -6444,23 +6442,23 @@ used by: src/util/bake-map-page.ts
 `visibleThreat` packages/bot-client/src/brain-json.ts:918 fn
 `visualLayoutBytes` src/server/game-manifest.ts:842 fn
 `Vital` src/shared/health.ts:95 type
-`VocabularyInput` packages/bot-client/src/brain.ts:398 type
+`VocabularyInput` packages/bot-client/src/brain.ts:346 type
 `Voice` src/client/audio.ts:116 type
 `Volume` src/client/info-probe.ts:27 type
 `VolumePick` src/shared/info-probe.ts:246 type
-`waitForGraph` packages/bot-client/src/brain.ts:2423 async fn
+`waitForGraph` packages/bot-client/src/brain.ts:2375 async fn
 `waitForPage` src/util/bake-map.ts:318 async fn
 `WALK_CLEARANCE` packages/bot-client/src/brain.ts:172 const
 `WALK_GRID_CELL` packages/bot-client/src/nav/move.ts:43 const
 `WALK_MAX_TIME_SCALE` src/shared/anim-speed.ts:101 const
-`WALK_MPS` src/shared/bots/actions.ts:31 const
+`WALK_MPS` src/shared/bots/actions.ts:36 const
 `Walk` packages/bot-client/src/nav/types.ts:35 type
 `walk` src/shared/nav/legs.ts:188 fn
 `walkCell` packages/bot-client/src/nav/move.ts:130 fn
 `walkFloorCells` src/shared/hitscan.ts:507 fn
-`walkToStand` src/shared/bots/actions.ts:450 fn
+`walkToStand` src/shared/bots/actions.ts:479 fn
 `WALL_IDS` src/server/game-manifest.ts:109 const
-`wallAhead` packages/bot-client/src/brain.ts:573 fn
+`wallAhead` packages/bot-client/src/brain.ts:521 fn
 `wallAnchor` src/client/arena-scene.ts:363 fn
 `WallFace` src/client/arena-scene.ts:357 type
 `wallInstancePose` src/client/arena-scene.ts:659 fn
@@ -6482,7 +6480,7 @@ used by: src/util/bake-map-page.ts
 `warnMissingFloors` src/server/elevators.ts:262 fn
 `warnShaftDrift` src/server/game-manifest.ts:1214 fn
 `WATCH` src/server/fire.ts:219 const
-`watchParts` packages/bot-client/src/brain.ts:2441 fn
+`watchParts` packages/bot-client/src/brain.ts:2393 fn
 `watchPawnWrites` src/server/fire.ts:241 fn
 `WAYPOINT_XZ` packages/bot-client/src/nav/follow.ts:59 const
 `WAYPOINT_XZ` src/shared/nav/follow.ts:30 const

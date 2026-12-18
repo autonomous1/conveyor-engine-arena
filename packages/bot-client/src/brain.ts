@@ -3,7 +3,7 @@
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
 // ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the R3/R3b `StepRuntime` (`brain/runtime.ts`) resolves each plan step (one instance per action/target across replans, the committed-crossing suppression/guard, the target-change cancellation and the shared failed/stuck one retry), and the R3d planner response waits a bounded cooldown after an exhausted action/target, blocks that action for the run and lets the planner choose a different action (the alternative stand); the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the R3/R3b `StepRuntime` (`brain/runtime.ts`) resolves each plan step (one instance per action/target across replans, the committed-crossing suppression/guard, the target-change cancellation and the shared failed/stuck one retry), and the R3d planner response waits a bounded cooldown after an exhausted action/target, blocks that action for the run and lets the planner choose a different action (the alternative stand, grounded by the shared `src/shared` action/point); the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
 // Order: a step result is handled before a new plan — failed and stuck share the runtime's one
 //   retry (the second result returns to the planner); an exhausted resolve waits the bounded
 //   cooldown, blocks the action/target for the run and lets the planner choose a different action
@@ -81,7 +81,7 @@ import { createFollower, doorStand, wishTo, type FollowInput, type FollowPawn, t
 import { buildGrid, findLocalPath, navBoxes, specForPlace, type Grid } from "../../../src/shared/nav/grid.js";
 import { createNavCache } from "../../../src/shared/nav/legs.js";
 import { planPath } from "../../../src/shared/nav/path.js";
-import { resolveStand, type DoorView, type Stand } from "../../../src/shared/nav/stand.js";
+import { alternativeStandPoint, resolveStand, type DoorView, type Stand } from "../../../src/shared/nav/stand.js";
 import { planRoute, type Gate, type PortalPreference } from "../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../src/shared/pickups.js";
 import { placeAt, stopOf, type SceneGraph, type ScenePortal } from "../../../src/shared/scene-graph.js";
@@ -170,58 +170,6 @@ const PURSUE_SPEED = MOVE_SPEED;
  *            (test: walk_clearance_widens_the_grid_radius).
  */
 export const WALK_CLEARANCE = DEFAULT_DOCTRINE.movement.walkClearanceM;
-/** R3d — the alternative stand's cost model, mirroring the shared `standAt` (MIN_M 0.5 m, WALK_MPS 4). */
-const ALT_STAND_MIN_M = 0.5;
-const ALT_STAND_MPS = 4;
-
-/**
- * R3d — a second stand action for the mission `STAND: key` goal: a clear stand point beside the
- * resolved stand, a distinct action id/target the planner can choose after the primary action's
- * one-retry exhausts. The penalty makes the planner prefer the primary `standAt` action; after
- * the primary's one-retry is exhausted (the action is blocked), the alternative is the only
- * stand action.
- * @post The action's id is `standAlt:<key>`; eff `STAND: key`; pre `at: stand.place`; the cost is
- *       the primary's route cost plus `penaltyM` (the `doctrine.plan.altStandPenaltyM` tunable) so
- *       the planner prefers the primary.
- * @invariant The alternative is a different action id/target with its own one-retry; the primary
- *            is never re-created (test: alternative_choice).
- */
-function alternativeStandAction(stand: Stand, penaltyM: number): Action<BotCtx> {
-  const metres = (s: WorldState, ctx: BotCtx): number => ctx.routeCost(String(s[AT]), stand.place, s);
-  return {
-    id: `standAlt:${stand.key}`,
-    pre: { [AT]: stand.place },
-    eff: { [STAND]: stand.key },
-    usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
-    cost: (s, ctx) => (Math.max(ALT_STAND_MIN_M, metres(s, ctx)) + penaltyM) / ALT_STAND_MPS,
-  };
-}
-
-/**
- * R3d — the alternative stand point: the nearest clear point in the same place, 0.4–1.0 m from
- * the resolved stand (a different stand/approach within the stand's walk-snap tolerance).
- * @post Undefined when no ring point is clear and in the stand's place.
- */
-function alternativeStandPoint(
-  session: BotSession,
-  graph: SceneGraph,
-  stand: Stand,
-  clearance: number,
-): { x: number; y: number; z: number; yaw: number } | undefined {
-  const radii = [0.4, 0.6, 0.8, 1.0];
-  const steps = 16;
-  for (const radius of radii) {
-    for (let i = 0; i < steps; i += 1) {
-      const angle = (2 * Math.PI * i) / steps;
-      const x = stand.x + Math.cos(angle) * radius;
-      const z = stand.z + Math.sin(angle) * radius;
-      if (placeAt(graph, x, stand.y, z)?.id !== stand.place) continue;
-      if (!standFree(session, x, z, stand.y, clearance)) continue;
-      return { x, y: stand.y, z, yaw: stand.yaw };
-    }
-  }
-  return undefined;
-}
 const NO_GRAPH = "no scene graph (token lacks scene-graph scope?)";
 // The executor timers, pursuit cadence, engagement band, retreat thresholds,
 // stand/door/arrival tolerances, team spacing, the walk clearance, the queue
@@ -1675,11 +1623,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       };
     // 323: the door-portal places (the "can the plan express a crossing?" check).
     log(`POR ${graph.portals.filter((portal) => portal.kind === "door").slice(0, 10).map((portal) => `${portal.door ?? portal.id}:${portal.a}/${portal.b}`).join(" ")}`);
-    actions = groundActions(graph, placements, groundGoalsNow(), stand, portalPrefer);
+    actions = groundActions(graph, placements, groundGoalsNow(), stand, portalPrefer, D.plan.altStandPenaltyM);
     // The mission's own plan must not inherit the ladder union's extra places
     // (the e1 exit a combat/ladder goal grounds); it uses the direct shared set
     // that `chooseGoal` plans in the 253 diagnostic (254).
-    missionActions = groundActions(graph, placements, [goal], stand, portalPrefer);
+    missionActions = groundActions(graph, placements, [goal], stand, portalPrefer, D.plan.altStandPenaltyM);
     const addBoth = (act: Action<BotCtx>): void => {
       if (!actions.some((row) => row.id === act.id)) actions.push(act);
       if (!missionActions.some((row) => row.id === act.id)) missionActions.push(act);
@@ -1770,15 +1718,19 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       actions = actions.filter(keep);
       missionActions = missionActions.filter(keep);
     }
-    // R3d: a second stand action for the mission STAND goal — a clear stand point beside the
-    // resolved stand, a distinct action id/target the planner can choose after the primary
-    // `standAt` action's one-retry exhausts. The shared groundActions adds only the standAt.
+    // R3d: the shared groundActions grounds the alternative stand action for the stand goal; the
+    // bot resolves the alternative point/target and logs it (no local action duplicate).
     if (stand !== undefined) {
-      const altPoint = alternativeStandPoint(session, graph, stand, D.movement.walkClearanceM);
+      const altPoint = alternativeStandPoint(stand, graph, (x, y, z) => standFree(session, x, z, y, D.movement.walkClearanceM));
       if (altPoint !== undefined) {
         altStand = { key: stand.key, ...altPoint };
-        addBoth(alternativeStandAction(stand, D.plan.altStandPenaltyM));
         log(`ALTSTAND key=${stand.key} at=${altPoint.x.toFixed(2)},${altPoint.z.toFixed(2)}`);
+      } else {
+        // The R3d prototype grounds the alternative only when a clear point exists; the shared
+        // grounding is point-agnostic, so drop the action in this degenerate case.
+        const altId = `standAlt:${stand.key}`;
+        actions = actions.filter((act) => act.id !== altId);
+        missionActions = missionActions.filter((act) => act.id !== altId);
       }
     }
     log(`ground actions=${actions.length} unlocked-doors=+${doorAdded} ms=${(performance.now() - groundStarted).toFixed(1)}`);

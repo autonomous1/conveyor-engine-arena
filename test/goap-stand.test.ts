@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadArena } from "../src/server/world-loader.ts";
-import { createBotContext, estimateSeconds, groundActions } from "../src/shared/bots/actions.ts";
-import { buildWorldState } from "../src/shared/bots/state.ts";
-import { standAt } from "../src/shared/bots/goals.ts";
-import { chooseGoal } from "../src/shared/bots/goap.ts";
+import { createBotContext, estimateSeconds, groundActions, type BotCtx } from "../src/shared/bots/actions.ts";
+import { buildWorldState, STAND } from "../src/shared/bots/state.ts";
+import { reach, standAt } from "../src/shared/bots/goals.ts";
+import { chooseGoal, type Action, type WorldState } from "../src/shared/bots/goap.ts";
 import { resolveStand } from "../src/shared/nav/stand.ts";
 import { placeAt, stopOf } from "../src/shared/scene-graph.ts";
 import { runMission } from "../packages/bot-client/src/brain.ts";
@@ -138,4 +138,57 @@ test("a_bare_stand_point_latches_the_stand_fact_without_a_yaw", async () => {
   });
   assert.equal(code, 0, `code ${code} after ${Date.now() - started} ms; the fact must not demand the yaw\n${logs.slice(-10).join("\n")}`);
   assert.equal(pawn.yaw, 1.3, "the fake host never turned the pawn");
+});
+
+// Task 359 — the shared R3d alternative stand contract: the shared grounding adds the
+// alternative action for a stand goal (and not for the host's reach goals), the penalty
+// keeps the primary cheaper, and the alternative point is the clear 0.4–1.0 m ring.
+test("shared_stand_goal_grounds_the_alternative_stand_action", () => {
+  const goal = standAt({ kind: "door", doorId: door.id });
+  const actions = groundActions(graph, loaded.view.pickups ?? [], [goal], stand);
+  assert.ok(actions.some((action) => action.id === `standAt:${stand.key}`), "the primary standAt action is absent");
+  assert.ok(
+    actions.some((action) => action.id === `standAlt:${stand.key}`),
+    "the shared groundActions must add the alternative stand action",
+  );
+});
+
+test("shared_reach_goal_grounds_no_alternative_stand_action", () => {
+  // The host planner's call: a reach goal, no stand — the alternative must not appear.
+  const goal = reach(stand.place);
+  const actions = groundActions(graph, [], [goal]);
+  assert.equal(actions.some((action) => action.id.startsWith("standAlt:")), false);
+});
+
+test("shared_alternative_stand_point_is_the_clear_ring", async () => {
+  const { alternativeStandPoint } = await import("../src/shared/nav/stand.ts");
+  assert.equal(typeof alternativeStandPoint, "function", "the shared alternative-point helper is missing");
+  const point = alternativeStandPoint(stand, graph, () => true);
+  assert.ok(point, "a clear point must exist in the ring");
+  const d = Math.hypot(point.x - stand.x, point.z - stand.z);
+  assert.ok(d >= 0.4 - 1e-9 && d <= 1.0 + 1e-9, `ring distance ${d}`);
+  assert.equal(point.y, stand.y);
+  assert.equal(placeAt(graph, point.x, point.y, point.z).id, stand.place);
+  assert.equal(alternativeStandPoint(stand, graph, () => false), undefined);
+});
+
+test("shared_alternative_stand_action_adds_the_penalty", async () => {
+  const { alternativeStandAction, standAt: standAtAction } = await import("../src/shared/bots/actions.ts");
+  assert.equal(typeof alternativeStandAction, "function", "the shared alternative stand action is missing");
+  const ctx = createBotContext(graph, loaded.view.pickups ?? []);
+  const state = buildWorldState({
+    at: stand.place,
+    pickups: [],
+    doors: loaded.view.doors.map((item) => ({ id: item.id, open: item.open, locked: item.locked === true })),
+  });
+  const primary = standAtAction(stand);
+  const alt = alternativeStandAction(stand, 1.5);
+  assert.equal(alt.id, `standAlt:${stand.key}`);
+  assert.equal(alt.eff[STAND], stand.key);
+  const cost = (action: Action<BotCtx>): number =>
+    typeof action.cost === "function" ? action.cost(state, ctx) : action.cost;
+  assert.ok(
+    Math.abs(cost(alt) - cost(primary) - 1.5 / 4) < 1e-9,
+    `penalty cost ${cost(alt) - cost(primary)}`,
+  );
 });

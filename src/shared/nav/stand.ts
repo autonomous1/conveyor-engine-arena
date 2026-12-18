@@ -1,7 +1,11 @@
 // ARCHITECTURE: Stand-target resolution: a point or a door side to a place,
-//   point, and facing yaw.
-// Wiring: bot brain resolves a StandGoal; shared/bots/goals.ts keys it and
-//   shared/bots/actions.ts grounds it.
+//   point, and facing yaw; the R3d alternative stand point ring.
+// Wiring: bot brain resolves a StandGoal and calls alternativeStandPoint with
+//   the bot's standFree clearance; shared/bots/goals.ts keys it and
+//   shared/bots/actions.ts grounds the primary and alternative stand actions.
+// Order: resolveStand first; alternativeStandPoint needs the resolved Stand and the graph.
+// Invariants: the alternative point is in the stand's place, 0.4–1.0 m from it;
+//   resolveStand's point/door contract stays unchanged.
 import { doorStand, type DoorSide } from "./follow.js";
 import { planRoute, type Vec3Like } from "./route.js";
 import { placeAt, type SceneGraph, type ScenePortal, type Vec3 } from "../scene-graph.js";
@@ -113,4 +117,31 @@ export function resolveStand(
     z: chosen.point[2],
     yaw: chosen.yaw,
   };
+}
+
+/**
+ * R3d — the alternative stand point: the nearest clear point in the same place, 0.4–1.0 m from the
+ * resolved stand (a different stand/approach within the stand's walk-snap tolerance).
+ * @post Undefined when no ring point is clear and in the stand's place.
+ * @invariant Every returned point is in the stand's place and 0.4–1.0 m from it
+ *            (test: shared_alternative_stand_point_is_the_clear_ring).
+ */
+export function alternativeStandPoint(
+  stand: Stand,
+  graph: SceneGraph,
+  clear: (x: number, y: number, z: number) => boolean,
+): { x: number; y: number; z: number; yaw: number } | undefined {
+  const radii = [0.4, 0.6, 0.8, 1.0];
+  const steps = 16;
+  for (const radius of radii) {
+    for (let i = 0; i < steps; i += 1) {
+      const angle = (2 * Math.PI * i) / steps;
+      const x = stand.x + Math.cos(angle) * radius;
+      const z = stand.z + Math.sin(angle) * radius;
+      if (placeAt(graph, x, stand.y, z)?.id !== stand.place) continue;
+      if (!clear(x, stand.y, z)) continue;
+      return { x, y: stand.y, z, yaw: stand.yaw };
+    }
+  }
+  return undefined;
 }

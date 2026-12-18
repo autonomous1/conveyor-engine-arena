@@ -4,9 +4,14 @@
  * until `unlock` opens it in the simulated state. Holding the key does not.
  */
 // ARCHITECTURE: Grounded GOAP actions over the scene graph: goTo, goToDoor,
-//   unlock, pickup, and their costs.
-// Wiring: server/bot-brain.ts plans with them; shared/nav/route.ts supplies
-//   route costs.
+//   unlock, pickup, the primary standAt and the R3d alternative standAlt, and their costs.
+// Wiring: server/bot-brain.ts and the bot brain plan with them; shared/nav/route.ts supplies
+//   route costs; shared/nav/stand.ts supplies the resolved Stand; the bot passes the doctrine's
+//   altStandPenaltyM so the alternative is preferred only after the primary is blocked.
+// Order: the actions are grounded from the current graph and stand before a plan; the alternative
+//   is added only when the goals include a stand goal (the host's reach goals get none).
+// Invariants: the primary standAt stays cheaper than standAlt by the penalty (the planner prefers
+//   the primary); both share the STAND key/effect; the host's reach grounding gains no alternative.
 import { createRoadCache, planRoute, portalAllowed, portalCandidates, routePlaceCosts, type Gate, type PortalPreference, type RoadCache } from "../nav/route.js";
 import type { PickupPlacement } from "../pickups.js";
 import type { Stand } from "../nav/stand.js";
@@ -102,6 +107,8 @@ export function groundActions(
   stand?: Stand,
   /** 319: the portal rule's runtime preference (the target and the team's pad side). */
   prefer?: PortalPreference,
+  /** R3d: the alternative stand action's route penalty, metres (the bot passes `doctrine.plan.altStandPenaltyM`). */
+  altStandPenaltyM = 1,
 ): Action<BotCtx>[] {
   const actions: Action<BotCtx>[] = [];
   const rideGoals = rideTargets(graph, goals, stand);
@@ -152,7 +159,10 @@ export function groundActions(
   for (const item of chosen ?? pickupsInOrder(pickups, ranked)) {
     actions.push(pickup(item, placeOfPickup(graph, item)));
   }
-  if (stand && goals?.some((goal) => "stand" in goal)) actions.push(standAt(stand));
+  if (stand && goals?.some((goal) => "stand" in goal)) {
+    actions.push(standAt(stand));
+    actions.push(alternativeStandAction(stand, altStandPenaltyM));
+  }
   return actions;
 }
 
@@ -168,6 +178,25 @@ export function standAt(stand: Stand): Action<BotCtx> {
     eff: { [STAND]: stand.key },
     usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
     cost: (s, ctx) => Math.max(MIN_M, metres(s, ctx)) / WALK_MPS,
+  };
+}
+
+/**
+ * R3d — a second stand action for the mission `STAND: key` goal: a distinct action id the planner
+ * can choose after the primary `standAt` action's one-retry exhausts.
+ * @post The id is `standAlt:<key>`; eff `STAND: key`; pre `at: stand.place`; the cost is the primary's
+ *       route cost plus `penaltyM` so the planner prefers the primary.
+ * @invariant The alternative is a distinct action id/target with the primary's STAND effect; the
+ *            penalty keeps the primary cheaper (test: shared_alternative_stand_action_adds_the_penalty).
+ */
+export function alternativeStandAction(stand: Stand, penaltyM: number): Action<BotCtx> {
+  const metres = memoMetres((s, ctx) => ctx.routeCost(String(s.at), stand.place, s));
+  return {
+    id: `standAlt:${stand.key}`,
+    pre: { [AT]: stand.place },
+    eff: { [STAND]: stand.key },
+    usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
+    cost: (s, ctx) => (Math.max(MIN_M, metres(s, ctx)) + penaltyM) / WALK_MPS,
   };
 }
 

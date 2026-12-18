@@ -2,19 +2,20 @@
 //   target implementations; the R2d bot-local full-ORCA follower, the fixed-tick velocity book (one per run)
 //   and the shared-safety adoption; the 348 315/322 target-machine removal, the 344 fallback deletion and the
 //   345 beginUnlock named-side caller stay; the 327 token and the 336 arrival remain; the R3d
-//   `standAlt` target is a local alternative stand (a clear point beside the resolved stand).
+//   `standAlt` target is the bot nav target for the shared alternative stand action (a clear
+//   point beside the resolved stand).
 // Wiring: the brain builds one NavState (the low-level state plus the goal/door/sticky/collected accessors) and
 //   createNavigator(state); `createLowLevelNav` creates the per-run `VelocityBook` and passes it to the walker;
 //   the target machines' `followFor` uses the R2d follower; the two `makeFollow` sites read `doctrine.nav.*`;
 //   its STEP_BINDERS map the plan step to NavTarget and call Navigator.navigate; the 327 crossPortal seam
 //   (navigate.ts) uses the low-level service; the brain keeps the goal/plan and the one retry; the R3d
-//   `standAlt:<key>` plan step maps to the local alternative stand target (the fact key stays the mission key).
+//   `standAlt:<key>` plan step maps to the shared alternative stand action's target (the fact key stays the mission key).
 // Order: createLowLevelNav -> the target machines -> createNavigator; the brain's accessors keep
 //   plan/stand/resolvedStand/sticky/collected in sync.
 // Invariants: the R2d functional R2 exit rows (2-bot 2/2/0.714, 8-bot door 6/8/0.34, 8-bot cover 6/8, 16-bot
 //   30 s 16/16/25 s 15/16) are the R2 baseline; the R1/R2 target union/typed/one retry/327/336/344/345 stay;
 //   the 348 315/322 removal; the 344 fallback deletion and the 345 caller; the R3d alternative stand
-//   target is a local stand candidate (not a planner/seam retry); no new planner/fallback/tunable
+//   target is the shared-action stand candidate (not a planner/seam retry); no new planner/fallback/tunable
 //   beyond the `doctrine.nav` schema keys; no service -> brain runtime import.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
