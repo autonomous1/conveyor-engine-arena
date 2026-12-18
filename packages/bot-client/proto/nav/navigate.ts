@@ -316,6 +316,16 @@ export function navigateCrossPortal(
         return stepTick.status === "stuck" ? "stuck" : "running";
       };
       if (phase === "slot") {
+        // R5 365: the queue slot follows the live head. The ticket was requested once at the
+        // step creation; its index went stale as the queue advanced (the 8-bot door's last
+        // tickets sat 15+ m behind the align while holding the door's FIFO position). The
+        // idempotent request returns the live index; a change re-plans the slot walk closer.
+        const live = portalQueue.request(doorId, selfId, 0);
+        if (live.index !== ticket.index) {
+          ticket = live;
+          follow = undefined;
+          planSlot(current);
+        }
         if (!portalQueue.granted(doorId, selfId)) {
           const status = walk(slotAt(ticket.index));
           if (status === "failed") return fail("busy", "slot");
