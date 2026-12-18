@@ -852,6 +852,8 @@ export type StepBindingContext = {
   session: BotSession;
   navigator: Navigator;
   altStand: () => { key: string; x: number; y: number; z: number; yaw: number } | undefined;
+  /** R5 363: the second local alternative stand point (a third stand candidate). */
+  altStand2: () => { key: string; x: number; y: number; z: number; yaw: number } | undefined;
   log: (line: string) => void;
   error: (line: string) => void;
   clock: () => number;
@@ -876,7 +878,7 @@ export type StepBinding = {
  * @see StepBinding
  */
 export function createStepBinding(ctx: StepBindingContext): StepBinding {
-  const { session, navigator, altStand, log, error, clock, deadline, doctrine, options, setStopAttack } = ctx;
+  const { session, navigator, altStand, altStand2, log, error, clock, deadline, doctrine, options, setStopAttack } = ctx;
   const D = doctrine;
   const opts = options;
   const beginReturnFire = (id: string, arg: string, pose: Pose): Running | undefined => {
@@ -944,6 +946,12 @@ export function createStepBinding(ctx: StepBindingContext): StepBinding {
           ? { kind: "standAlt", key: alt.key, x: alt.x, y: alt.y, z: alt.z, yaw: alt.yaw }
           : undefined;
       }
+      case "standAlt2": {
+        const alt2 = altStand2();
+        return alt2 !== undefined && alt2.key === arg
+          ? { kind: "standAlt", key: alt2.key, x: alt2.x, y: alt2.y, z: alt2.z, yaw: alt2.yaw }
+          : undefined;
+      }
       case "ride": {
         const cut = arg.indexOf(":");
         const direction = cut < 0 ? "up" : arg.slice(0, cut);
@@ -990,6 +998,7 @@ export function createStepBinding(ctx: StepBindingContext): StepBinding {
     ["crossPortal", (id, arg, pose) => bind(id, "crossPortal", arg, pose, targetFor("crossPortal", arg))],
     ["standAt", (id, arg, pose) => bind(id, "standAt", arg, pose, targetFor("standAt", arg))],
     ["standAlt", (id, arg, pose) => bind(id, "standAlt", arg, pose, targetFor("standAlt", arg))],
+    ["standAlt2", (id, arg, pose) => bind(id, "standAlt2", arg, pose, targetFor("standAlt2", arg))],
     ["ride", (id, arg, pose) => bind(id, "ride", arg, pose, targetFor("ride", arg))],
     ["rideTo", (id, arg, pose) => bind(id, "rideTo", arg, pose, targetFor("rideTo", arg))],
     ["goToDoor", (id, arg, pose) => bind(id, "goToDoor", arg, pose, targetFor("goToDoor", arg))],

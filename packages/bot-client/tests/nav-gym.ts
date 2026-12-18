@@ -88,6 +88,9 @@ export type BotRow = {
   retries: number;
   replans: number;
   stuck: number;
+  /** R5 363: the stuck events whose logged duration (dt) exceeds 5 s, and the max dt. */
+  stuckOver5s: number;
+  stuckMaxS: number;
   wallContacts: number;
   botBotContacts: number;
   placeChanges: number;
@@ -141,6 +144,8 @@ export type ScenarioResult = {
   retriesPer100m: number | null;
   replans: number;
   stuck: number;
+  stuckOver5s: number;
+  stuckMaxS: number;
   wallContacts: number;
   botBotContacts: number;
   wallContactsPerMin: number;
@@ -637,6 +642,8 @@ type LogCounts = {
   retries: number;
   replans: number;
   stuck: number;
+  stuckOver5s: number;
+  stuckMaxS: number;
   stateResets: number;
   crossingStateResets: number;
   committedReplans: number;
@@ -675,6 +682,8 @@ function logCounts(lines: readonly string[]): LogCounts {
   let retries = 0;
   let replans = 0;
   let stuck = 0;
+  let stuckOver5s = 0;
+  let stuckMaxS = 0;
   let stateResets = 0;
   let crossingStateResets = 0;
   let committedReplans = 0;
@@ -799,13 +808,23 @@ function logCounts(lines: readonly string[]): LogCounts {
     else if (/\brequeue\b/.test(line)) {
       retries += 1;
       alternateTargets += 1;
-    } else if (line.startsWith("stuck:")) stuck += 1;
+    } else if (line.startsWith("stuck:")) {
+      stuck += 1;
+      const dt = /dt=([0-9.]+)s/.exec(line);
+      if (dt) {
+        const dur = Number(dt[1]);
+        if (dur > stuckMaxS) stuckMaxS = dur;
+        if (dur > 5) stuckOver5s += 1;
+      }
+    }
     if (line.startsWith("STAND ") && line.includes(" why=queue-unreachable")) alternateTargets += 1;
   }
   return {
     retries,
     replans,
     stuck,
+    stuckOver5s,
+    stuckMaxS,
     stateResets,
     crossingStateResets,
     committedReplans,
@@ -1094,6 +1113,8 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
         retries: counts.retries,
         replans: counts.replans,
         stuck: counts.stuck,
+        stuckOver5s: counts.stuckOver5s,
+        stuckMaxS: counts.stuckMaxS,
         wallContacts: seat.wallContacts,
         botBotContacts: seat.botBotContacts,
         placeChanges: seat.placeChanges,
@@ -1209,6 +1230,8 @@ export async function runScenario(spec: ScenarioSpec, opts: GymOptions = {}): Pr
       retriesPer100m: totalPath > 0 ? Number(((retries / totalPath) * 100).toFixed(3)) : null,
       replans: rows.reduce((sum, row) => sum + row.replans, 0),
       stuck: rows.reduce((sum, row) => sum + row.stuck, 0),
+      stuckOver5s: rows.reduce((sum, row) => sum + row.stuckOver5s, 0),
+      stuckMaxS: rows.reduce((max, row) => Math.max(max, row.stuckMaxS), 0),
       wallContacts,
       botBotContacts,
       wallContactsPerMin: minutes > 0 ? Number((wallContacts / minutes).toFixed(3)) : 0,
@@ -1298,12 +1321,14 @@ export function fingerprint(result: ScenarioResult): Record<string, unknown> {
     plannerReapproaches: _plannerReapproaches,
     stepClears: _stepClears,
     altStarts: _altStarts,
+    stuckOver5s: _stuckOver5s,
+    stuckMaxS: _stuckMaxS,
     botsDetail,
     ...rest
   } = result;
   return {
     ...rest,
-    botsDetail: botsDetail.map(({ lastLog: _lastLog, ...row }) => row),
+    botsDetail: botsDetail.map(({ lastLog: _lastLog, stuckOver5s: _botStuckOver5s, stuckMaxS: _botStuckMaxS, ...row }) => row),
   };
 }
 
@@ -1320,6 +1345,8 @@ export function resultLine(result: ScenarioResult): string {
     `retries100m=${result.retriesPer100m ?? "-"}`,
     `replans=${result.replans}`,
     `stuck=${result.stuck}`,
+    `stuckOver5s=${result.stuckOver5s}`,
+    `stuckMax=${result.stuckMaxS}`,
     `wall/min=${result.wallContactsPerMin}`,
     `botbot/min=${result.botBotContactsPerMin}`,
     `crossings=${result.crossings}`,
@@ -1631,6 +1658,8 @@ async function main(): Promise<void> {
     botWallPerMin: result.wallContactsPerMin,
     botBotPerMin: result.botBotContactsPerMin,
     stuck: result.stuck,
+    stuckOver5s: result.stuckOver5s,
+    stuckMaxS: result.stuckMaxS,
     replans: result.replans,
     doorThroughput: result.doorThroughputBotPerS,
     stateResets: result.stateResets,

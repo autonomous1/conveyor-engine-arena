@@ -25,7 +25,7 @@
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, WorldState } from "../../../src/shared/bots/goap.js";
-import { buildWorldState, STAND } from "../../../src/shared/bots/state.js";
+import { AT, buildWorldState, STAND } from "../../../src/shared/bots/state.js";
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { INPUT_HZ } from "../../../src/shared/look.js";
 import type { FollowInput, Pose } from "../../../src/shared/nav/follow.js";
@@ -38,6 +38,7 @@ import type { Mission } from "./missions.js";
 import { createNavigator, type NavStand, type Navigator, type NavState } from "./nav/service.js";
 import type { Running, Walk } from "./nav/types.js";
 import { doorGate, pickupTaken, standFree } from "./nav/move.js";
+import { STUCK_TICKS } from "./nav/follow.js";
 import { createStepRuntime, type Step } from "./brain/runtime.js";
 import { createMissionSense, waitForGraph, watchParts, pickupGone, angleDiff, teamCentroid } from "./brain/sense.js";
 import { combatFactsFor, groundMission, satisfies } from "./brain/policy.js";
@@ -75,6 +76,27 @@ export { actionsForGoal, heuristicFor } from "./brain/planner.js";
 export { wallAhead, slideYaw, clampClearEnd, runAttack } from "./brain/steps.js";
 
 const STEP_MS = 1000 / INPUT_HZ;
+
+/** R5 363: the second local stand alternative (a third stand candidate after the primary and the shared standAlt). */
+const ALT_STAND_MIN_M = 0.5;
+const ALT_STAND_MPS = 4;
+const ALT_STAND2_EXTRA_M = 1.0;
+/**
+ * The local second alternative stand action: the same mission STAND effect at the second clear ring point,
+ * costed above the shared standAlt so the planner tries it only after the primary and standAlt are blocked.
+ * @invariant The action id is `standAlt2:<key>`; the pre/eff/usable match the shared standAlt; the target is
+ *            resolved by the brain's `altStand2` (the steps' targetFor).
+ */
+function alternativeStand2Action(stand: Stand, penaltyM: number): Action<BotCtx> {
+  const metres = (s: WorldState, ctx: BotCtx): number => ctx.routeCost(String(s[AT]), stand.place, s);
+  return {
+    id: `standAlt2:${stand.key}`,
+    pre: { [AT]: stand.place },
+    eff: { [STAND]: stand.key },
+    usable: (s, ctx) => s[STAND] !== stand.key && Number.isFinite(metres(s, ctx)),
+    cost: (s, ctx) => (Math.max(ALT_STAND_MIN_M, metres(s, ctx)) + penaltyM + ALT_STAND2_EXTRA_M) / ALT_STAND_MPS,
+  };
+}
 /** A pawn this far above its place's base stands on a raised surface (a crate top). */
 /**
  * Extra walk-grid radius on the attack's point walks (`planPursuit`/`planToPoint`).
@@ -470,6 +492,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   let planAt = 0;
   let tick = 0;
   let stuckCount = 0;
+  let stuckAt = 0;
   /**
    * R3c/R3d — the bounded wait after an exhausted action/target (0 = none) before the planner
    * chooses its different-action response (the alternative stand).
@@ -486,6 +509,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   const blockedActions = new Set<string>();
   /** R3d: the alternative stand target (a clear point beside the mission stand), if one exists. */
   let altStand: { key: string; x: number; y: number; z: number; yaw: number } | undefined;
+  /** R5 363: the second local alternative stand point (the second clear ring point). */
+  let altStand2: { key: string; x: number; y: number; z: number; yaw: number } | undefined;
   let failStreak = 0;
   /** 254: the goal of the last plan; two failed first steps demote it for one plan. */
   let planGoalId: string | undefined;
@@ -571,6 +596,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       if (altPoint !== undefined) {
         altStand = { key: stand.key, ...altPoint };
         log(`ALTSTAND key=${stand.key} at=${altPoint.x.toFixed(2)},${altPoint.z.toFixed(2)}`);
+        // R5 363: a second clear ring point for the corridor's both-stand exhaustion; a local
+        // alternative action (the shared groundActions grounds only the one standAlt).
+        const alt2 = alternativeStandPoint(stand, graph, (x, y, z) =>
+          Math.hypot(x - altPoint.x, z - altPoint.z) >= 0.05 && standFree(session, x, z, y, D.movement.walkClearanceM));
+        if (alt2 !== undefined) {
+          altStand2 = { key: stand.key, ...alt2 };
+          const second = alternativeStand2Action(stand, D.plan.altStandPenaltyM);
+          if (!actions.some((row) => row.id === second.id)) actions.push(second);
+          if (!missionActions.some((row) => row.id === second.id)) missionActions.push(second);
+          log(`ALTSTAND2 key=${stand.key} at=${alt2.x.toFixed(2)},${alt2.z.toFixed(2)}`);
+        }
       } else {
         // The R3d prototype grounds the alternative only when a clear point exists; the shared
         // grounding is point-agnostic, so drop the action in this degenerate case.
@@ -661,6 +697,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     session,
     navigator,
     altStand: () => altStand,
+    altStand2: () => altStand2,
     log,
     error,
     clock,
@@ -984,13 +1021,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       await delay(1_200);
     } else if (result === "stuck") {
       stuckCount += 1;
+      if (stuckCount === 1) stuckAt = clock();
       if (stuckCount >= 2) {
         // R3b: the runtime owns the one-retry budget for failed and stuck alike (the old
         // stuckOutcome signature policy is gone). The first stuck retries; the second
         // exhausts the action/target and returns to the planner (the runtime then refuses it).
+        // R5 363: the stuck event duration (the follower's no-progress window + this run's
+        // debounce/hold) is logged for the gate's >5 s row; the gym parses the dt.
         const outcome = runtime.stuck(exec);
-        if (outcome === "retry") log(`stuck: avoid id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} retry=1`);
-        else log(`stuck: exhausted id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+        const stuckDur = (STUCK_TICKS / INPUT_HZ + (clock() - stuckAt) / 1000 + 1.5).toFixed(2);
+        if (outcome === "retry") log(`stuck: avoid id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} retry=1 dt=${stuckDur}s`);
+        else log(`stuck: exhausted id=${exec.id} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} dt=${stuckDur}s`);
         pending = "stuck";
         plan = undefined;
         exec = undefined;

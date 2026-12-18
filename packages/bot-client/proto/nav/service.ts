@@ -233,6 +233,9 @@ export function createNavigator(state: NavState): Navigator {
         }
       : stand;
     let walked = navCtx.walkPoint(pose, spread, new Set());
+    // R5 363: the cover bind-failure pair — a team-spread vertex beyond a shut door; fall
+    // back to the mission stand point (the spread is unchanged for a single-bot/no-team run).
+    if (!walked && (spread.x !== stand.x || spread.z !== stand.z)) walked = navCtx.walkPoint(pose, stand, new Set());
     if (!walked) return undefined;
     // 223: the walk targets the member's own vertex — never the shared point.
     // 228: the ARRIVAL TEST and the STAND fact must be the same reachable point
