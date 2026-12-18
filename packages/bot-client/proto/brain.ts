@@ -4,7 +4,8 @@
  */
 // ARCHITECTURE: The thin bot entry and mission loop: goal claim, the R3 step runtime/step binding wiring,
 //   the R4 module composition (sense/policy/planner/steps), the team door pin and the crossing guard,
-//   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface.
+//   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface;
+//   the R5-363 local `standAlt2` third stand candidate and the stuck-`dt` duration instrumentation live here.
 // Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world and builds one
 //   mission sense (createMissionSense), the policy/grounding calls (combatFactsFor/groundMission), the planner
 //   (choosePlan) and one step binding (createStepBinding) per run; the R3 `StepRuntime` (brain/runtime.ts)
@@ -21,7 +22,9 @@
 //   the four R4 modules and the R3 runtime; the moved invariants live in the module headers; a finished
 //   crossing is not reversed within 10 s; every plan/replan/safety/deadline decision reads the injected
 //   clock; one brain file travels with each session/run — no process-global doctrine/policy; the module
-//   boundaries are the R4 import graph (policy→sense, planner→policy, steps/runtime→nav/shared).
+//   boundaries are the R4 import graph (policy→sense, planner→policy, steps/runtime→nav/shared); the
+//   R5-363 `standAlt2` action costs the shared penalty plus 1.0 m and the stuck durations are measured
+//   from the first stuck tick (the 2 s follower window + the debounce + the 1.5 s hold).
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, WorldState } from "../../../src/shared/bots/goap.js";
@@ -85,7 +88,8 @@ const ALT_STAND2_EXTRA_M = 1.0;
  * The local second alternative stand action: the same mission STAND effect at the second clear ring point,
  * costed above the shared standAlt so the planner tries it only after the primary and standAlt are blocked.
  * @invariant The action id is `standAlt2:<key>`; the pre/eff/usable match the shared standAlt; the target is
- *            resolved by the brain's `altStand2` (the steps' targetFor).
+ *            resolved by the brain's `altStand2` (the steps' targetFor) (test: r5_stand_alt2_action_and_binder).
+ * @see alternativeStandAction
  */
 function alternativeStand2Action(stand: Stand, penaltyM: number): Action<BotCtx> {
   const metres = (s: WorldState, ctx: BotCtx): number => ctx.routeCost(String(s[AT]), stand.place, s);

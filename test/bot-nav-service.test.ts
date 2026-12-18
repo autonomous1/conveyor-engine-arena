@@ -22,6 +22,10 @@ import {
   standFree,
 } from "../packages/bot-client/src/nav/move.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
+import { loadArena } from "../src/server/world-loader.ts";
+import { placeAt } from "../src/shared/scene-graph.ts";
+import { resolveStand, type Stand } from "../src/shared/nav/stand.ts";
+import type { Walk } from "../packages/bot-client/src/nav/types.ts";
 
 function fakeSession(): { session: BotSession; sent: unknown[]; useCalls: { n: number } } {
   const sent: unknown[] = [];
@@ -118,4 +122,93 @@ test("bot_nav_service_dispatches_the_stand_alt_target", () => {
   const nav = createNavigator(stateOf(session));
   const target: NavTarget = { kind: "standAlt", key: "k", x: 1, y: 0, z: 2, yaw: 0 };
   assert.equal(nav.navigate(target, { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 }), undefined);
+});
+
+// Task 364 — the 363 beginStand fallback: a team-spread vertex that cannot be walked
+// (the cover pair's shut-door vertex) falls back to the mission stand point; the
+// single-bot path is unchanged.
+const loaded = loadArena();
+const r5Graph = loaded.sceneGraph!;
+const r5Doors = loaded.view.doors;
+const r5Stand = resolveStand({ kind: "point", x: 0, y: 0, z: 0 }, r5Graph, r5Doors)!;
+const R5_POSE = { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
+
+function r5Session(teamIds: readonly number[]): BotSession {
+  const claims = new Map<string, { owner: number }>();
+  // The team spread at rank 0 is stand.x + teamSpreadM (1.2 m); block that point and
+  // the whole 1 m snap radius, while leaving the stand point at (0, 0) free.
+  const block = { minX: 0.8, maxX: 2.0, minY: 0, maxY: 2, minZ: -1.5, maxZ: 1.5 };
+  return {
+    spectate: false,
+    close() {},
+    input: { sendInput() {}, use: () => false, fire: () => false, grenade: () => false, resetSeq() {}, callElevator() {} },
+    claims: { acquire() {}, release() {}, claims: () => claims },
+    messages: { say: () => true },
+    world: {
+      aabbs: [...loaded.view.aabbs, block],
+      pawnRadius: loaded.view.pawnRadius,
+      pawnHeight: loaded.view.pawnHeight,
+      self: () => ({ id: 1, x: 0, y: 0, z: 0, yaw: 0 }),
+      others: () => [],
+      cabs: () => [],
+      door: (id: string) => r5Doors.find((item) => item.id === id),
+      doors: () => r5Doors,
+      doorBody: (id: string) => r5Doors.find((item) => item.id === id),
+      pickups: () => [],
+      pickupPlacements: () => [],
+      keys: () => [],
+      weapon: () => "",
+      ammo: () => 0,
+      scope: () => ["scene-graph"],
+      sceneGraph: () => r5Graph,
+      sceneGraphHash: () => "real",
+      regions: () => loaded.regions,
+      placeOf: (pos: { x: number; y: number; z: number }) => {
+        const place = placeAt(r5Graph, pos.x, pos.y, pos.z);
+        return { id: place.id, kind: place.kind };
+      },
+      health: () => ({ hp: 100, dead: false }),
+      healthOf: () => ({ hp: 100, dead: false }),
+      playerIds: () => new Set(teamIds),
+      teamOf: (id: number) => (teamIds.includes(id) ? "a" : undefined),
+      claims: () => claims,
+      claimsSupported: () => false,
+    },
+  } as unknown as BotSession;
+}
+
+function r5State(session: BotSession, resolve?: (walked: Walk) => void): NavState {
+  return {
+    session,
+    doctrine: DEFAULT_DOCTRINE,
+    clock: () => 0,
+    log: () => {},
+    send: () => {},
+    here: () => r5Stand.place,
+    gate: () => "open",
+    cache: createNavCache(),
+    stand: r5Stand,
+    resolvedStand: { key: r5Stand.key, x: r5Stand.x, y: r5Stand.y, z: r5Stand.z, yaw: r5Stand.yaw },
+    standYawSet: true,
+    operatorId: undefined,
+    sticky: undefined,
+    collected: new Set<string>(),
+    resolveStand: resolve ?? (() => {}),
+    worldState: () => ({}),
+  };
+}
+
+test("r5_beginStand_falls_back_to_the_mission_stand", () => {
+  let walked: Walk | undefined;
+  const nav = createNavigator(r5State(r5Session([1, 2]), (walk) => { walked = walk; }));
+  const run = nav.navigate({ kind: "standAt", key: r5Stand.key }, R5_POSE);
+  assert.ok(run, "the spread-vertex walk must fall back to the mission stand");
+  assert.equal(run.id, `standAt:${r5Stand.key}`);
+  assert.ok(walked, "the fallback walk must be resolved");
+});
+
+test("r5_beginStand_single_bot_uses_the_stand", () => {
+  const nav = createNavigator(r5State(r5Session([1])));
+  const run = nav.navigate({ kind: "standAt", key: r5Stand.key }, R5_POSE);
+  assert.ok(run, "the single-bot stand walk must still work");
 });

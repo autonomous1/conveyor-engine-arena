@@ -1,7 +1,7 @@
 /**
  * Task 332 R4 — the steps layer: the action-id -> step adapters and the attack pursuer.
  *
- * The thin step adapters (goTo/crossPortal/standAt/standAlt/ride/rideTo/goToDoor/unlock/
+ * The thin step adapters (goTo/crossPortal/standAt/standAlt/standAlt2/ride/rideTo/goToDoor/unlock/
  * pickup/seekHealth/reload/takeCover/retreat/returnFire) and the R3 attack pursuit/retreat
  * state machine. Movement goes through Navigate; the module does not choose stands, doors
  * or routes.
@@ -17,8 +17,8 @@
 //   planPursuit/planToPoint -> createFollower.
 // Invariants: each plan-step kind has one binder (test: plan_step_map_covers_every_kind);
 //   a step's kind/arg are set by its binder, never re-parsed from the id; the step adapters
-//   choose no stand/door/route (the shared standAlt target is the only alternative action);
-//   no Math.random/Date.now additions (the brain's clock is passed in).
+//   choose no stand/door/route (the shared standAlt and the R5-363 local standAlt2 are the
+//   only alternative actions); no Math.random/Date.now additions (the brain's clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
 import { DEFAULT_DOCTRINE, type BrainDoctrine } from "../brain-json.js";
@@ -875,6 +875,8 @@ export type StepBinding = {
  * R4 — build the run's step binding (the STEP_BINDERS map, the action-id parser and the binders).
  * @invariant Each plan-step kind has one binder and the step adapters choose no stand/door/route
  *            (test: plan_step_map_covers_every_kind).
+ * @invariant The local second alternative binder maps `standAlt2:<key>` to the bot's `standAlt`
+ *            nav target at the `altStand2` point (test: r5_stand_alt2_action_and_binder).
  * @see StepBinding
  */
 export function createStepBinding(ctx: StepBindingContext): StepBinding {

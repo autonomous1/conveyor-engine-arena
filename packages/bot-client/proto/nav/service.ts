@@ -3,7 +3,8 @@
 //   and the shared-safety adoption; the 348 315/322 target-machine removal, the 344 fallback deletion and the
 //   345 beginUnlock named-side caller stay; the 327 token and the 336 arrival remain; the R3d
 //   `standAlt` target is the bot nav target for the shared alternative stand action (a clear
-//   point beside the resolved stand).
+//   point beside the resolved stand); the R5-363 `beginStand` spread→stand fallback (the cover
+//   pair's shut-door vertex) stays.
 // Wiring: the brain builds one NavState (the low-level state plus the goal/door/sticky/collected accessors) and
 //   createNavigator(state); `createLowLevelNav` creates the per-run `VelocityBook` and passes it to the walker;
 //   the target machines' `followFor` uses the R2d follower; the two `makeFollow` sites read `doctrine.nav.*`;
@@ -15,7 +16,9 @@
 // Invariants: the R2d functional R2 exit rows (2-bot 2/2/0.714, 8-bot door 6/8/0.34, 8-bot cover 6/8, 16-bot
 //   30 s 16/16/25 s 15/16) are the R2 baseline; the R1/R2 target union/typed/one retry/327/336/344/345 stay;
 //   the 348 315/322 removal; the 344 fallback deletion and the 345 caller; the R3d alternative stand
-//   target is the shared-action stand candidate (not a planner/seam retry); no new planner/fallback/tunable
+//   target is the shared-action stand candidate (not a planner/seam retry); the R5-363 spread→stand
+//   fallback fires only when the team-spread walk fails (the single-bot/spread walk is unchanged;
+//   test: r5_beginStand_falls_back_to_the_mission_stand); no new planner/fallback/tunable
 //   beyond the `doctrine.nav` schema keys; no service -> brain runtime import.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
@@ -211,6 +214,11 @@ export function createNavigator(state: NavState): Navigator {
     };
   };
 
+  /**
+   * R5 363: the team-spread vertex that cannot be walked falls back to the mission stand point
+   * (the cover pair's shut-door vertex); the single-bot/spread walk is unchanged.
+   * @invariant A failed spread walk falls back to the mission stand (test: r5_beginStand_falls_back_to_the_mission_stand).
+   */
   const beginStand = (key: string, pose: Pose): Running | undefined => {
     const stand = state.stand;
     if (!stand || stand.key !== key) return undefined;

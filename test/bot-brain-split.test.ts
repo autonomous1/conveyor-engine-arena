@@ -135,3 +135,27 @@ test("brain_split_keeps_the_r3_runtime_and_shared_half", () => {
   assert.match(brainJson, /altStandPenaltyM/);
   assert.match(read("src/shared/bots/actions.ts"), /alternativeStandAction\(stand, altStandPenaltyM\)/);
 });
+
+// Task 364 — the 363 final-readiness POC's local second alternative and the stuck dt.
+test("r5_stand_alt2_action_and_binder", () => {
+  const brain = read(BRAIN);
+  const steps = read(`${DIR}/steps.ts`);
+  assert.match(brain, /function alternativeStand2Action\(stand: Stand, penaltyM: number\)/);
+  assert.match(brain, /id: `standAlt2:\$\{stand\.key\}`/);
+  assert.match(brain, /const ALT_STAND2_EXTRA_M = 1\.0;/);
+  assert.match(brain, /ALTSTAND2 key=\$\{stand\.key\}/);
+  assert.match(brain, /altStand2: \(\) => altStand2,/);
+  assert.match(steps, /altStand2: \(\) => \{ key: string; x: number; y: number; z: number; yaw: number \} \| undefined;/);
+  assert.match(steps, /case "standAlt2":/);
+  assert.match(steps, /\["standAlt2", \(id, arg, pose\) => bind\(id, "standAlt2", arg, pose, targetFor\("standAlt2", arg\)\)\]/);
+});
+
+test("r5_stuck_lines_carry_the_duration", () => {
+  const brain = read(BRAIN);
+  assert.match(brain, /import \{ STUCK_TICKS \} from "\.\/nav\/follow\.js"/);
+  assert.match(brain, /let stuckAt = 0;/);
+  assert.match(brain, /if \(stuckCount === 1\) stuckAt = clock\(\);/);
+  assert.match(brain, /const stuckDur = \(STUCK_TICKS \/ INPUT_HZ \+ \(clock\(\) - stuckAt\) \/ 1000 \+ 1\.5\)\.toFixed\(2\);/);
+  assert.match(brain, /stuck: avoid .*dt=\$\{stuckDur\}s/);
+  assert.match(brain, /stuck: exhausted .*dt=\$\{stuckDur\}s/);
+});
