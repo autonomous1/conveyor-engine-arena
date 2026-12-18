@@ -136,18 +136,18 @@ test("brain_split_keeps_the_r3_runtime_and_shared_half", () => {
   assert.match(read("src/shared/bots/actions.ts"), /alternativeStandAction\(stand, altStandPenaltyM\)/);
 });
 
-// Task 364 — the 363 final-readiness POC's local second alternative and the stuck dt.
-test("r5_stand_alt2_action_and_binder", () => {
+// Task 368 — the 367 `standAlt2` revert: the third stand candidate is gone from
+// the entry and the step binding (the shared standAlt stays).
+test("r5_stand_alt2_is_reverted", () => {
   const brain = read(BRAIN);
   const steps = read(`${DIR}/steps.ts`);
-  assert.match(brain, /function alternativeStand2Action\(stand: Stand, penaltyM: number\)/);
-  assert.match(brain, /id: `standAlt2:\$\{stand\.key\}`/);
-  assert.match(brain, /const ALT_STAND2_EXTRA_M = 1\.0;/);
-  assert.match(brain, /ALTSTAND2 key=\$\{stand\.key\}/);
-  assert.match(brain, /altStand2: \(\) => altStand2,/);
-  assert.match(steps, /altStand2: \(\) => \{ key: string; x: number; y: number; z: number; yaw: number \} \| undefined;/);
-  assert.match(steps, /case "standAlt2":/);
-  assert.match(steps, /\["standAlt2", \(id, arg, pose\) => bind\(id, "standAlt2", arg, pose, targetFor\("standAlt2", arg\)\)\]/);
+  for (const [name, text] of [["brain.ts", brain], ["steps.ts", steps]] as const) {
+    assert.doesNotMatch(
+      text,
+      /standAlt2|alternativeStand2Action|ALTSTAND2|altStand2|ALT_STAND_MIN_M|ALT_STAND_MPS|ALT_STAND2_EXTRA_M/,
+      name,
+    );
+  }
 });
 
 test("r5_stuck_lines_carry_the_duration", () => {

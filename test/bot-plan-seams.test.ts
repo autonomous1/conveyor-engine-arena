@@ -19,7 +19,7 @@ test("plan_step_map_covers_every_kind", () => {
   const block = /const STEP_BINDERS = new Map<string, StepBinder>\(\[([\s\S]*?)\]\);/.exec(STEPS);
   assert.ok(block, "STEP_BINDERS is missing");
   const kinds = [...block[1]!.matchAll(/\["([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(kinds, ["goTo", "crossPortal", "standAt", "standAlt", "standAlt2", "ride", "rideTo", "goToDoor", "unlock", "pickup", "seekHealth", "reload", "takeCover", "retreat", "returnFire"]);
+  assert.deepEqual(kinds, ["goTo", "crossPortal", "standAt", "standAlt", "ride", "rideTo", "goToDoor", "unlock", "pickup", "seekHealth", "reload", "takeCover", "retreat", "returnFire"]);
   // The wrapper is one parse + one optional lookup: an unknown kind returns undefined.
   assert.match(STEPS, /STEP_BINDERS\.get\(kind\)\?\.\(id, arg, pose\)/, "begin does not use the typed map");
   assert.ok(!/if \(kind === "/.test(STEPS), "the begin if-chain is still present");
