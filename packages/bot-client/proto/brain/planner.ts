@@ -12,10 +12,12 @@
 //   planner calls the policy's combatGoalsFor/combatActionsFor/chooseCombatGoal and the shared
 //   estimateSeconds; the brain wires the 246 crossing guard/team pin around the returned plan.
 // Order: budget -> ladder/actions -> per-goal planOpts -> chooseCombatGoal -> the safety cold retry
-//   -> the crossing-guard re-plan (replanWithout).
+//   (one hoisted cold deadline) -> the crossing-guard re-plan (replanWithout: a fresh guard deadline
+//   at its call time and the three filtered sets).
 // Invariants: no nav/door/route selection here (the 246 guard is the brain's wiring); the plan
-//   deadline never exceeds the mission deadline; no Date.now/Math.random; the plan cache stays in
-//   the brain's mission loop.
+//   deadline never exceeds the mission deadline; the safety cold retry shares one deadline across its
+//   goals; each action set (union/mission/combat) is filtered from itself; no Date.now/Math.random;
+//   the plan cache stays in the brain's mission loop.
 import type { BrainOptions } from "../brain.js";
 import type { BotCtx } from "../../../../src/shared/bots/actions.js";
 import { estimateSeconds } from "../../../../src/shared/bots/actions.js";
@@ -104,6 +106,12 @@ export type PlanChoice = {
  * R4 — choose the mission plan (the ladder, the budget, the per-goal heuristic, the cold retry).
  * @invariant The plan cache and the team door pin/crossing guard stay in the brain entry; the planner
  *            only chooses the plan (test: brain_split_keeps_the_loop_and_the_team_pin_in_the_brain).
+ * @invariant The crossing-guard re-plan computes its own deadline at its call time
+ *            (test: r5_370_guard_gets_a_fresh_deadline).
+ * @invariant The safety cold retry shares one hoisted deadline across its goals
+ *            (test: r5_370_cold_retry_uses_one_deadline).
+ * @invariant The guard's mission and combat sets are filtered from their own sets
+ *            (test: r5_370_replan_filters_the_three_sets).
  * @see PlanChoice
  */
 export function choosePlan(req: PlanRequest): PlanChoice {

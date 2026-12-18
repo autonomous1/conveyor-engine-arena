@@ -24,8 +24,8 @@ packages/bot-client/src/ (15 files, 7083 lines)
   socket.ts 21L 2x
   team-json.ts 199L 8x — The team JSON: a team's identity, friends/foes/objective, and its per-seat members (the arena model and the brain each seat connects with).
   world.ts 559L 10x — Arena world model for a connected bot.
-packages/bot-client/src/brain/ (5 files, 1877 lines)
-  planner.ts 151L 5x — Task 332 R4 — the planner layer: plan choice, budgets, the per-goal heuristic and the cold retry.
+packages/bot-client/src/brain/ (5 files, 1894 lines)
+  planner.ts 168L 5x — Task 332 R4 — the planner layer: plan choice, budgets, the per-goal heuristic and the cold retry.
   policy.ts 256L 9x — Task 332 R4 — the policy layer: the mission's policy -> GOAP adapter.
   runtime.ts 222L 8x — Task 331 R3 — the typed step runtime.
   sense.ts 237L 12x — Task 332 R4 — the sense layer.
@@ -601,21 +601,25 @@ used by: packages/bot-client/src/connection.ts
 - `readPose` fn (local) :534 `(entity: unknown, view: unknown): PawnPose | undefined`
   calls: `entityId`, `yawFromQuat`
 
-### packages/bot-client/src/brain/planner.ts (151)
+### packages/bot-client/src/brain/planner.ts (168)
 Task 332 R4 — the planner layer: plan choice, budgets, the per-goal heuristic and the cold retry.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/brain/policy.ts, packages/bot-client/src/connection.ts, src/shared/bots/actions.ts, src/shared/bots/goap.ts, src/shared/nav/stand.ts
 used by: packages/bot-client/src/brain.ts
-- `actionsForGoal` fn :37 `(goal: Goal, actions: readonly Action<BotCtx>[], combat: readonly Action<BotCtx>[], missionActions: readonly Action<BotCtx>[] = actions, missionId: string = go…` — The per-goal action set: a `threatDown` goal plans with the combat set alone; the mission goal uses its own grounding; any other goal uses …
+- `actionsForGoal` fn :41 `(goal: Goal, actions: readonly Action<BotCtx>[], combat: readonly Action<BotCtx>[], missionActions: readonly Action<BotCtx>[] = actions, missionId: string = go…` — The per-goal action set: a `threatDown` goal plans with the combat set alone; the mission goal uses its own grounding; any other goal uses …
   `@post` A combat goal gets `combat`; the mission goal gets `missionActions`; any other goal gets `actions` (the defaults keep the pure-test call small).
+  `@post` `missionId` defaults to the goal's own id (the pure-test call); the brain passes the mission goal's id, so a non-mission goal asking for that id still gets the union.
   `@why` A mission goal must not inherit the ladder union's extra places (the e1 exit) or leave the shared route through a combat action (254).
-- `heuristicFor` fn :58 `(goal: Goal, estimate: (s: WorldState) => number, combat: readonly Action<BotCtx>[], ctx: BotCtx): (s: WorldState) => number` — The per-goal plan heuristic: a `threatDown` goal keeps the combat floor; any other goal uses the shared estimate alone.
+- `heuristicFor` fn :62 `(goal: Goal, estimate: (s: WorldState) => number, combat: readonly Action<BotCtx>[], ctx: BotCtx): (s: WorldState) => number` — The per-goal plan heuristic: a `threatDown` goal keeps the combat floor; any other goal uses the shared estimate alone.
   `@post` A non-combat goal gets `estimate` unchanged; a combat goal gets `max(estimate, combatHeuristic(goal, combat, ctx))`.
   `@why` The ladder applied the max and the combined action set to every goal; for a mission goal that pair is inadmissible and returned the 6-step e1 route instead of the shared 5-step (254).
   calls: `combatHeuristic`
-- `PlanRequest` type :70 `= { session: BotSession; state: WorldState; goal: Goal; target: number | undefined; enemies: ReadonlySet<number> | undefined; policy: BrainPolicy | undefined; …` — The inputs one plan choice reads; the brain's mission loop owns the plan cache/replan reason.
-- `PlanChoice` type :94 `= { plan: Plan | undefined; attemptedGoal: string | undefined; replanWithout: (first: string) => Plan | undefined; }` — The planner's result: the chosen plan, the attempted goal and the 246 crossing-guard re-plan closure.
-- `choosePlan` fn :107 `(req: PlanRequest): PlanChoice` — R4 — choose the mission plan (the ladder, the budget, the per-goal heuristic, the cold retry).
+- `PlanRequest` type :74 `= { session: BotSession; state: WorldState; goal: Goal; target: number | undefined; enemies: ReadonlySet<number> | undefined; policy: BrainPolicy | undefined; …` — The inputs one plan choice reads; the brain's mission loop owns the plan cache/replan reason.
+- `PlanChoice` type :98 `= { plan: Plan | undefined; attemptedGoal: string | undefined; replanWithout: (first: string) => Plan | undefined; }` — The planner's result: the chosen plan, the attempted goal and the 246 crossing-guard re-plan closure.
+- `choosePlan` fn :117 `(req: PlanRequest): PlanChoice` — R4 — choose the mission plan (the ladder, the budget, the per-goal heuristic, the cold retry).
   `@invariant` The plan cache and the team door pin/crossing guard stay in the brain entry; the planner only chooses the plan (test: brain_split_keeps_the_loop_and_the_team_pin_in_the_brain).
+  `@invariant` The crossing-guard re-plan computes its own deadline at its call time (test: r5_370_guard_gets_a_fresh_deadline).
+  `@invariant` The safety cold retry shares one hoisted deadline across its goals (test: r5_370_cold_retry_uses_one_deadline).
+  `@invariant` The guard's mission and combat sets are filtered from their own sets (test: r5_370_replan_filters_the_three_sets).
   `@see`
   calls: `actionsForGoal`, `chooseCombatGoal`, `combatActionsFor`, `combatGoalsFor`, `estimateSeconds`, `heuristicFor`
 
@@ -4288,7 +4292,7 @@ used by: src/util/bake-map-page.ts
 `ACK_COALESCE_MS` packages/bot-client/src/connection.ts:44 const
 `ACT_S` src/shared/bots/actions.ts:38 const
 `Action` src/shared/bots/goap.ts:9 type
-`actionsForGoal` packages/bot-client/src/brain/planner.ts:37 fn
+`actionsForGoal` packages/bot-client/src/brain/planner.ts:41 fn
 `addInstances` src/util/bake-scene.ts:199 fn
 `admitFire` src/shared/hitscan.ts:183 fn
 `admitGrenade` src/shared/grenade.ts:152 fn
@@ -4580,7 +4584,7 @@ used by: src/util/bake-map-page.ts
 `CHEST` src/shared/bots/cover.ts:53 const
 `chooseCombatGoal` packages/bot-client/src/brain/policy.ts:105 fn
 `chooseGoal` src/shared/bots/goap.ts:114 fn
-`choosePlan` packages/bot-client/src/brain/planner.ts:107 fn
+`choosePlan` packages/bot-client/src/brain/planner.ts:117 fn
 `choosePortal` src/shared/nav/route.ts:365 fn
 `chooseWanderGoal` src/server/game.ts:475 fn
 `chromeBin` src/util/bake-map.ts:309 fn
@@ -5179,7 +5183,7 @@ used by: src/util/bake-map-page.ts
 `helloFrame` packages/bot-client/src/connection.ts:405 fn
 `helloModel` src/shared/model-choice.ts:8 fn
 `HELP` packages/bot-client/src/cli.ts:16 const
-`heuristicFor` packages/bot-client/src/brain/planner.ts:58 fn
+`heuristicFor` packages/bot-client/src/brain/planner.ts:62 fn
 `HIDDEN` src/client/placements.ts:6 const
 `HIT_DAMAGE` src/shared/health.ts:19 const
 `HIT_EPS` src/shared/hitscan.ts:43 const
@@ -5794,7 +5798,7 @@ used by: src/util/bake-map-page.ts
 `Planar` src/shared/movements.ts:131 type
 `PlanarStep` src/shared/movements.ts:522 type
 `PlanarVelocity` packages/bot-client/src/nav/velocity.ts:15 type
-`PlanChoice` packages/bot-client/src/brain/planner.ts:94 type
+`PlanChoice` packages/bot-client/src/brain/planner.ts:98 type
 `planClaimed` src/server/game.ts:494 fn
 `planDagPath` src/shared/nav/path.ts:147 fn
 `planEscapeGoal` src/server/game.ts:514 fn
@@ -5804,7 +5808,7 @@ used by: src/util/bake-map-page.ts
 `PlanOptions` src/shared/bots/goap.ts:38 type
 `planPath` src/shared/nav/path.ts:30 fn
 `planPursuit` packages/bot-client/src/brain/steps.ts:252 fn
-`PlanRequest` packages/bot-client/src/brain/planner.ts:70 type
+`PlanRequest` packages/bot-client/src/brain/planner.ts:74 type
 `planRoute` src/shared/nav/route.ts:172 fn
 `planToPoint` packages/bot-client/src/brain/steps.ts:281 fn
 `planWanderTarget` src/server/game.ts:567 fn
