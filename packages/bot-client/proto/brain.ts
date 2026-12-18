@@ -2,80 +2,33 @@
  * 20 Hz executor. A GOAP plan becomes a route, a grid path, and world-space inputs.
  * Node-free: the same loop can run in the browser. The CLI owns sockets and argv.
  */
-// ARCHITECTURE: The bot executor: goal claim, GOAP plan, route, walk, use, ride, pickup, and attack state machine; a team order pins one exit door and the pursuit/point walks are clearance-clamped.
-// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world; an advisory (team) order also reads world.teamOf/playerIds to choose one door; `navState` is the per-run `NavState` (the low-level state plus the stand/resolvedStand/sticky/collected accessors, the `resolveStand`/`worldState` callbacks and the typed plan), `createNavigator(navState)` is the movement API, the `STEP_BINDERS` map the plan step to `NavTarget` and call `navigator.navigate`, and the `onGoal`/`onAbort` hooks release the crossing token; the R3/R3b `StepRuntime` (`brain/runtime.ts`) resolves each plan step (one instance per action/target across replans, the committed-crossing suppression/guard, the target-change cancellation and the shared failed/stuck one retry), and the R3d planner response waits a bounded cooldown after an exhausted action/target, blocks that action for the run and lets the planner choose a different action (the alternative stand, grounded by the shared `src/shared` action/point); the `returnFire` binder and the attack stay; the 344 host-claim/rank-chain/fallback branches are deleted; the 351 R2 follower/velocity book run behind the service (one book per run) and read the `doctrine.nav` tunables; the 348 315/322 target-machine avoidance is removed.
-// Order: a step result is handled before a new plan — failed and stuck share the runtime's one
-//   retry (the second result returns to the planner); an exhausted resolve waits the bounded
-//   cooldown, blocks the action/target for the run and lets the planner choose a different action
-//   (the alternative stand); then the committed-crossing suppression holds the four protected
-//   triggers while a committed crossing is active, and the mission's watch replans on a
-//   door/pickup change, the 1 Hz threat watch, or the 5 s safety, and only safety/threat take the
-//   warm budget. The replan does not recreate an unchanged step; the runtime resolves
-//   keep/cancel/create (an exhausted entry persists for the run).
-// Invariants: A pursue plan is rebuilt on `doctrine.pursuit.driftM` target drift or `replanMs`; the straight line is the fallback;
-//   the retreat plans one cover/away point, replans only on stuck/a cover LOS failure, and holds when no
-//   point plans; the stand fact and the stand walk measure one plan-resolved goal, y included;
-//   every plan-step kind has one binder in STEP_BINDERS, and a step's kind/arg are set by its
-//   binder, never re-parsed from the id; a `safety` plan gets `doctrine.plan.planBudgetMs`, a missed warm
-//   attempt retries once at `coldPlanBudgetMs`, and a `threat` plan gets
-//   `threatPlanBudgetMs`; the combat ladder plans through
-//   combatGoals/chooseCombatGoal with the combat actions (test: combat_ladder_matrices);
-//   a non-combat mission goal plans with the shared `actions` and
-//   `estimateSeconds` alone; only a `threatDown`/combat goal uses the combat
-//   action set and `max(estimate, combatHeuristic)`; a goal whose first step the binder could
-//   not create twice is demoted for the next plan, while an exhausted action/target (the shared
-//   one retry spent) waits the bounded cooldown, is blocked for the run and lets the planner
-//   choose a different action/target (the alternative stand; the same id is never re-created and
-//   the goal is not demoted to `no plan`);
-//   a failed or stuck step gets one retry on the shared runtime budget and the second result
-//   returns to the planner (the runtime refuses an exhausted action/target until the plan
-//   chooses another); a finished crossing is
-//   not reversed within 10 s; the direct-steering attack paths slide along a wall (cornered →
-//   straight → hold); every non-moving attack branch sends a zero wish (the
-//   host holds the last input frame); the pursuit/retreat goal is clamped to its
-//   last clear point (the first point is always kept); a team order exits one
-//   door (the pinned `teamDoorId`, matched to its hall); the forced march step
-//   is built from the same pin in the same invocation (door + the pawn's own
-//   place, far side = the plan's destination; no far-side door → no step); a
-//   plain walk watchdogs 10 s; the walk leg grid is
-//   0.1 on a door route and 0.25 otherwise;
-//   the crossing guard arms on the far-side place change; the runtime keeps a same
-//   action/target instance across a safety/threat/door/pickup replan, and while a committed
-//   crossing is active the runtime suppresses those four triggers before the planner (the
-//   old 213/220/221/259 guards do not return); a non-protected/target change cancels the
-//   step and releases the token; a door thread enters within 1.5 m
-//   of the wall plane and exits 0.25 m past it with a 0.4 m centerline
-//   lookahead, a 0.27 scale and no side probes/slide/avoid; a 20-tick stall
-//   backs off 0.5 m and re-threads at most 3 times; the passage half-width is
-//   the exact wall gap minus the 5 mm inset; a blocked start cell is de-wedged
-//   to the nearest free cell before the follower resumes;
-//   the walk legs are built at `WALK_GRID_CELL` (0.25 m) with point passages
-//   for open door strips; the door/point approach stays at `APPROACH_GRID_CELL`
-//   (0.1 m) so a 0.147 m strip has a free cell centre; the route/leg grids stay
-//   0.25 m (the portal crosses the door);
-//   the walk clearance, the probes, the claim TTLs and the
-//   waits are read from the resolved doctrine (`D.<group>.<key>`), never as a
-//   local literal (the R3c/R3d wait and alternative-stand penalty read
-//   `doctrine.plan.exhaustedWaitMs` and `doctrine.plan.altStandPenaltyM`);
-//   every plan/replan/safety/deadline decision reads the injected
-//   clock (`opts.now`, default `Date.now`) and the seven wall-clock sites stay
-//   wall-clock (the claim deadlines, `waitForGraph`, the grid trace, `sleepRest`);
-//   the attack's no-fire set is the self and the operator — a friend is kept out by
-//   the enemies set/corridor, not this backstop (test: the_305_no_fire_set_is_the_self_and_the_operator);
-//   a pursue that slides 6 s under 0.5 net/path aborts as no-progress
-//   (test: pursuitStalled_fires_on_a_corner_slide); a door-set id resolves to its
-//   leaf when the base has no body;
-//   the R2 follower's ORCA/shared safety and the per-run velocity book run behind the two makeFollow sites and
-//   read `doctrine.nav.*`; the R2d functional rows are the R2 baseline while the R1 rows remain the R1
-//   baseline; the R1 target union/typed/one retry/327/336 and the 344/345 contract stay;
-//   one brain file travels with each session/run — no process-global doctrine/policy.
+// ARCHITECTURE: The thin bot entry and mission loop: goal claim, the R3 step runtime/step binding wiring,
+//   the R4 module composition (sense/policy/planner/steps), the team door pin and the crossing guard,
+//   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface.
+// Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world and builds one
+//   mission sense (createMissionSense), the policy/grounding calls (combatFactsFor/groundMission), the planner
+//   (choosePlan) and one step binding (createStepBinding) per run; the R3 `StepRuntime` (brain/runtime.ts)
+//   resolves each plan step; the nav seam owns movement; the R4 modules own the observations (sense.ts),
+//   the policy adapter/grounding (policy.ts), the plan choice (planner.ts) and the step adapters/attack
+//   (steps.ts); the 359 shared stand-action half is used through the shared wiring.
+// Order: a step result is handled before a new plan — failed and stuck share the runtime's one retry; an
+//   exhausted resolve waits the bounded cooldown and blocks the action/target for the run; the
+//   committed-crossing suppression holds the four protected triggers before the planner; the mission's
+//   watch replans on a door/pickup change, the 1 Hz threat watch or the 5 s safety, and only safety/threat
+//   take the warm budget; the plan cache and the replan reasons stay in this loop.
+// Invariants: the 56-name public export surface through brain.js is preserved; the plan cache and the
+//   team door pin/crossing guard stay in this entry (the planner/steps do not own them); the entry imports
+//   the four R4 modules and the R3 runtime; the moved invariants live in the module headers; a finished
+//   crossing is not reversed within 10 s; every plan/replan/safety/deadline decision reads the injected
+//   clock; one brain file travels with each session/run — no process-global doctrine/policy; the module
+//   boundaries are the R4 import graph (policy→sense, planner→policy, steps/runtime→nav/shared).
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, WorldState } from "../../../src/shared/bots/goap.js";
 import { buildWorldState, STAND } from "../../../src/shared/bots/state.js";
 import { reach, standAt, type StandGoal } from "../../../src/shared/bots/goals.js";
 import { INPUT_HZ } from "../../../src/shared/look.js";
-import type { FollowInput } from "../../../src/shared/nav/follow.js";
+import type { FollowInput, Pose } from "../../../src/shared/nav/follow.js";
 import { createNavCache } from "../../../src/shared/nav/legs.js";
 import { alternativeStandPoint, resolveStand, type DoorView, type Stand } from "../../../src/shared/nav/stand.js";
 import { planRoute, type Gate } from "../../../src/shared/nav/route.js";

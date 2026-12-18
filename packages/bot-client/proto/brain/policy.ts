@@ -145,6 +145,7 @@ export function combatHeuristic(
   };
 }
 
+/** Whether the world state satisfies every wanted fact in `want`. */
 export function satisfies(state: WorldState, want: WorldState): boolean {
   for (const key in want) if ((state[key] ?? false) !== want[key]) return false;
   return true;
@@ -167,6 +168,7 @@ export type GroundMissionInput = {
  * @post The union (the mission, the ladder wants and the health crates) and the mission's own
  *       set, both with the shared primary standAt and the shared alternative standAlt; the
  *       holding pickup, the unlocked-door actions and the ammo-pickup drop are applied.
+ * @see groundActions
  */
 export function groundMission(input: GroundMissionInput): { actions: Action<BotCtx>[]; missionActions: Action<BotCtx>[]; doorAdded: number } {
   const { session, graph, goal, placements, stand, doctrine: D, log } = input;

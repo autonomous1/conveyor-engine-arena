@@ -83,10 +83,12 @@ export function watchParts(
 }
 
 
+/** Whether the world no longer lists the pickup id (a taken pickup). */
 export function pickupGone(session: BotSession, id: string): boolean {
   return !session.world.pickups().includes(id);
 }
 
+/** The world's AABBs in the floor-box shape the movement predictor reads. */
 export function floorBoxes(session: BotSession): FloorBox[] {
   return session.world.aabbs.map((box) => ({
     minX: box.minX,
@@ -103,6 +105,7 @@ export function floorBoxes(session: BotSession): FloorBox[] {
 
 
 
+/** The outside place's 0.5 m grid, cached with the door/cab state (kept for the cleanup follow-up). */
 export function outsideGridFor(
   session: BotSession,
   graph: SceneGraph,
@@ -142,6 +145,7 @@ export function outsideGridFor(
 
 
 
+/** The signed angular difference a − b, wrapped to (−π, π]. */
 export function angleDiff(a: number, b: number): number {
   let diff = a - b;
   while (diff > Math.PI) diff -= Math.PI * 2;
@@ -155,6 +159,7 @@ export type MissionSense = {
   snapshot: (moving: boolean) => WorldSnapshot;
   poseNow: (lastCmd: FollowInput | undefined) => Pose | undefined;
 };
+/** The run-owned inputs of the mission sense: the session, the brain's sticky/collected state and the prediction options. */
 export type MissionSenseContext = {
   session: BotSession;
   sticky: () => string | undefined;
@@ -162,7 +167,12 @@ export type MissionSenseContext = {
   predictOwned: boolean;
   predict: BrainDoctrine["predict"];
 };
-/** R4 — the mission's snapshot/here observations; the sticky/collected state belongs to the brain run. */
+/**
+ * R4 — the mission's snapshot/here observations; the sticky/collected state belongs to the brain run.
+ * @invariant The sense imports no policy/planner/steps module and reads only the session and its
+ *            injected options (test: brain_split_import_graph).
+ * @see MissionSense
+ */
 export function createMissionSense(ctx: MissionSenseContext): MissionSense {
   const { session, sticky, collected, predictOwned, predict } = ctx;
   const predictor = createMotionPredictor(predictOwned, predict);

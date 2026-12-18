@@ -7,6 +7,7 @@ import { actionsForGoal, heuristicFor } from "../packages/bot-client/src/brain.t
 import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 
 const BRAIN = readFileSync(new URL("../packages/bot-client/src/brain.ts", import.meta.url), "utf8");
+const STEPS = readFileSync(new URL("../packages/bot-client/src/brain/steps.ts", import.meta.url), "utf8");
 
 const SHARED: Action<BotCtx>[] = [{ id: "goTo:b", pre: {}, eff: { at: "b" }, cost: 1 }];
 const COMBAT: Action<BotCtx>[] = [{ id: "fire", pre: {}, eff: { threatDown: true }, cost: 2 }];
@@ -15,13 +16,13 @@ const MISSION: Goal = { id: "reach:b", want: { at: "b" }, priority: () => 3 };
 const ASSAULT: Goal = { id: "attack", want: { threatDown: true }, priority: () => 3 };
 
 test("plan_step_map_covers_every_kind", () => {
-  const block = /const STEP_BINDERS = new Map<string, StepBinder>\(\[([\s\S]*?)\]\);/.exec(BRAIN);
+  const block = /const STEP_BINDERS = new Map<string, StepBinder>\(\[([\s\S]*?)\]\);/.exec(STEPS);
   assert.ok(block, "STEP_BINDERS is missing");
   const kinds = [...block[1]!.matchAll(/\["([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(kinds, ["goTo", "crossPortal", "standAt", "standAlt", "ride", "rideTo", "goToDoor", "unlock", "pickup", "seekHealth", "reload", "takeCover", "retreat", "returnFire"]);
   // The wrapper is one parse + one optional lookup: an unknown kind returns undefined.
-  assert.match(BRAIN, /STEP_BINDERS\.get\(kind\)\?\.\(id, arg, pose\)/, "begin does not use the typed map");
-  assert.ok(!/if \(kind === "/.test(BRAIN), "the begin if-chain is still present");
+  assert.match(STEPS, /STEP_BINDERS\.get\(kind\)\?\.\(id, arg, pose\)/, "begin does not use the typed map");
+  assert.ok(!/if \(kind === "/.test(STEPS), "the begin if-chain is still present");
   assert.match(BRAIN, /exec\.kind === "pickup"/, "the pickup read is not kind-based");
   assert.match(BRAIN, /exec\.kind === "seekHealth"/, "the seekHealth kind is not read");
   assert.match(BRAIN, /exec\.kind === "reload"/, "the reload kind is not read");

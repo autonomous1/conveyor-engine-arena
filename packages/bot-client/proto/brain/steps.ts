@@ -144,6 +144,7 @@ export function playerOnSegment(
   return Math.hypot(x - player.x, z - player.z) <= radius + 0.05;
 }
 
+/** The closed doors' world AABBs (the attack's wall/probe geometry). */
 export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
   const boxes = [];
   for (const door of session.world.doors()) {
@@ -830,13 +831,23 @@ function pushPoint(out: Triple[], point: Triple): void {
   out.push([point[0], point[1], point[2]]);
 }
 
+/** Sleep for the given milliseconds (the mission loop's wall-clock rest). */
 export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The signed angular difference a − b, wrapped to (−π, π]; the steps layer keeps its own copy of the sense helper. */
+function angleDiff(a: number, b: number): number {
+  let diff = a - b;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
 }
 
 /** One plan-step kind to its binder. `arg` is everything after the first `:`. */
 export type StepBinder = (id: string, arg: string, pose: Pose) => Running | undefined;
 
+/** The run's step-binding inputs: the session, the navigator, the alternative stand, the log/clock/doctrine and the attack-stop setter. */
 export type StepBindingContext = {
   session: BotSession;
   navigator: Navigator;
@@ -850,6 +861,7 @@ export type StepBindingContext = {
   setStopAttack: (stop: (() => void) | undefined) => void;
 };
 
+/** The built step binding: the target/bind helpers, the STEP_BINDERS map and begin. */
 export type StepBinding = {
   targetFor: (kind: string, arg: string) => NavTarget | undefined;
   bind: (id: string, kind: string, arg: string, pose: Pose, target: NavTarget | undefined) => Running | undefined;
@@ -857,7 +869,12 @@ export type StepBinding = {
   begin: (id: string, pose: Pose) => Running | undefined;
 };
 
-/** R4 — build the run's step binding (the STEP_BINDERS map, the action-id parser and the binders). */
+/**
+ * R4 — build the run's step binding (the STEP_BINDERS map, the action-id parser and the binders).
+ * @invariant Each plan-step kind has one binder and the step adapters choose no stand/door/route
+ *            (test: plan_step_map_covers_every_kind).
+ * @see StepBinding
+ */
 export function createStepBinding(ctx: StepBindingContext): StepBinding {
   const { session, navigator, altStand, log, error, clock, deadline, doctrine, options, setStopAttack } = ctx;
   const D = doctrine;

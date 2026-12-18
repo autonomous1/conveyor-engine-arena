@@ -90,6 +90,7 @@ export type PlanRequest = {
   reason: string;
 };
 
+/** The planner's result: the chosen plan, the attempted goal and the 246 crossing-guard re-plan closure. */
 export type PlanChoice = {
   plan: Plan | undefined;
   attemptedGoal: string | undefined;
@@ -97,7 +98,12 @@ export type PlanChoice = {
   replanWithout: (first: string) => Plan | undefined;
 };
 
-/** R4 — choose the mission plan (the ladder, the budget, the per-goal heuristic, the cold retry). */
+/**
+ * R4 — choose the mission plan (the ladder, the budget, the per-goal heuristic, the cold retry).
+ * @invariant The plan cache and the team door pin/crossing guard stay in the brain entry; the planner
+ *            only chooses the plan (test: brain_split_keeps_the_loop_and_the_team_pin_in_the_brain).
+ * @see PlanChoice
+ */
 export function choosePlan(req: PlanRequest): PlanChoice {
   const { session, state, goal, ctx, log, clock, options } = req;
   const budgetMs = options.planMs ?? (req.reason === "threat" ? req.doctrine.plan.threatPlanBudgetMs : req.reason === "safety" ? req.doctrine.plan.planBudgetMs : req.doctrine.plan.coldPlanBudgetMs);
