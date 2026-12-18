@@ -767,9 +767,10 @@ published diff and is a separate number (R1 → 335). A coder-templated R-series
 prototype is a lane violation: 328 was coder-templated but bot-executed, and 329
 was coder-templated and halted (the code was not in `src/`, D20). Both were
 reissued as bot tasks; 330 was re-scoped to the bot R2 POC (the 351 coder
-migration followed), 331 is the bot R3 task, and 332 (R4) is still
-coder-templated and must be re-scoped before dispatch. The coder's migration is
-the refactor of a proven prototype, not a new design.
+migration followed), the R3 runtime/step sequence (331/352/353/354) and the 359
+shared stand half landed, and R4 (332) was re-scoped to the bot split (the 361
+coder migration followed). The coder's migration is the refactor of a proven
+prototype, not a new design.
 
 **In practice:** use `agents/bot-task-template.md` for prototypes and its new
 Architecture slot; the coder template's lane check rejects a bot prototype; the

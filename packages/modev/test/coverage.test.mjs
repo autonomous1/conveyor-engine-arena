@@ -40,15 +40,15 @@ function mutateRow(root, id, field, value) {
 test("the_coverage_is_current_and_the_health_is_green", () => {
   const coverage = computeCoverage(ROOT);
   assert.ok(coverage);
-  assert.equal(coverage.exportsTotal, 1220);
-  assert.equal(coverage.coveredTotal, 30);
+  assert.equal(coverage.exportsTotal, 1254);
+  assert.equal(coverage.coveredTotal, 38);
   assert.equal(coverage.layers.host.exports, 159);
   assert.equal(coverage.layers.host.covered, 7);
-  assert.equal(coverage.tags.total, 59);
-  assert.equal(coverage.tags.uncovered.length, 33);
-  assert.equal(coverage.taggedRows, 27);
+  assert.equal(coverage.tags.total, 63);
+  assert.equal(coverage.tags.uncovered.length, 31);
+  assert.equal(coverage.taggedRows, 34);
   assert.equal(coverage.staleRows, 0);
-  assert.equal(coverage.nearCap, 2);
+  assert.equal(coverage.nearCap, 3);
   assert.deepEqual(coverageRun(ROOT), []);
   assert.deepEqual(staleRun(ROOT), []);
   assert.deepEqual(symbolsRun(ROOT), []);
@@ -100,13 +100,13 @@ test("coverage_prints_the_health_line_and_json", () => {
   });
   assert.equal(plain.status, 0);
   assert.match(plain.stdout, /KB health/);
-  assert.match(plain.stdout, /30\/1220 exports/);
+  assert.match(plain.stdout, /38\/1254 exports/);
   const json = spawnSync(process.execPath, [CLI, "coverage", "--json", "--root", ROOT], {
     encoding: "utf8",
     env: { ...process.env, MODEV_CACHE: CACHE },
   });
   assert.equal(json.status, 0);
   const parsed = JSON.parse(json.stdout);
-  assert.equal(parsed.coveredTotal, 30);
-  assert.equal(parsed.tags.total, 59);
+  assert.equal(parsed.coveredTotal, 38);
+  assert.equal(parsed.tags.total, 63);
 });

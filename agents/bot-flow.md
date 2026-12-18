@@ -6,7 +6,7 @@ single sources. The lane's state — containers, keys, writers, lifetimes — is
 `bot-model.md` §13. `agents/bot-kb.md` is the index; the codemap owns the module
 and line counts.
 
-*Last verified: 2026-12-17 @ 2dfba8d.*
+*Last verified: 2026-12-18 @ 3870b9f.*
 
 ## 1. Boot and connect
 
@@ -54,22 +54,55 @@ the operator is never a foe.
 **Owns:** the mission loop — plan, step, replan, fight — and the JSON tuning it
 reads.
 
-`runBrain`/`runMission`/`runAttack` (`brain.ts`) drive the frozen shared planner
-(`src/shared/bots/goap.ts`) with the shared actions, goals, cover and state. The
-brain reads the **resolved JSON brain** (`brain-json.ts`: `resolveBrainFile`/
+The R4 split (332 POC, 361 coder migration; the 362 product-`src` parity matches
+the POC rows field-for-field) keeps `brain.ts` as the thin mission entry/wiring
+and frames the rest: `brain/sense.ts` (the session observations, the
+policy observation, the door/pickup watches, the team centroid, the graph wait),
+`brain/policy.ts` (the policy → GOAP adapter: facts/actions/goals, the combat goal
+choice, the heuristic, the grounding), `brain/planner.ts` (the plan choice:
+budgets, the per-goal heuristic/action set, the `chooseCombatGoal` call, the safety cold
+retry and the 246 `replanWithout`), `brain/steps.ts` (the action-id step binders,
+`STEP_BINDERS`, the attack/pursuit helpers and `runAttack`) and the R3
+`brain/runtime.ts` (the typed step runtime). `runBrain`/`runMission` stay the
+entry; the 56-name public export surface is preserved. The frozen shared planner
+(`src/shared/bots/goap.ts`) with the shared actions, goals, cover and state is
+unchanged.
+
+The brain reads the **resolved JSON brain** (`brain-json.ts`: `resolveBrainFile`/
 `loadBrain`, `DEFAULT_DOCTRINE`, the policy; `--brain`/role+risk/`extends`);
 `D.*` and `policy.params` are the tuning layer, not code constants. The plan
 budgets (`D.plan.*`: safety 600 ms, threat 1 500 ms, cold 4 000 ms, replan 5 s),
-the settle (`D.attack.faceSettleMs`), the fire band (`D.attack.fireMinM`/
-`fireMaxM`), the retreat (`D.attack.retreatHp`/`retreatThreats`/`retreatThreatM`)
-and the movement windows are the doctrine's. `brain-genome.ts` (`GENE_SPECS`)
-and `brains/brain-search.json` are the bounded GA whitelist; `getGene`/`setGene`
-never mutate the input.
+the bounded exhausted wait (`doctrine.plan.exhaustedWaitMs` 1 500) and the
+alternative-stand penalty (`doctrine.plan.altStandPenaltyM` 1.0), the settle
+(`D.attack.faceSettleMs`), the fire band (`D.attack.fireMinM`/`fireMaxM`), the
+retreat (`D.attack.retreatHp`/`retreatThreats`/`retreatThreatM`) and the movement
+windows are the doctrine's. `brain-genome.ts` (`GENE_SPECS`) and
+`brains/brain-search.json` are the bounded GA whitelist (43 → 45 genes with the
+two R3 plan keys); `getGene`/`setGene` never mutate the input.
+
+### The R3 step runtime (355)
+
+`brain/runtime.ts` owns the step lifecycle and step state: one typed `Step` per
+action/target (`kind:arg`) across safe replans; a target change cancels the old
+instance (its `onAbort` releases a crossing token); a committed crossing
+(`isCrossingStep`: crossPortal/goToDoor/goTo:outside) keeps its state. While a
+committed crossing is live the runtime suppresses the four protected replan
+reasons (`PROTECTED_REPLANS`: safety/threat/door/pickup) before the planner runs
+(`STEP hold`); `failed` and `stuck` share one retry per action/target, and the
+second result exhausts the entry, which persists for the run. After the bounded
+`exhaustedWaitMs` the planner filters the blocked action and chooses a different
+action; the R3d alternative `standAlt:<key>` action/point lives in `src/shared`
+(the shared `alternativeStandAction`/`alternativeStandPoint`, 359) and is
+grounded by `groundActions` with the penalty. The R3 functional exit: the 2-bot
+door and 8-bot door/cover rows at R2, corridor 15/16, room 16/16 (aggregate
+31/32 at R2); the corridor 15/16 and the 0 collisions/0.5 bot/s/stuck final
+readiness remain before R5. The runtime check is 11/11
+(`test/bot-nav-runtime.test.ts`).
 
 ### The navigation seam (R1)
 
 `nav/` is the one movement source: `nav/service.ts` (`NavTarget` — goTo,
-goToDoor, crossPortal, standAt, ride, rideTo, unlock, pickup, walkPoint —
+goToDoor, crossPortal, standAt, standAlt, ride, rideTo, unlock, pickup, walkPoint —
 `Navigator.navigate`, and the typed `NavState`: plan/stand/resolvedStand/
 standYawSet/operatorId/sticky/collected/resolveStand/worldState), `nav/move.ts`
 (the constants, geometry helpers, `createWalker`, `LowLevelNav`,
@@ -87,8 +120,9 @@ centroid; no far-side door → no step), and the 325b queue holds (`QUEUE wait`/
 A crossing is the 327 `crossPortal` macro (request the token, stable keep-right
 slot, wait, align, press, the 267 passage, clear ≥1.5 m, release). The follower's
 `arrived` is the arrival contract (the 336 fix removed the second 0.35 m gate);
-the token releases on goal/abort/failure/clear. No alternate-target reroute
-remains (`alternateTargets=0`; the 344 rows are the 337/340 baseline).
+the token releases on goal/abort/failure/clear; the seam never retries — the R3
+runtime owns the one retry. No alternate-target reroute remains
+(`alternateTargets=0`; the 344 rows are the 337/340 baseline).
 
 ### The R2 follower (351)
 
@@ -102,7 +136,8 @@ contact-hold) is re-expressed alongside. The shared `src/shared/nav/follow.ts`
 is unchanged. The tunables are `doctrine.nav.*` (`neighborDistM` 3.0,
 `timeHorizonS` 2.0, `portalZoneM` 2.5, `portalSpeedScale` 0.7, `stuckTicks` 40)
 and the five new `doctrine.nav` genes (38 → 43) in `brain-genome.ts`/
-`brains/brain-search.json`. The 348 removed the 315/322 target-machine
+`brains/brain-search.json`; the two R3 `doctrine.plan` genes take the whitelist
+to 45. The 348 removed the 315/322 target-machine
 avoidance and the `walkToPoint` pawn cost; the 330/348/349/350 are the POCs and
 351 is the coder migration. The R2 exit is functional (2-bot 2/2; 8-bot door
 6/8; 16-bot 30 s 16/16, 25 s 15/16), with the R2d contacts/wall still above the
@@ -196,24 +231,28 @@ this lane would break replays.
 
 The R2 `VelocityBook` is fixed-tick: the delta is the virtual clock's step, the
 peer ids are sorted, a pose jump over `TELEPORT_M` (1.0) is rejected, and the
-book reads no wall clock/random; the follower's tick is the host tick.
+book reads no wall clock/random; the follower's tick is the host tick. The R3
+step runtime reads no wall clock/random; its entries are per brain run and the
+`STEP` log lines are its only instrumentation.
 
 ## 8. Single sources
 
 The bot imports, never copies: `bot-protocol.ts`, `wire.ts`, `arena-view.ts`,
-`health.ts`, `hitscan.ts`, `look.ts`, `pickups.ts`, `nav/follow.ts`, and
-`bots/goap.ts` live in `src/shared/`, one file each, shared with the host and the
-browser.
+`health.ts`, `hitscan.ts`, `look.ts`, `pickups.ts`, `nav/follow.ts`, `nav/stand.ts`
+(the R3d `alternativeStandPoint`), `bots/actions.ts` (the R3d
+`alternativeStandAction`) and `bots/goap.ts` live in `src/shared/`, one file each,
+shared with the host and the browser.
 
 The bot's own movement seam is one source: `nav/service.ts` (`Navigator`/
 `NavState`/`LowLevelNav`), `nav/navigate.ts` (`navigateCrossPortal`/`pressDoor`),
 `nav/move.ts` (the low-level helpers and `pursuitStalled`/`approachStalled`),
 `nav/types.ts`, `nav/failures.ts`, `portal-queue.ts`, and the R2 `nav/follow.ts`
 (`createBotFollower`/`BotFollower`)/`nav/velocity.ts` (`VelocityBook`/
-`createVelocityBook`); `brain.ts` imports it. The R2 tunables are `doctrine.nav.*`
-(`DEFAULT_DOCTRINE.nav`; the 43-gene whitelist).
+`createVelocityBook`); the brain modules import it. The R2 tunables are
+`doctrine.nav.*` (`DEFAULT_DOCTRINE.nav`); the R3 plan keys are
+`doctrine.plan.exhaustedWaitMs`/`altStandPenaltyM`; the whitelist is 45 genes.
 The resolved brain is one source: `brain-json.ts` (`DEFAULT_DOCTRINE`,
 `resolveBrainFile`/`loadBrain`) and `brain-genome.ts` (`GENE_SPECS`); the GA
 whitelist is `brains/brain-search.json`; the team files are `teams/*.json` read by
-`team-json.ts`. The shared `src/shared/nav/{route,legs,grid,path,follow}.ts`
-remain the geometry/follower.
+`team-json.ts`. The shared `src/shared/nav/{route,legs,grid,path,follow,stand}.ts`
+remain the geometry/follower/stand sources.

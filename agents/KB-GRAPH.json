@@ -542,6 +542,33 @@
       "file": "nav/follow.ts"
     },
     {
+      "id": "KB-shared-11-15",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "groundActions",
+      "class": null,
+      "file": "bots/actions.ts"
+    },
+    {
+      "id": "KB-shared-11-16",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "alternativeStandAction",
+      "class": null,
+      "file": "bots/actions.ts"
+    },
+    {
+      "id": "KB-shared-11-17",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "alternativeStandPoint",
+      "class": null,
+      "file": "nav/stand.ts"
+    },
+    {
       "id": "KB-shared-11-pin-1",
       "layer": "shared",
       "section": "11.pins",
@@ -1532,6 +1559,51 @@
       "file": "nav/velocity.ts"
     },
     {
+      "id": "KB-bot-11-10",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createStepRuntime",
+      "class": null,
+      "file": "brain/runtime.ts"
+    },
+    {
+      "id": "KB-bot-11-11",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "Step",
+      "class": null,
+      "file": "brain/runtime.ts"
+    },
+    {
+      "id": "KB-bot-11-12",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createMissionSense",
+      "class": null,
+      "file": "brain/sense.ts"
+    },
+    {
+      "id": "KB-bot-11-13",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "choosePlan",
+      "class": null,
+      "file": "brain/planner.ts"
+    },
+    {
+      "id": "KB-bot-11-14",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createStepBinding",
+      "class": null,
+      "file": "brain/steps.ts"
+    },
+    {
       "id": "KB-bot-13.1-1",
       "layer": "bot",
       "section": "13.1",
@@ -1773,6 +1845,33 @@
       "symbol": "velocity history",
       "class": "B",
       "file": null
+    },
+    {
+      "id": "KB-bot-13.7-1",
+      "layer": "bot",
+      "section": "13.7",
+      "kind": "state",
+      "symbol": "step entries",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.7-2",
+      "layer": "bot",
+      "section": "13.7",
+      "kind": "state",
+      "symbol": "committed crossing suppression",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.7-3",
+      "layer": "bot",
+      "section": "13.7",
+      "kind": "state",
+      "symbol": "exhausted actions",
+      "class": "B",
+      "file": null
     }
   ],
   "sections": [
@@ -1876,7 +1975,10 @@
         "KB-shared-11-11",
         "KB-shared-11-12",
         "KB-shared-11-13",
-        "KB-shared-11-14"
+        "KB-shared-11-14",
+        "KB-shared-11-15",
+        "KB-shared-11-16",
+        "KB-shared-11-17"
       ],
       "edges": 0
     },
@@ -2046,7 +2148,12 @@
         "KB-bot-11-6",
         "KB-bot-11-7",
         "KB-bot-11-8",
-        "KB-bot-11-9"
+        "KB-bot-11-9",
+        "KB-bot-11-10",
+        "KB-bot-11-11",
+        "KB-bot-11-12",
+        "KB-bot-11-13",
+        "KB-bot-11-14"
       ],
       "edges": 0
     },
@@ -2106,6 +2213,19 @@
       "layer": "bot",
       "n": "13.6",
       "title": "Navigation service",
+      "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
+      "counts": {
+        "S": 0,
+        "B": 3,
+        "X": 0
+      },
+      "invariants": [],
+      "edges": 0
+    },
+    {
+      "layer": "bot",
+      "n": "13.7",
+      "title": "Step runtime",
       "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
       "counts": {
         "S": 0,

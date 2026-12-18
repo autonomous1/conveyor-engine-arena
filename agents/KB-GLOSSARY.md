@@ -3,7 +3,7 @@
 > The ubiquitous language of the arena. A term here means the same thing in every
 > layer; the source section is the authority.
 
-*Last verified: 2026-12-17 @ 2dfba8d.*
+*Last verified: 2026-12-18 @ 3870b9f.*
 
 | Term | Definition | Source | Aliases |
 |---|---|---|---|
@@ -30,6 +30,9 @@
 | team file | The closed per-seat JSON (`teams/team-*.json`) naming the model/brain and friend/foe | `bot §5` | team JSON |
 | GA genome | The bounded `GENE_SPECS` whitelist the search mutates (`brains/brain-search.json`) | `bot §3` | genome, gene |
 | navigation doctrine | The `doctrine.nav.*` JSON tuning (neighborDistM/timeHorizonS/portalZoneM/portalSpeedScale/stuckTicks) the R2 follower reads | `bot §3` | doctrine.nav, nav tuning |
+| plan doctrine | The `doctrine.plan.*` JSON tuning (replanMs, the plan budgets, `exhaustedWaitMs` 1.5 s and `altStandPenaltyM` 1.0) the brain reads | `bot §3` | doctrine.plan, plan tuning |
+| step runtime | The R3 per-run `Step` lifecycle owner (`brain/runtime.ts`): one instance per action/target, the committed-crossing suppression, the shared failed/stuck one retry and the persistent exhausted entry | `bot §3`; `bot §13.7` | StepRuntime, Step, R3 runtime |
+| alternative stand | The R3d second stand action `standAlt:<key>` (shared `alternativeStandAction`) and its clear-ring point (`alternativeStandPoint`), chosen after the primary `standAt` one retry exhausts | `bot §3`; `shared §7` | standAlt, alternativeStandAction |
 | velocity book | The per-run fixed-tick `VelocityBook` (`nav/velocity.ts`): sorted peer poses, the 1.0 m teleport rejection | `bot §13.6` | VelocityBook, velocity history |
 Term drift is a finding: if a section renames a term, this table is updated in the
 same pass and the `kb-index`/`kb-section-refs` lints keep the links honest.

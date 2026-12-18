@@ -5,7 +5,7 @@ state model (§13.1–§13.6) and the open gaps (§14). The runtime flow (§1–
 in `agents/bot-flow.md`; the section numbers are the pre-split ones, so a task
 that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 
-*Last verified: 2026-12-17 @ 2dfba8d.*
+*Last verified: 2026-12-18 @ 3870b9f.*
 
 ## 11. Invariant index
 
@@ -15,12 +15,17 @@ that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 | KB-bot-11-1 | `createCommandHost` | one dispatch at a time; a second dispatch while busy rejects with `code:1,why:"busy"` | test/bot-commands.test.ts::dispatch_rejects_while_busy | — | — | 2026-12-05 @ ef07fea |
 | KB-bot-11-2 | `openMailbox.poll` | a row at most once until the inbox is truncated; a truncated inbox restarts at zero | test/bot-mailbox.test.ts::mailbox_polls_only_new_rows_and_restarts_after_truncation | — | — | 2026-12-05 @ ef07fea |
 | KB-bot-11-3 | `PortalQueue` | FIFO within a priority; one granted bot per door; release grants the next head; a TTL frees a lost holder | test/bot-portal-queue.test.ts::portal_queue_grants_one_at_a_time | @invariant | — | 2026-12-16 @ ec92bc1 |
-| KB-bot-11-4 | `navigateCrossPortal` | request/slot/wait/align/press/thread/clear/release; the follower's arrived is the arrival contract (336); one retry; no alternate-target fallback (344) | test/bot-nav-fallback.test.ts::bot_nav_target_has_no_fallback_branches | — | — | 2026-12-16 @ ec92bc1 |
-| KB-bot-11-5 | `createNavigator` | the NavTarget union (goTo/goToDoor/crossPortal/standAt/ride/rideTo/unlock/pickup/walkPoint) goes through Navigator.navigate; the typed NavState owns plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected; the 325 team-door pin/step is one source | test/bot-nav-target.test.ts::bot_nav_target_accepts_every_union_kind_and_the_typed_state | — | — | 2026-12-16 @ ec92bc1 |
+| KB-bot-11-4 | `navigateCrossPortal` | request/slot/wait/align/press/thread/clear/release; the follower's arrived is the arrival contract (336); the seam never retries — the R3 runtime owns the one retry; no alternate-target fallback (344) | test/bot-nav-fallback.test.ts::bot_nav_target_has_no_fallback_branches | — | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-5 | `createNavigator` | the NavTarget union (goTo/goToDoor/crossPortal/standAt/standAlt/ride/rideTo/unlock/pickup/walkPoint) goes through Navigator.navigate; the typed NavState owns plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected; the 325 team-door pin/step is one source | test/bot-nav-target.test.ts::bot_nav_target_accepts_every_union_kind_and_the_typed_state | — | — | 2026-12-18 @ 3870b9f |
 | KB-bot-11-6 | `createCommandHost` | the hunt's friend/foe (302) and foes-only switch/elimination (306); the arm hall-lock and crate bounds (313/314); the live brain swap (294); one dispatch at a time | test/bot-brain-arm.test.ts::arm_hall_lock_prefers_a_local_crate_over_a_nearer_other_place_one | — | — | 2026-12-16 @ ec92bc1 |
 | KB-bot-11-7 | `loadTeam` | the closed team file: unique seats, a model in the view's choices, a brain path or role+risk that resolves, spawn/friends/foes/objective; the loader never mutates the view; memberAt is the per-seat member | test/bot-team-json.test.ts::team_loader_validates_the_closed_schema | @invariant | — | 2026-12-16 @ ec92bc1 |
 | KB-bot-11-8 | `createBotFollower` | the R2d bot-local ORCA follower: the shared safety (shouldYield/probe/slide/contact-hold) plus linearProgram2/linearProgram3; the per-run velocity book; the doctrine.nav params; no wall-clock/random; the period-6/336 arrival | test/bot-nav-follower.test.ts::bot_follower_runs_the_orca_with_the_shared_safety_and_logs_the_params | — | — | 2026-12-17 @ 2dfba8d |
 | KB-bot-11-9 | `createVelocityBook` | the fixed-tick velocity book: sorted peer ids, the 1.0 m teleport rejection, the finite-difference planar velocity; no wall-clock/random | test/bot-nav-follower.test.ts::bot_follower_velocity_book_is_fixed_tick_and_rejects_a_teleport | — | — | 2026-12-17 @ 2dfba8d |
+| KB-bot-11-10 | `createStepRuntime` | one Step instance per action/target across safe replans; a target change cancels; a committed crossing suppresses safety/threat/door/pickup; failed and stuck share one retry and an exhausted entry persists for the run | test/bot-nav-runtime.test.ts::committed_protected | — | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-11 | `Step` | the runtime owns the crossing's committed flag; the seam's onGoal/onAbort hooks release the token on completion or abort | test/bot-nav-runtime.test.ts::committed_abort_hook | @invariant | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-12 | `createMissionSense` | the sense imports no policy/planner/steps module and reads only the session plus its injected options | test/bot-brain-split.test.ts::brain_split_import_graph | @invariant | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-13 | `choosePlan` | the plan cache and the team door pin/crossing guard stay in the brain entry; the planner only chooses the plan | test/bot-brain-split.test.ts::brain_split_keeps_the_loop_and_the_team_pin_in_the_brain | @invariant | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-14 | `createStepBinding` | each plan-step kind has one binder and the step adapters choose no stand/door/route | test/bot-plan-seams.test.ts::plan_step_map_covers_every_kind | @invariant | — | 2026-12-18 @ 3870b9f |
 <!-- /generated -->
 
 ## 12. Layer map
@@ -29,7 +34,7 @@ that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 |---|---|---|
 | connection | `connection.ts`, `socket.ts`, `node-socket.ts` | the CLI, the drivers |
 | world | `world.ts` | the brain, every driver |
-| brain | `brain.ts`, `missions.ts`, `predict.ts` | the CLI, the command host |
+| brain | `brain.ts`, `brain/{sense,policy,planner,steps,runtime}.ts`, `missions.ts`, `predict.ts` | the CLI, the command host |
 | commands/mailbox | `commands.ts`, `mailbox.ts` | the command-host driver |
 | input | `input.ts` | the connection |
 
@@ -102,9 +107,22 @@ cross-layer contract is `agents/shared-model.md` §13.
 <!-- generated: bot.13.6 -->
 | ID | tag | state | container / owner | element type | key → value | written by | lifetime |
 |---|---|---|---|---|---|---|---|
-| KB-bot-13.6-1 | B | movement target/state | `NavTarget`/`NavState` (`nav/service.ts`) | the 9 target kinds; plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected | — | `Navigator.navigate`/the target setter | per target step; sticky/collected per goal |
+| KB-bot-13.6-1 | B | movement target/state | `NavTarget`/`NavState` (`nav/service.ts`) | the 10 target kinds; plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected | — | `Navigator.navigate`/the target setter | per target step; sticky/collected per goal |
 | KB-bot-13.6-2 | B | portal reservations | `PortalQueue`/`portalQueue` (`portal-queue.ts`) | tickets/grants per door | door id → active/rows | `request`/`release`/`expire` | per crossing; the TTL frees a lost holder |
 | KB-bot-13.6-3 | B | velocity history | `VelocityBook` (`nav/velocity.ts`), the per-run book in the NavContext | sorted peer/self poses; ticks/jumps | — | `observe`/`createVelocityBook` | per brain run; the fixed virtual tick |
+<!-- /generated -->
+
+### 13.7 Step runtime
+
+The R3 typed step runtime's per-run state (the R4 split keeps `brain/runtime.ts` as
+the owner of the step lifecycle).
+
+<!-- generated: bot.13.7 -->
+| ID | tag | state | container / owner | element type | key → value | written by | lifetime |
+|---|---|---|---|---|---|---|---|
+| KB-bot-13.7-1 | B | step entries | `StepRuntime` entries/activeKey (`brain/runtime.ts`) | action/target → {step, retries, exhausted} | `kind:arg` → entry | `resolve`/`failed`/`stuck`/`done`/`abort` | per brain run; an exhausted entry persists; a pending retry is cancelled by a target change |
+| KB-bot-13.7-2 | B | committed crossing suppression | `Step.committed`, `PROTECTED_REPLANS` (`brain/runtime.ts`) | four protected replan reasons | — | `createStepRuntime`/`suppress` | while the committed crossing is live; the step keeps its state |
+| KB-bot-13.7-3 | B | exhausted actions | `blockedActions` (`brain.ts`) and the runtime exhausted entry | blocked action ids | — | the second failed/stuck result; the planner filters it | for the run; the primary action is never re-created |
 <!-- /generated -->
 
 ## 14. Open gaps
@@ -113,16 +131,17 @@ cross-layer contract is `agents/shared-model.md` §13.
  live-session closure.
 - A rejected message is silent to the sender (`stats().dropped` is operator-only);
  a msgReject frame (not yet defined) is the documented follow-up.
-- **R1 gate / POCS row 56** — landed: the 341/343/344/345 rows and the 330-added
-  row 56; the 334 arm/safety/elevator (346/347) and 339 live-host/load are
-  separate follow-ups.
-- **R2 coder migration / R3** — 351 ported the R2d follower/velocity/shared
-  safety/`doctrine.nav` to `src`; the R2 exit is functional (POCS row 57
-  landed); the R2d contacts/wall remain above the R1 final; the 0 collisions/
-  0.5 bot/s/stuck readiness remains before R5. The R3 typed step runtime is the
-  next phase; the 346/347/339 are separate.
-- **R3–R4** — the typed step runtime and the brain split remain the research's
-  next phases; `brain.ts` still owns the attack/high-level loop.
+- **R1/R2/R3/R4** — R1 landed (POCS row 56); the R2 coder migration (351) landed
+  and the R2 exit is functional (row 57); the R3 typed step runtime, committed
+  suppression, shared failed/stuck one retry and alternative stand landed (355;
+  the shared half is 359; row 58 and the 360 parity); the R4 brain split landed
+  (361; row 59) and the 362 product-`src` parity matches the 332/360 rows
+  field-for-field with the runtime check 11/11. The R3 functional exit: the 2-bot
+  door and 8-bot door/cover rows at R2, corridor 15/16, room 16/16 (aggregate
+  31/32 at R2); the corridor 15/16 and the 0 collisions/0.5 bot/s/stuck final
+  readiness remain before R5 (333). The 346/347/339 are separate.
+- **R5 navigation readiness** — 333 is next; it owns the final corridor/room
+  goals, the per-scenario contacts and the 0 collisions/0.5 bot/s/stuck gate.
 - **Cover-fire tempo** — the 312 match is a silent draw; the GA tuning and G2 gate
   remain.
 - The door thread's 1.5 / 0.25 / 0.4 / 0.27 corridor still has no offline suite

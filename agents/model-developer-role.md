@@ -107,10 +107,12 @@ section past the read window does not exist for the agent reading it. That means
   coder is most often told to read. They must not be in the tail.
 - **Split** is the fix, not "read more." `*-flow.md` (§1–§10) and `*-model.md`
   (§11–§15) each fit, and the model's read-order line becomes "the KB section named
-  in the task's Knowledge base slot" — which now resolves to a small file. Host and
-  shared and client are split; the bot KB is one 208-line file. The client split
-  (2026-12-05) is `client-flow.md` §1–§10, `client-model.md` §11–§14 and an 18-line
-  `client-kb.md` index stub whose pre-split numbers still resolve.
+  in the task's Knowledge base slot" — which now resolves to a small file. Host,
+  shared, client and bot are split; the bot split (2026-12-17) is `bot-flow.md`
+  §1–§8, `bot-model.md` §11–§14 and a 19-line `bot-kb.md` index whose pre-split
+  numbers still resolve. The client split (2026-12-05) is `client-flow.md` §1–§10,
+  `client-model.md` §11–§14 and an 18-line `client-kb.md` index stub whose
+  pre-split numbers still resolve.
 - A task's **Knowledge base** slot names one section per layer, not the whole KB.
 
 For a reader, `node packages/modev/cli.mjs query section <layer> <§N>` returns the
@@ -127,7 +129,7 @@ whole-file read to reach the tail.
 halves are data-driven: `packages/modev/data/{host,shared,client,bot}-model.yaml`
 are the sources, `schema/schema.json` their shape, and `generate.mjs` renders the
 marked tables in `agents/host-model.md`, `shared-model.md`, `client-model.md` and
-`bot-kb.md`, plus `agents/KB-TRACE.md` (the matrix). Every reference row carries a
+`bot-model.md`, plus `agents/KB-TRACE.md` (the matrix). Every reference row carries a
 `KB-…` ID and the four trace links — test, tag, decision, verified (D26).
 `agents/sections.json` is the section registry (layer → §N → file →
 `active|retired|absent`); the bot KB's two never-written sections are declared

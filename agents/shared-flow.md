@@ -15,7 +15,7 @@ Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 `floorIndexFor` rebuild 0.89 ms, `DoorBlockers.sync` 33 µs, `hasLineOfSight`
 3.8 µs, F1–F10/H1–H11) are cited, not re-derived.
 
-*Last verified: 2026-12-16 @ ec92bc1.*
+*Last verified: 2026-12-18 @ 3870b9f.*
 
 ## 1. Layer map
 
@@ -174,7 +174,10 @@ latches, sensing, flee scoring, and aim.
 `goap.ts` is the frozen planner (`@why` string keys, deterministic ties).
 `state.ts` builds the flat fact record; a held key sets both `hasKey` and
 `holding` (invariant). `actions.ts`/`goals.ts` are the grounded action and
-priority factories (task 11 tags). `arbiter.ts` latches Escape until outside
+priority factories (task 11 tags); the R3d `standAlt:<key>` alternative
+(`alternativeStandAction`, 359) and the clear-ring point (`alternativeStandPoint`
+in `nav/stand.ts`) are shared, so the bot and host ground the same stand actions.
+`arbiter.ts` latches Escape until outside
 and Evade under fire; `bot-brain.ts` calls `judge` per bot per tick
 (and again on the door path ). `sense.ts` owns the exit index and
 per-bot rows; `flee.ts` scores region centres; `aim.ts` is the pure RNG-driven

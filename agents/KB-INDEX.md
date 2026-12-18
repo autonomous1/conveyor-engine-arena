@@ -4,7 +4,7 @@
 > cross-layer views, the trace matrix and three task recipes. A task's Knowledge
 > base slot still names one section; start here when it names none.
 
-*Last verified: 2026-12-17 @ 2dfba8d.*
+*Last verified: 2026-12-18 @ 3870b9f.*
 
 ## Start here
 
@@ -27,12 +27,12 @@ query a symbol instead.
 |---|---|---|---|
 | host | [`host-flow.md`](host-flow.md) | 263 | boot, the 20 Hz tick, ownership, collision, doors, elevators, hitscan, bots, health, the match telemetry, the snapshot path |
 | host | [`host-model.md`](host-model.md) | 277 | the hot-path table, the invariant index, the state model, the quirks, the layer map |
-| shared | [`shared-flow.md`](shared-flow.md) | 226 | the layer map, the wire, the data model, geometry, movement, nav (the portal rule/aperture), bots, determinism |
-| shared | [`shared-model.md`](shared-model.md) | 215 | the invariant index and test pins, the shared state model, the cross-layer contract |
+| shared | [`shared-flow.md`](shared-flow.md) | 229 | the layer map, the wire, the data model, geometry, movement, nav (the portal rule/aperture), bots (the R3d stand alternative), determinism |
+| shared | [`shared-model.md`](shared-model.md) | 218 | the invariant index and test pins, the shared state model, the cross-layer contract |
 | client | [`client-flow.md`](client-flow.md) | 159 | boot, the frame loop, snapshot intake, presentation, scene, input, HUD, audio, effects, QA |
 | client | [`client-model.md`](client-model.md) | 165 | the frame budget, the invariant index, the client state model, the layer map |
-| bot | [`bot-flow.md`](bot-flow.md) | 219 | connect, world, the brain (the R1 nav seam, the R2 ORCA follower/`doctrine.nav`, the hunt/cover/arm), missions, the 22 commands/team JSON, drivers, determinism, single sources |
-| bot | [`bot-model.md`](bot-model.md) | 129 | the invariant index, the layer map, the state model §13 (the navigation service §13.6), open gaps |
+| bot | [`bot-flow.md`](bot-flow.md) | 258 | connect, world, the brain (the R1 nav seam, the R2 ORCA follower/`doctrine.nav`, the R3 step runtime and R4 split, the hunt/cover/arm), missions, the 22 commands/team JSON, drivers, determinism, single sources |
+| bot | [`bot-model.md`](bot-model.md) | 148 | the invariant index, the layer map, the state model §13 (the navigation service §13.6, the step runtime §13.7), open gaps |
 
 ## The views
 
@@ -41,14 +41,14 @@ query a symbol instead.
 | Context & scope | [`KB-CONTEXT.md`](KB-CONTEXT.md) | 61 | the external boundaries, the trust boundary and the C4-ish context/container |
 | Deployment | [`KB-DEPLOYMENT.md`](KB-DEPLOYMENT.md) | 53 | the processes, ports, environment, static trees and the deployment diagram |
 | Quality | [`KB-QUALITY.md`](KB-QUALITY.md) | 26 | the frame/tick/plan and navigation-readiness budgets and the gate cadence, each linked to its source |
-| Glossary | [`KB-GLOSSARY.md`](KB-GLOSSARY.md) | 35 | the ubiquitous language: snapshot, frame, tick, claim, pawn, seat, place, portal, region… |
-| Risks | [`KB-RISKS.md`](KB-RISKS.md) | 20 | the folded §14 gaps, the 58 lock disagreements, the KB split debt and the 33 trace gaps |
+| Glossary | [`KB-GLOSSARY.md`](KB-GLOSSARY.md) | 38 | the ubiquitous language: snapshot, frame, tick, claim, pawn, seat, place, portal, region, step runtime… |
+| Risks | [`KB-RISKS.md`](KB-RISKS.md) | 20 | the folded §14 gaps, the 58 lock disagreements, the KB split debt and the 31 trace gaps |
 
 ## Supporting files
 
-- [`KB-TRACE.md`](KB-TRACE.md) — the generated 197-row traceability matrix: the
+- [`KB-TRACE.md`](KB-TRACE.md) — the generated 208-row traceability matrix: the
   invariant rows, the summary and the code-tag gaps (K2).
-- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 197 nodes, the
+- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 208 nodes, the
   section summaries and the relations; `query relation`/`query summary` read it (K4).
 - [`decisions.md`](decisions.md) — the design rationale (D1–D32); a row's `D#`
   link resolves here.

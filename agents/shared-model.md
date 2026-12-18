@@ -6,7 +6,7 @@ shared state model plus the cross-layer contract (§13). The flow (§1–§10) i
 that names `shared-kb` §13 still means this §13.
 `agents/shared-kb.md` is the index.
 
-*Last verified: 2026-12-16 @ ec92bc1.*
+*Last verified: 2026-12-18 @ 3870b9f.*
 
 ## 11. Invariant index
 
@@ -31,6 +31,9 @@ Existing `@invariant`s and the consumer that relies on each:
 | KB-shared-11-12 | `portalAllowed` | a hall↔outside step excludes the interior-room door and the far-leaf side; the legal set is per plan | test/nav-route.test.ts::choose_portal_excludes_the_interior_and_far_leaf | @invariant | — | 2026-12-16 @ ec92bc1 |
 | KB-shared-11-13 | `choosePortal` | the chosen portal is the legal pad-side leaf nearest the target then the pad; a portal with no legal side keeps all candidates | test/nav-route.test.ts::choose_portal_prefers_the_pad_side_leaf | @invariant | — | 2026-12-16 @ ec92bc1 |
 | KB-shared-11-14 | `shouldYield` | the lower id leads, both directions | test/nav-follow.test.ts::shouldYield_is_the_lower_id_rule | @invariant | — | 2026-12-16 @ ec92bc1 |
+| KB-shared-11-15 | `groundActions` | a stand goal grounds the primary standAt plus the R3d standAlt alternative; the host's reach goals get no alternative | test/goap-stand.test.ts::shared_stand_goal_grounds_the_alternative_stand_action | — | — | 2026-12-18 @ 3870b9f |
+| KB-shared-11-16 | `alternativeStandAction` | the alternative is a distinct standAlt:<key> action with the primary's STAND effect; the penalty keeps the primary cheaper | test/goap-stand.test.ts::shared_alternative_stand_action_adds_the_penalty | @invariant | — | 2026-12-18 @ 3870b9f |
+| KB-shared-11-17 | `alternativeStandPoint` | the nearest clear point in the stand's place, 0.4–1.0 m from the resolved stand | test/goap-stand.test.ts::shared_alternative_stand_point_is_the_clear_ring | @invariant | — | 2026-12-18 @ 3870b9f |
 <!-- /generated -->
 
 
@@ -127,7 +130,7 @@ linked from the `X` rows rather than restated here.
 | KB-shared-13.4-7 | S | bot fact record | `buildWorldState` (`state.ts`) | flat record | fact key → value | per sense tick | per tick |
 | KB-shared-13.4-8 | S | arbiter latches | `judge` (`arbiter.ts`) | `Mind` | — | per bot per tick | per session latch |
 | KB-shared-13.4-9 | S | sense rows | `SENSE_TICK_HZ` (`sense.ts`), `SensePawn`, `BotSense` | rows | bot id → row | host | per tick → host §13 |
-| KB-shared-13.4-10 | S | action set and plan | `createBotContext` (`actions.ts`), `groundActions`, `estimateSeconds`, `chooseGoal` (`goap.ts`) | pure | — | per plan | per plan, stateless |
+| KB-shared-13.4-10 | S | action set and plan | `createBotContext` (`actions.ts`), `groundActions`, `alternativeStandAction` (`actions.ts`), `alternativeStandPoint` (`nav/stand.ts`), `estimateSeconds`, `chooseGoal` (`goap.ts`) | pure | — | per plan | per plan, stateless |
 | KB-shared-13.4-11 | S | cover / aim solves | `evaluateCover` (`cover.ts`), `nearestCover`, `sampleAim` (`aim.ts`) | pure | — | per bot | per plan |
 | KB-shared-13.4-12 | S | traces and sweeps | `traceHitscan` (`hitscan.ts`), `traceIndexed`, `sweepSegment`, `sweepIndexed`, `sweepDag` | pure | — | both | stateless; `MIN_HIT_DISTANCE` is shooter-only |
 | KB-shared-13.4-13 | B | fire / grenade gates | `FireGate`, `GrenadeGate` (`grenade.ts`), `admitFire`/`admitGrenade` | per client | seq → accepted | host `onFrame` | per session |
