@@ -159,3 +159,16 @@ test("r5_stuck_lines_carry_the_duration", () => {
   assert.match(brain, /stuck: avoid .*dt=\$\{stuckDur\}s/);
   assert.match(brain, /stuck: exhausted .*dt=\$\{stuckDur\}s/);
 });
+
+// Task 369 — the planner correctness POC: the crossing-guard re-plan's fresh deadline,
+// the hoisted cold-retry deadline and the three-set filtering (the 368 base lacks all three).
+test("r5_planner_correctness", () => {
+  const planner = read("packages/bot-client/proto/brain/planner.ts");
+  assert.match(planner, /replanWithout:[\s\S]*?const guardDeadline = Math\.min\(req\.deadline, clock\(\) \+ budgetMs\);/);
+  assert.match(planner, /chooseCombatGoal\(state, ladder, withoutDoor, ctx, \(g\) => planOpts\(g, guardDeadline\)/);
+  assert.match(planner, /const coldDeadline = Math\.min\(req\.deadline, clock\(\) \+ req\.doctrine\.plan\.coldPlanBudgetMs\);/);
+  assert.match(planner, /planOpts\(g, coldDeadline\)/);
+  assert.match(planner, /const combatWithoutFirst = combat\.filter\(\(act\) => act\.id !== first\);/);
+  assert.match(planner, /const missionWithoutFirst = availableMission\.filter\(\(act\) => act\.id !== first\);/);
+  assert.match(planner, /actionsForGoal\(g, withoutDoor, combatWithoutFirst, missionWithoutFirst, goal\.id\)/);
+});

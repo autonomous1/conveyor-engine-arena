@@ -31,6 +31,8 @@ import { chooseCombatGoal, combatActionsFor, combatGoalsFor, combatHeuristic } f
  * @internal Exported for test/bot-plan-seams.test.ts.
  * @post A combat goal gets `combat`; the mission goal gets `missionActions`; any
  *       other goal gets `actions` (the defaults keep the pure-test call small).
+ * @post `missionId` defaults to the goal's own id (the pure-test call); the brain passes
+ *       the mission goal's id, so a non-mission goal asking for that id still gets the union.
  * @why A mission goal must not inherit the ladder union's extra places (the e1
  *      exit) or leave the shared route through a combat action (254).
  */
@@ -117,13 +119,13 @@ export function choosePlan(req: PlanRequest): PlanChoice {
   const availableMission = req.blockedActions.size === 0 ? req.missionActions : req.missionActions.filter((act) => !req.blockedActions.has(act.id));
   log(`plan ladder target=${req.target ?? "-"} combat=${combat.length} goals=${ladder.map((g) => `${g.id}@${g.priority(state)}`).join(",")}`);
   let attemptedGoal: string | undefined;
-  const planOpts = (g: Goal): PlanOptions => {
+  const planOpts = (g: Goal, deadlineMs: number = planDeadline): PlanOptions => {
     attemptedGoal = g.id;
     const estimate = estimateSeconds(g, ctx, req.placements, req.stand);
     return {
       minCost: ctx.minActionS,
       heuristic: heuristicFor(g, estimate, combat, ctx),
-      deadlineMs: planDeadline,
+      deadlineMs,
       now: () => clock(),
       ...(options.maxExpand !== undefined ? { maxExpand: options.maxExpand } : {}),
       ...(options.maxEvaluations !== undefined ? { maxEvaluations: options.maxEvaluations } : {}),
@@ -132,17 +134,24 @@ export function choosePlan(req: PlanRequest): PlanChoice {
   log("plan start");
   let plan = chooseCombatGoal(state, ladder, availableActions, ctx, planOpts, (g) => actionsForGoal(g, availableActions, combat, availableMission, goal.id));
   if (!plan && req.reason === "safety") {
-    plan = chooseCombatGoal(state, ladder, availableActions, ctx, (g) => ({
-      ...planOpts(g),
-      deadlineMs: Math.min(req.deadline, clock() + req.doctrine.plan.coldPlanBudgetMs),
-    }), (g) => actionsForGoal(g, availableActions, combat, availableMission, goal.id));
+    // R5 369 (#2): one cold-retry deadline for the whole ladder; the per-goal clock()
+    // would let the total cold retry run coldBudget x goals.
+    const coldDeadline = Math.min(req.deadline, clock() + req.doctrine.plan.coldPlanBudgetMs);
+    plan = chooseCombatGoal(state, ladder, availableActions, ctx, (g) => planOpts(g, coldDeadline), (g) => actionsForGoal(g, availableActions, combat, availableMission, goal.id));
   }
   const choice: PlanChoice = {
     plan,
     attemptedGoal,
     replanWithout: (first: string): Plan | undefined => {
+      // R5 369 (#1): a fresh guard deadline at the closure's call time; the initial
+      // planDeadline may already be consumed by the initial plan (the guard then saw
+      // now >= planDeadline at its first goal and gave up: "door: give up after crossing").
+      const guardDeadline = Math.min(req.deadline, clock() + budgetMs);
+      // R5 369 (#4): filter the first id from each real set; the mission set is not the union.
       const withoutDoor = availableActions.filter((act) => act.id !== first);
-      const next = chooseCombatGoal(state, ladder, withoutDoor, ctx, planOpts, (g) => actionsForGoal(g, withoutDoor, combat, withoutDoor, goal.id));
+      const combatWithoutFirst = combat.filter((act) => act.id !== first);
+      const missionWithoutFirst = availableMission.filter((act) => act.id !== first);
+      const next = chooseCombatGoal(state, ladder, withoutDoor, ctx, (g) => planOpts(g, guardDeadline), (g) => actionsForGoal(g, withoutDoor, combatWithoutFirst, missionWithoutFirst, goal.id));
       choice.attemptedGoal = attemptedGoal;
       return next;
     },

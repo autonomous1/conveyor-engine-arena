@@ -66,3 +66,12 @@ test("combat_goal_keeps_the_combat_set", () => {
   const heuristic = heuristicFor(ASSAULT, estimate, COMBAT, CTX);
   assert.equal(heuristic({} as WorldState), 2);
 });
+
+// Task 369 — the actionsForGoal missionId default: the mission set is selected by
+// the explicit mission id (the brain always passes it) and by the goal's own id
+// (the pure-test call); any other goal uses the union.
+test("mission_goal_uses_the_explicit_mission_id", () => {
+  const MISSION_ACTIONS = [{ id: "goTo:c", pre: {}, eff: { at: "c" }, cost: 1 }] as Action<BotCtx>[];
+  assert.strictEqual(actionsForGoal(MISSION, SHARED, COMBAT, MISSION_ACTIONS, MISSION.id), MISSION_ACTIONS);
+  assert.strictEqual(actionsForGoal(MISSION, SHARED, COMBAT, MISSION_ACTIONS, "reach:other"), SHARED);
+});
