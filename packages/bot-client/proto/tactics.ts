@@ -1,16 +1,21 @@
 /**
  * Task 314 T0 — the fire-and-maneuver primitives: overwatch, roles/buddies,
  * sectors, formation slots, the flank-aware position score and the spacing check.
+ * Task 315 T1 adds the live react-to-contact decision and the assault bound step.
  *
  * Pure geometry/assignment over plain points: no session, no world mutation, no
- * clock, no randomness. The T1+ drills and the leader orders consume these.
+ * clock, no randomness. The T1 live caller (`brain/steps.ts`) supplies the live
+ * poses; the T0 fixture and the coder migration keep the primitive contract.
  */
 // ARCHITECTURE: standalone pure primitives (no imports from the brain besides the
 //   shared LOS/eye constants): overwatchFor (a mate with LOS and ammo), assignRoles/
 //   buddyPairs, sectorFor/inSector, formationSlots (wedge/file/line), flankScore
-//   (cover + flank - spread - move) and spacingOk.
-// Wiring: the T1 drills/the brain's leader (later); the T0 fixture
-//   (`probe/tactics-check.ts`) and the coder migration. No session is mutated.
+//   (cover + flank - spread - move), spacingOk, and the T1 reactToContact/
+//   pickFlank/boundPoint overlay.
+// Wiring: the T1 live caller is proto/brain/steps.ts runAttack; the T0 fixture
+//   (`probe/tactics-check.ts`) and the coder migration keep the primitive proof.
+//   The live pump assumes a live mate has ammo (the client world has no mate ammo).
+//   No session is mutated.
 // Order: the overwatch check reads the shared LOS; the flank score reads the shared
 //   EYE_HEIGHT and the caller's boxes; the tunables come from doctrine.tactics.
 // Invariants: pure and deterministic (no Date.now/Math.random); every function
@@ -43,6 +48,44 @@ export type FlankWeights = {
   spread: number;
   move: number;
   minSpacingM: number;
+};
+
+/** The T1 role labels the live drill assigns. */
+export type TacticsRole = "overwatch" | "support" | "assault";
+
+/** The doctrine.tactics group (the live T1 reader; the schema stays brain-json.ts). */
+export type TacticsTunables = {
+  minM: number;
+  maxM: number;
+  suppressSeconds: number;
+  overwatchLosM: number;
+  sectorCount: number;
+  formationSpacingM: number;
+  flankWeight: number;
+  spreadWeight: number;
+  moveWeight: number;
+  nextFireMs: number;
+  hurtWindowMs: number;
+  standoffLogMs: number;
+  coverM: number;
+};
+
+/** One live react-to-contact result: the leader, roles, cover and the flank pick. */
+export type TacticsContact = {
+  leaderId: number;
+  threatId: number;
+  actors: TacticsPawn[];
+  roles: Map<number, TacticsRole>;
+  /** The actor the T1 rule uses as the base of fire (LOS + ammo); undefined when none. */
+  overwatchId: number | undefined;
+  /** The T0 overwatchFor result per actor (mover id -> covering mate id). */
+  overwatchers: Map<number, number | undefined>;
+  /** The leader's flank pick on the T0 ring, if one free point exists. */
+  flank: (TacticsPoint & { score: number }) | undefined;
+  leaderLos: boolean;
+  anyLos: boolean;
+  contact: boolean;
+  underFire: boolean;
 };
 
 /** The formation kinds the leader can order. */
@@ -91,6 +134,176 @@ export function overwatchFor(
     if (!hasLineOfSight(eyeOf(mate), eyeOf(threat), boxes)) continue;
     best = mate;
     bestD = d;
+  }
+  return best;
+}
+
+/**
+ * T1 react-to-contact: the leader, roles, overwatch coverage and the flank pick.
+ * The actor with the best LOS+ammo within `overwatchLosM` is the base of fire (leader
+ * preferred); the remaining actor order gives support then assault. Contact is a
+ * valid base of fire or `underFire`; a visible threat beyond the overwatch range is
+ * pre-contact approach. This is the live caller the T0 left for the T1.
+ * @post Two actors -> overwatch + assault; 3+ -> overwatch + support + assault.
+ *       No valid LOS+ammo actor -> the T0 order labels, no actual overwatch, so
+ *       the movers hold (the no-mover rule). The leader picks the flank on the T0 ring.
+ */
+export function reactToContact(
+  actors: readonly TacticsPawn[],
+  threat: TacticsPawn,
+  boxes: TacticsBox,
+  tunables: TacticsTunables,
+  opts: {
+    leaderId?: number;
+    underFire?: boolean;
+    pointOk?: (point: TacticsPoint) => boolean;
+  } = {},
+): TacticsContact | undefined {
+  const sorted = [...actors].filter((actor) => Number.isFinite(actor.id)).sort((a, b) => a.id - b.id);
+  if (sorted.length < 2) return undefined;
+  const leader = sorted.find((actor) => actor.id === opts.leaderId) ?? sorted[0]!;
+  const threatEye = eyeOf(threat);
+  const leaderLos = hasLineOfSight(eyeOf(leader), threatEye, boxes);
+  const anyLos = sorted.some((actor) => hasLineOfSight(eyeOf(actor), threatEye, boxes));
+  const underFire = opts.underFire === true;
+  // A base of fire needs LOS AND ammo AND to be within the T0 overwatch range.
+  // Without the range the role label claimed an overwatcher that overwatchFor
+  // correctly rejects (the first 315 live run: 15 such mismatches, all holding).
+  const qualified = sorted
+    .filter((actor) => (actor.ammo ?? 0) > 0
+      && Math.hypot(actor.x - threat.x, actor.z - threat.z) <= tunables.overwatchLosM
+      && hasLineOfSight(eyeOf(actor), threatEye, boxes))
+    .sort((a, b) => Math.hypot(a.x - threat.x, a.z - threat.z) - Math.hypot(b.x - threat.x, b.z - threat.z) || a.id - b.id);
+  // Contact is a valid base of fire, or incoming fire. A visible threat beyond
+  // the overwatch range is pre-contact approach (the existing attack closes).
+  const contact = qualified.length > 0 || underFire;
+  if (!contact) return undefined;
+
+  const overwatch = qualified.find((actor) => actor.id === leader.id) ?? qualified[0];
+  const roles = new Map<number, TacticsRole>();
+  if (overwatch !== undefined) {
+    roles.set(overwatch.id, "overwatch");
+    const rest = sorted.filter((actor) => actor.id !== overwatch.id);
+    rest.forEach((actor, index) => roles.set(actor.id, index === 0 && sorted.length >= 3 ? "support" : "assault"));
+  } else {
+    for (const [id, role] of assignRoles(sorted)) roles.set(id, role);
+  }
+  const overwatchers = new Map<number, number | undefined>();
+  for (const actor of sorted) overwatchers.set(actor.id, overwatchFor(actor, threat, sorted, boxes, tunables.overwatchLosM)?.id);
+  const flank = pickFlank(
+    leader,
+    threat,
+    sorted,
+    boxes,
+    { flank: tunables.flankWeight, spread: tunables.spreadWeight, move: tunables.moveWeight, minSpacingM: tunables.formationSpacingM },
+    tunables,
+    opts.pointOk,
+  );
+  return {
+    leaderId: leader.id,
+    threatId: threat.id,
+    actors: sorted,
+    roles,
+    overwatchId: overwatch?.id,
+    overwatchers,
+    flank,
+    leaderLos,
+    anyLos,
+    contact,
+    underFire,
+  };
+}
+
+/**
+ * T1 leader's flank pick: sample the ring around the threat (8–15 m, clamped to
+ * minM/maxM) over `sectorCount * 2` bearings and keep the best T0 flank score.
+ * @post A free point (when `pointOk` is given) with the highest flankScore; higher
+ *       is better. The enemy yaw uses the T0 angle convention.
+ */
+export function pickFlank(
+  leader: TacticsPawn,
+  threat: TacticsPawn,
+  mates: readonly TacticsPawn[],
+  boxes: TacticsBox,
+  weights: FlankWeights,
+  tunables: Pick<TacticsTunables, "minM" | "maxM" | "sectorCount">,
+  pointOk?: (point: TacticsPoint) => boolean,
+): (TacticsPoint & { score: number }) | undefined {
+  const maxD = Math.max(tunables.minM, tunables.maxM);
+  const lo = Math.min(maxD, Math.max(tunables.minM, 8));
+  const hi = Math.max(lo, Math.min(maxD, 15));
+  const distances = lo === hi ? [lo] : [lo, (lo + hi) / 2, hi];
+  const samples = Math.max(1, Math.round(tunables.sectorCount)) * 2;
+  let best: (TacticsPoint & { score: number }) | undefined;
+  for (const distance of distances) {
+    for (let i = 0; i < samples; i += 1) {
+      const angle = (i / samples) * Math.PI * 2;
+      const point: TacticsPoint = {
+        x: threat.x + Math.sin(angle) * distance,
+        y: threat.y,
+        z: threat.z + Math.cos(angle) * distance,
+      };
+      if (pointOk !== undefined && !pointOk(point)) continue;
+      const score = flankScore(
+        point,
+        threat,
+        mates,
+        boxes,
+        weights,
+        Math.hypot(point.x - leader.x, point.z - leader.z),
+      );
+      if (best === undefined || score > best.score) best = { ...point, score };
+    }
+  }
+  return best;
+}
+
+/**
+ * T1 assault bound: the next point toward the leader's flank, 3–8 m (the final
+ * bound reaches the flank). The point is chosen for cover/flank with `flankScore`.
+ * The caller's `pointOk` filters walls; the caller re-checks the overwatcher.
+ * @post The returned point is no farther than maxStepM from `from` (unless the
+ *       final point is the flank itself) and has `covered` = the threat cannot see it.
+ */
+export function boundPoint(
+  from: TacticsPawn,
+  flank: TacticsPoint,
+  threat: TacticsPawn,
+  mates: readonly TacticsPawn[],
+  boxes: TacticsBox,
+  weights: FlankWeights,
+  opts: {
+    minStepM?: number;
+    maxStepM?: number;
+    pointOk?: (point: TacticsPoint) => boolean;
+  } = {},
+): (TacticsPoint & { covered: boolean; score: number }) | undefined {
+  const dx = flank.x - from.x;
+  const dz = flank.z - from.z;
+  const remaining = Math.hypot(dx, dz);
+  if (remaining < 1e-6) {
+    return { x: flank.x, y: flank.y, z: flank.z, covered: coverScore(flank, threat, boxes) === 1, score: 0 };
+  }
+  const maxStep = opts.maxStepM ?? 8;
+  const minStep = opts.minStepM ?? 3;
+  const step = remaining <= maxStep ? remaining : Math.max(minStep, maxStep);
+  const baseYaw = Math.atan2(dx, dz);
+  // The final bound goes to the flank itself; earlier bounds sample small offsets
+  // around the bearing so a cover point beside the line can win.
+  const offsets = remaining <= maxStep ? [0] : [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05];
+  let best: (TacticsPoint & { covered: boolean; score: number }) | undefined;
+  for (const offset of offsets) {
+    const yaw = baseYaw + offset;
+    const point: TacticsPoint = {
+      x: from.x + Math.sin(yaw) * step,
+      y: from.y,
+      z: from.z + Math.cos(yaw) * step,
+    };
+    if (opts.pointOk !== undefined && !opts.pointOk(point)) continue;
+    const score = flankScore(point, threat, mates, boxes, weights, step);
+    if (best === undefined || score > best.score) {
+      best = { ...point, covered: coverScore(point, threat, boxes) === 1, score };
+    }
   }
   return best;
 }

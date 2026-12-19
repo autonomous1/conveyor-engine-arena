@@ -15,7 +15,10 @@
 //   the brain's tests; the runtime wraps the Running a binder returns.
 // Order: targetFor -> bind -> STEP_BINDERS -> begin; the runAttack/returnFire path calls
 //   planPursuit/planToPoint -> createFollower; the attack ticks at 1000/INPUT_HZ with the
-//   passed `now` and reads the T0 tunables through D.tactics.*/policy.params.
+//   passed `now` and reads the T0 tunables through D.tactics.*/policy.params. The T1 live
+//   caller computes reactToContact each tick, emits TACTICS react/overwatch/suppress/bound/
+//   hold, and gates every movement input on the overwatchFor result (the mate-ammo fact is
+//   not in the client world; the live pump assumes a mate is loaded).
 // Invariants: each plan-step kind has one binder (test: plan_step_map_covers_every_kind);
 //   the attack clock is the passed `now` and the tick is the fixed INPUT_HZ
 //   (test: tactics_attack_clock_and_tunables); a step's kind/arg are set by its binder,
@@ -46,8 +49,16 @@ import {
   otherPawns,
   placeY,
   pursuitStalled,
+  standFree,
   triple,
 } from "../nav/move.js";
+import {
+  boundPoint,
+  reactToContact,
+  type TacticsContact,
+  type TacticsPawn,
+  type TacticsRole,
+} from "../tactics.js";
 
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
@@ -461,7 +472,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       if (nearest > D.attack.retreatEscapeM) return;
       const step = plan!.follower.step(pose(), otherPawns(session), ++tick);
-      session.input.sendInput(step.input);
+      sendMove(step.input);
       if (step.status !== "running") {
         if (step.status === "arrived" && plan!.kind === "cover") {
           // The cover test picked the point; verify the attacker's sight line
@@ -519,6 +530,58 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   // than the check window (7 s vs 6 s): the audit found the old prune (>6 s) removed
   // the boundary sample a tick before the check (>=6 s) could use it — 0 fires.
   const progressSamples: Array<{ x: number; z: number; at: number }> = [];
+  // T1 live drill state: the current contact role/flank/overwatch, the support
+  // suppress window, the assault bound follower, and the no-mover gate.
+  let currentTactics: TacticsContact | undefined;
+  let currentRole: TacticsRole | undefined;
+  let lastTacticsKey = "";
+  let lastHoldLog = 0;
+  let suppressStartedAt = 0;
+  let suppressDone = false;
+  let bound: { follower: ReturnType<typeof createFollower>; to: { x: number; z: number }; at: number } | undefined;
+  let lastCloseKey = "";
+  let hadTactics = false;
+  const rawSend = session.input.sendInput.bind(session.input);
+  /**
+   * T1 no-mover gate: while in contact, a pawn moves only if a mate has LOS to
+   * the threat (and, offline, ammo). This is the live overwatchFor rule; the
+   * mate-ammo fact is not in the client world, so the live pump uses 1 for
+   * teammates (logged as mateAmmo=assumed) and the fixture keeps the ammo-0 case.
+   */
+  const sendMove = (command: Parameters<typeof session.input.sendInput>[0]): void => {
+    const selfNow = session.world.self();
+    if (currentTactics !== undefined && selfNow !== undefined && currentTactics.overwatchers.get(selfNow.id) === undefined) {
+      if (clock() - lastHoldLog > 500) {
+        lastHoldLog = clock();
+        log(`TACTICS hold mover=${selfNow.id} role=${currentRole ?? "-"} threat=${targetId} why=no-overwatch`);
+      }
+      rawSend({ moveX: 0, moveZ: 0, yaw: command.yaw });
+      return;
+    }
+    rawSend(command);
+  };
+  /** The live squad: alive team players; the self carries its real ammo, mates are assumed loaded. */
+  const squadActors = (): TacticsPawn[] => {
+    const selfNow = session.world.self();
+    if (!selfNow) return [];
+    const team = session.world.teamOf?.(selfNow.id);
+    const out: TacticsPawn[] = [];
+    for (const id of session.world.playerIds()) {
+      if (id === opts.operatorId) continue;
+      if (team !== undefined && session.world.teamOf?.(id) !== team) continue;
+      const pose = id === selfNow.id ? selfNow : session.world.others().find((pawn) => pawn.id === id);
+      if (!pose || session.world.healthOf(id)?.dead === true) continue;
+      out.push({
+        id,
+        x: pose.x,
+        y: pose.y,
+        z: pose.z,
+        yaw: pose.yaw,
+        ammo: id === selfNow.id ? session.world.ammo() : 1,
+      });
+    }
+    return out;
+  };
   log("attack: acquire");
   while (clock() < deadline) {
     opts.onTick?.();
@@ -527,6 +590,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     if (!me) return 2;
     const target = session.world.others().find((pawn) => pawn.id === targetId);
     if (!target) {
+      if (hadTactics) log(`TACTICS clear target=${targetId} why=lost`);
       log("attack: lost");
       return 2;
     }
@@ -538,6 +602,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       ? { x: ((target.x - oldest.x) * 1000) / windowMs, z: ((target.z - oldest.z) * 1000) / windowMs }
       : { x: 0, z: 0 };
     if (session.world.healthOf(targetId)?.dead === true) {
+      if (hadTactics) log(`TACTICS clear target=${targetId} why=dead`);
       log("attack: dead");
       return 0;
     }
@@ -555,6 +620,75 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const dz = targetPoint.z - eye.z;
     const range = Math.hypot(dx, dz);
     const los = hasLineOfSightDag(dag, eye, targetPoint);
+    // T1 live caller: the leader's flank, roles and overwatchFor coverage over the
+    // current team and target. The teammate ammo fact is not in the client world;
+    // mates are assumed loaded in the live pump (the fixture keeps the ammo-0 case).
+    const squad = squadActors();
+    const threatPawn: TacticsPawn = { id: targetId, x: target.x, y: target.y, z: target.z, yaw: target.yaw };
+    const tacticsBoxes = [...session.world.aabbs, ...shutDoorBoxes(session)] as unknown as Parameters<typeof reactToContact>[2];
+    const tacticsNow = squad.length >= 2
+      ? reactToContact(
+        squad,
+        threatPawn,
+        tacticsBoxes,
+        D.tactics,
+        {
+          underFire,
+          pointOk: (point) => standFree(session, point.x, point.z, point.y, D.movement.walkClearanceM),
+        },
+      )
+      : undefined;
+    currentTactics = tacticsNow;
+    currentRole = tacticsNow?.roles.get(me.id);
+    if (tacticsNow !== undefined) {
+      const role = currentRole ?? "assault";
+      const overwatch = tacticsNow.overwatchers.get(me.id);
+      const flankText = tacticsNow.flank === undefined
+        ? "-"
+        : `${tacticsNow.flank.x.toFixed(2)},${tacticsNow.flank.z.toFixed(2)}`;
+      const key = [
+        tacticsNow.leaderId,
+        role,
+        overwatch ?? "-",
+        tacticsNow.overwatchId ?? "-",
+        tacticsNow.flank === undefined ? "-" : `${tacticsNow.flank.x.toFixed(0)},${tacticsNow.flank.z.toFixed(0)}`,
+        underFire ? "1" : "0",
+      ].join(":");
+      if (key !== lastTacticsKey) {
+        lastTacticsKey = key;
+        log(`TACTICS react seat=${me.id} role=${role} leader=${tacticsNow.leaderId} threat=${targetId} flank=${flankText} overwatch=${overwatch ?? "-"} overwatchRole=${tacticsNow.overwatchId ?? "-"} underFire=${underFire ? 1 : 0} mateAmmo=assumed`);
+        log(`TACTICS overwatch mover=${me.id} by=${overwatch ?? "-"} threat=${targetId} role=${role} mateAmmo=assumed`);
+        if (overwatch === undefined) {
+          log(`TACTICS hold mover=${me.id} role=${role} threat=${targetId} why=no-overwatch`);
+        }
+        if (role === "support" && suppressStartedAt === 0) {
+          suppressStartedAt = now;
+          suppressDone = false;
+          log(`TACTICS suppress by=${me.id} target=${targetId} seconds=${D.tactics.suppressSeconds} until=${now + D.tactics.suppressSeconds * 1000}`);
+        }
+      }
+      if (role === "support" && suppressStartedAt > 0 && !suppressDone && now - suppressStartedAt >= D.tactics.suppressSeconds * 1000) {
+        suppressDone = true;
+        log(`TACTICS suppress done by=${me.id} target=${targetId}`);
+        log(`TACTICS fire-shift by=${me.id} target=${targetId}`);
+      }
+      if (role === "assault" && range <= D.attack.fireMaxM && los) {
+        const closeKey = `${targetId}`;
+        if (lastCloseKey !== closeKey) {
+          lastCloseKey = closeKey;
+          bound = undefined;
+          log(`TACTICS close mover=${me.id} role=assault threat=${targetId} range=${range.toFixed(1)} los=1`);
+        }
+      }
+    } else {
+      lastTacticsKey = "";
+      bound = undefined;
+      lastCloseKey = "";
+      suppressStartedAt = 0;
+      suppressDone = false;
+    }
+    if (tacticsNow === undefined || currentRole !== "assault") bound = undefined;
+    hadTactics = tacticsNow !== undefined;
     // Fight or flee before trading: a nearly dead or surrounded bot breaks contact.
     const threats = threatsNear(me, D.attack.retreatThreatM);
     if (health && (health.hp < D.attack.retreatHp || threats >= D.attack.retreatThreats)) {
@@ -576,11 +710,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         if (Math.hypot(hold.x - me.x, hold.z - me.z) > D.attack.coverReachM) {
           const yaw = Math.atan2(hold.x - me.x, hold.z - me.z);
           const slide = slideYaw(session, me, yaw, D.attack.standoffProbeM, D.attack.slideOffsetsRad);
-          session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
+          sendMove({ ...moveIntent(slide, 1, 0), yaw: slide });
         } else {
           // 280: the hold is a non-moving phase; the host keeps the last input
           // frame, so a silent branch keeps the previous walk pressing.
-          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
+          sendMove({ moveX: 0, moveZ: 0, yaw: me.yaw });
           const broken = !hasLineOfSightDag(dag, eye, targetPoint);
           if (broken !== hold.broken) {
             hold.broken = broken;
@@ -599,6 +733,58 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     }
     if (range > D.attack.fireMaxM || !los) {
       const pose: Pose = { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw };
+      if (tacticsNow !== undefined && currentRole === "assault" && tacticsNow.flank !== undefined) {
+        const tacticalOverwatch = tacticsNow.overwatchers.get(me.id);
+        const flankDistance = Math.hypot(me.x - tacticsNow.flank.x, me.z - tacticsNow.flank.z);
+        if (tacticalOverwatch === undefined) {
+          sendMove({ moveX: 0, moveZ: 0, yaw: me.yaw });
+          await delay(1000 / INPUT_HZ);
+          continue;
+        }
+        if (flankDistance <= 1.5) bound = undefined;
+        if (flankDistance > 1.5) {
+          pursuit = undefined;
+          if (bound === undefined) {
+            const next = boundPoint(
+              { id: me.id, x: me.x, y: me.y, z: me.z, yaw: me.yaw, ammo: session.world.ammo() },
+              tacticsNow.flank,
+              threatPawn,
+              squad,
+              tacticsBoxes,
+              { flank: D.tactics.flankWeight, spread: D.tactics.spreadWeight, move: D.tactics.moveWeight, minSpacingM: D.tactics.formationSpacingM },
+              { pointOk: (point) => standFree(session, point.x, point.z, point.y, D.movement.walkClearanceM) },
+            );
+            if (next !== undefined) {
+              const planned = planToPoint(session, pose, next, cache, log, D.movement.walkClearanceM);
+              if (planned) {
+                bound = {
+                  follower: createFollower(planned.points, planned.grid, { radius: session.world.pawnRadius }),
+                  to: { x: next.x, z: next.z },
+                  at: now,
+                };
+                log(`TACTICS bound mover=${me.id} from=${me.x.toFixed(2)},${me.z.toFixed(2)} to=${next.x.toFixed(2)},${next.z.toFixed(2)} cover=${next.covered ? 1 : 0} overwatch=${tacticalOverwatch} target=${targetId}`);
+              } else {
+                log(`TACTICS hold mover=${me.id} role=assault threat=${targetId} why=no-bound-plan`);
+              }
+            }
+          }
+          if (bound !== undefined) {
+            tick += 1;
+            const step = bound.follower.step(pose, otherPawns(session), tick);
+            sendMove(step.input);
+            if (step.status !== "running") {
+              log(`TACTICS bound done mover=${me.id} to=${bound.to.x.toFixed(2)},${bound.to.z.toFixed(2)}`);
+              bound = undefined;
+            }
+            if (!approached) {
+              approached = true;
+              log("attack: approach");
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+        }
+      }
       const stale = pursuit === undefined
         || now - pursuit.at >= D.pursuit.replanMs
         || Math.hypot(pursuit.target.x - target.x, pursuit.target.z - target.z) >= D.pursuit.driftM;
@@ -622,7 +808,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       if (pursuit) {
         tick += 1;
         const step = pursuit.follower.step(pose, otherPawns(session), tick);
-        session.input.sendInput(step.input);
+        sendMove(step.input);
         if (step.status !== "running") pursuit = undefined;
       } else {
         const yaw = Math.atan2(dx, dz);
@@ -630,7 +816,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         const slide = slideYaw(session, me, yaw, D.attack.straightProbeM, D.attack.slideOffsetsRad);
         if (slide !== yaw) {
           if (lastAttackPhase !== "straight-slide") log(`attack: straight slide at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${yaw.toFixed(2)}->${slide.toFixed(2)}`);
-          session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
+          sendMove({ ...moveIntent(slide, 1, 0), yaw: slide });
         } else if (wallAhead(session, me, yaw, D.attack.straightProbeM)) {
           // 280: cornered — every slide is blocked, so holding beats pressing
           // the face. Re-plans continue each tick until a route appears.
@@ -638,9 +824,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
             nextStraightHoldLog = now + 500;
             log(`attack: straight hold at=${me.x.toFixed(2)},${me.z.toFixed(2)}`);
           }
-          session.input.sendInput({ moveX: 0, moveZ: 0, yaw });
+          sendMove({ moveX: 0, moveZ: 0, yaw });
         } else {
-          session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
+          sendMove({ ...moveIntent(yaw, 1, 0), yaw });
         }
         if (!fallbackLogged) {
           fallbackLogged = true;
@@ -678,7 +864,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           facing = true;
           log(`attack: face yaw=${aimYaw.toFixed(2)} pose=${me.yaw.toFixed(2)}`);
         }
-        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
         await delay(D.attack.faceSettleMs);
         continue;
       }
@@ -698,11 +884,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           }
         }
         if (!blocked) {
-          session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
+          sendMove({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
         } else if (side !== 0) {
-          session.input.sendInput({ ...moveIntent(back + side, 1, 0), yaw: aimYaw });
+          sendMove({ ...moveIntent(back + side, 1, 0), yaw: aimYaw });
         } else {
-          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+          sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
         }
         if (now >= nextStandoffLog) {
           nextStandoffLog = now + STANDOFF_LOG_MS;
@@ -737,7 +923,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               // reliably gets (0.7 m made the approach never finish).
               if (dCover > D.tactics.coverM) {
                 const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
-                session.input.sendInput({ ...moveIntent(yawC, 1, 0), yaw: yawC });
+                sendMove({ ...moveIntent(yawC, 1, 0), yaw: yawC });
                 if (now >= nextCoverLog) {
                   nextCoverLog = now + 500;
                   log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
@@ -746,7 +932,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
                 continue;
               }
               if (now - coverAt < coverHoldMs) {
-                session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+                sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
                 if (now >= nextCoverLog) {
                   nextCoverLog = now + 500;
                   log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0`);
@@ -767,7 +953,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint);
               if (dPeek > 0.5 && !losPeek) {
                 const yawP = Math.atan2(p.x - me.x, p.z - me.z);
-                session.input.sendInput({ ...moveIntent(yawP, 1, 0), yaw: yawP });
+                sendMove({ ...moveIntent(yawP, 1, 0), yaw: yawP });
                 await delay(1000 / INPUT_HZ);
                 continue;
               }
@@ -794,7 +980,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         // 280: a fire frame carries no movement, and the host keeps applying the
         // last input, so the previous pursue/standoff wish would keep walking the
         // pawn into the wall while it fires. Zero it for the whole fire band.
-        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
         if (now >= nextFire) {
           attackLine("fire", 1, range, los);
           // 305: a foe is the legal target, not a corridor blocker. Block on the
