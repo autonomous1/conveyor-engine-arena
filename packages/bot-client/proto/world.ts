@@ -10,6 +10,7 @@ import type { ArenaView } from "../../../src/shared/arena-view.js";
 import type { ClaimRow, MsgRow } from "../../../src/shared/bot-protocol.js";
 import type { GrenadePose } from "../../../src/shared/grenade.js";
 import { yawFromQuat } from "../../../src/shared/look.js";
+import { LASER_MS } from "../../../src/shared/hitscan.js";
 import { pickupBoxSource, type PickupKind, type PickupPlacement } from "../../../src/shared/pickups.js";
 import { parseBakedRegions, type BakedRegionsFile } from "../../../src/shared/nav/regions.js";
 import { placeAt, parseSceneGraph, type CabState, type SceneGraph } from "../../../src/shared/scene-graph.js";
@@ -41,6 +42,17 @@ export type ElevatorCab = { id: string; y: number; doorsOpen: boolean; stop: num
  * One static arena collision box from arena.json.
  */
 export type WorldAabb = ArenaView["aabbs"][number];
+
+/** One host laser segment (the T0 incoming fact): shooter, ray, and the host's expiry time. */
+export type LaserPose = {
+  shooter: number;
+  from: { x: number; y: number; z: number };
+  to: { x: number; y: number; z: number };
+  until: number;
+};
+
+/** The nearest incoming bolt the T0 observation reads. */
+export type Incoming = { shooter: number; ageMs: number; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number } };
 
 /**
  * Leaf geometry from `arena.json`. Open and locked live on `door()`.
@@ -208,7 +220,25 @@ export type BotWorld = {
   /** Returns a short reason when the file is not a baked region graph. */
   loadRegions(file: unknown, hash?: string): string | undefined;
   applySnapshot(snap: PoseSnapshot): void;
+  /** R5 314: the host's laser frames (the T0 incoming fact), newest last, bounded. */
+  lasers(): readonly LaserPose[];
+  applyLaser(pose: LaserPose): void;
+  /**
+   * R5 314: the nearest hostile bolt whose ray passes near the self (or ends near
+   * it) within the 1.5 s window; teammates and the self are excluded.
+   * @post Returns undefined without a self or a qualifying bolt.
+   */
+  incoming(now: number): Incoming | undefined;
 };
+
+/** 2D distance from a point to a segment (the laser ray near check). */
+function segmentNear(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0;
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+}
 
 /**
  * Create an empty world from arena.json; welcome and frames fill it.
@@ -240,6 +270,8 @@ export function createBotWorld(view: WorldView): BotWorld {
   const grenadePoses = new Map<number, GrenadePose>();
   /** Stop poses, newest last, bounded by {@link LANDED_CAP}. */
   const landedPoses: GrenadePose[] = [];
+  /** R5 314: the recent host laser frames (the T0 incoming ring; 32 entries). */
+  const laserPoses: LaserPose[] = [];
   const claimRows = new Map<string, ClaimRow>();
   let sawClaims = false;
   /** Host signal rows, oldest first, bounded by {@link MSG_RING}. */
@@ -316,6 +348,31 @@ export function createBotWorld(view: WorldView): BotWorld {
       if (pose.stop !== true) return;
       landedPoses.push(pose);
       if (landedPoses.length > LANDED_CAP) landedPoses.shift();
+    },
+    lasers() {
+      return [...laserPoses];
+    },
+    applyLaser(pose) {
+      laserPoses.push(pose);
+      if (laserPoses.length > 32) laserPoses.shift();
+    },
+    incoming(now) {
+      const selfPawn = self();
+      if (!selfPawn) return undefined;
+      const selfTeam = this.teamOf(selfPawn.id);
+      const near = pawnRadius + 0.5;
+      let best: Incoming | undefined;
+      for (const laser of laserPoses) {
+        if (laser.shooter === selfPawn.id) continue;
+        if (selfTeam !== undefined && this.teamOf(laser.shooter) === selfTeam) continue;
+        const ageMs = now - (laser.until - LASER_MS);
+        if (ageMs < 0 || ageMs > 1_500) continue;
+        if (segmentNear(selfPawn.x, selfPawn.z, laser.from.x, laser.from.z, laser.to.x, laser.to.z) > near) continue;
+        if (best === undefined || ageMs < best.ageMs) {
+          best = { shooter: laser.shooter, ageMs, from: laser.from, to: laser.to };
+        }
+      }
+      return best;
     },
     claims() {
       return claimRows;

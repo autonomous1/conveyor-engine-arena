@@ -85,6 +85,27 @@ export type BrainDoctrine = {
     rideSummonMs: number;
     rideWaitMs: number;
   };
+  /**
+   * R5 314 (T0): the fire-and-maneuver tunables (the research §3.7): the bounds,
+   * the suppression window, the overwatch LOS range, the sector count, the formation
+   * spacing, the flank-score weights and the attack clock/tunables (the code
+   * review's #5/#6).
+   */
+  tactics: {
+    minM: number;
+    maxM: number;
+    suppressSeconds: number;
+    overwatchLosM: number;
+    sectorCount: number;
+    formationSpacingM: number;
+    flankWeight: number;
+    spreadWeight: number;
+    moveWeight: number;
+    nextFireMs: number;
+    hurtWindowMs: number;
+    standoffLogMs: number;
+    coverM: number;
+  };
   team: { doorClaimTtlMs: number; doneClaimTtlMs: number };
   /** R2 follower/ORCA tunables (the R2d defaults 3.0/2.0/2.5/0.7/40; the review §3 bounds in the genome). */
   nav: { neighborDistM: number; timeHorizonS: number; portalZoneM: number; portalSpeedScale: number; stuckTicks: number };
@@ -158,6 +179,21 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     rideSummonMs: 30_000,
     rideWaitMs: 60_000,
   },
+  tactics: {
+    minM: 3,
+    maxM: 15,
+    suppressSeconds: 4,
+    overwatchLosM: 20,
+    sectorCount: 4,
+    formationSpacingM: 2,
+    flankWeight: 1,
+    spreadWeight: 0.5,
+    moveWeight: 0.05,
+    nextFireMs: 250,
+    hurtWindowMs: 1_500,
+    standoffLogMs: 500,
+    coverM: 1.2,
+  },
   team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
   /** The R2d follower/ORCA defaults (the pre-JSON constants; the review §3 bounds in the genome). */
   nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40 },
@@ -230,7 +266,7 @@ function nums(raw: Record<string, unknown>, key: string, path: string, fallback:
  */
 function mergeDoctrine(raw: unknown): BrainDoctrine {
   const doc = section(raw, "doctrine");
-  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team", "nav"], "doctrine");
+  only(doc, ["plan", "pursuit", "attack", "movement", "executors", "predict", "team", "nav", "tactics"], "doctrine");
   const plan = section(doc.plan, "doctrine.plan");
   only(plan, ["replanMs", "planBudgetMs", "threatPlanBudgetMs", "coldPlanBudgetMs", "exhaustedWaitMs", "altStandPenaltyM"], "doctrine.plan");
   const pursuit = section(doc.pursuit, "doctrine.pursuit");
@@ -239,6 +275,8 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs", "standoffProbeM", "straightProbeM", "slideOffsetsRad", "faceRad", "faceSettleMs"], "doctrine.attack");
   const movement = section(doc.movement, "doctrine.movement");
   only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM", "walkClearanceM", "queueHoldMs", "queueArrivalM", "teamSpreadA", "pickupWaitMs", "graphWaitMs", "useWaitMs", "rideSummonMs", "rideWaitMs"], "doctrine.movement");
+  const tactics = section(doc.tactics, "doctrine.tactics");
+  only(tactics, ["minM", "maxM", "suppressSeconds", "overwatchLosM", "sectorCount", "formationSpacingM", "flankWeight", "spreadWeight", "moveWeight", "nextFireMs", "hurtWindowMs", "standoffLogMs", "coverM"], "doctrine.tactics");
   const teamDoc = section(doc.team, "doctrine.team");
   const nav = section(doc.nav, "doctrine.nav");
   only(nav, ["neighborDistM", "timeHorizonS", "portalZoneM", "portalSpeedScale", "stuckTicks"], "doctrine.nav");
@@ -315,6 +353,21 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
     team: {
       doorClaimTtlMs: num(teamDoc, "doorClaimTtlMs", "doctrine.team", D.team.doorClaimTtlMs),
       doneClaimTtlMs: num(teamDoc, "doneClaimTtlMs", "doctrine.team", D.team.doneClaimTtlMs),
+    },
+    tactics: {
+      minM: num(tactics, "minM", "doctrine.tactics", D.tactics.minM),
+      maxM: num(tactics, "maxM", "doctrine.tactics", D.tactics.maxM),
+      suppressSeconds: num(tactics, "suppressSeconds", "doctrine.tactics", D.tactics.suppressSeconds),
+      overwatchLosM: num(tactics, "overwatchLosM", "doctrine.tactics", D.tactics.overwatchLosM),
+      sectorCount: num(tactics, "sectorCount", "doctrine.tactics", D.tactics.sectorCount),
+      formationSpacingM: num(tactics, "formationSpacingM", "doctrine.tactics", D.tactics.formationSpacingM),
+      flankWeight: num(tactics, "flankWeight", "doctrine.tactics", D.tactics.flankWeight),
+      spreadWeight: num(tactics, "spreadWeight", "doctrine.tactics", D.tactics.spreadWeight),
+      moveWeight: num(tactics, "moveWeight", "doctrine.tactics", D.tactics.moveWeight),
+      nextFireMs: num(tactics, "nextFireMs", "doctrine.tactics", D.tactics.nextFireMs),
+      hurtWindowMs: num(tactics, "hurtWindowMs", "doctrine.tactics", D.tactics.hurtWindowMs),
+      standoffLogMs: num(tactics, "standoffLogMs", "doctrine.tactics", D.tactics.standoffLogMs),
+      coverM: num(tactics, "coverM", "doctrine.tactics", D.tactics.coverM),
     },
     nav: {
       neighborDistM: num(nav, "neighborDistM", "doctrine.nav", D.nav.neighborDistM),
@@ -1004,6 +1057,8 @@ export function observeCombat(
   const trackedThreatId = threat ? threat.id : lastThreatId;
   const threatGone = trackedThreatId !== undefined && !hostiles(session, opts.enemies).some((pawn) => pawn.id === trackedThreatId);
   const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, boxes) : undefined;
+  // R5 314: the host's laser near-misses (the incoming fact); underFire = hp drop || incoming.
+  const incoming = session.world.incoming?.(now);
   const away = self && graph && threat ? awayPoint(session, threat) : undefined;
   const placeOf = (p: { x: number; y: number; z: number }): string => (graph ? session.world.placeOf(p)?.id ?? "" : "");
   const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
@@ -1047,6 +1102,8 @@ export function observeCombat(
       // sampled cover — a point ≥2 m away by construction — and used the *visible*
       // threat, whose LOS is clear by definition; either made it unfulfillable.)
       inCover: !!(self && nearestHostile && !hostileLos),
+      incoming: incoming !== undefined,
+      underFire: now - clock.at < 1_500 || incoming !== undefined,
     },
     healthCrates,
     ammoCrates,

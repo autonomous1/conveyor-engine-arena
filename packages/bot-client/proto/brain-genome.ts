@@ -62,6 +62,11 @@ export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "doctrine.plan.coldPlanBudgetMs", min: 500, max: 10_000, step: 250 },
   { path: "doctrine.plan.exhaustedWaitMs", min: 500, max: 5_000, step: 250 },
   { path: "doctrine.plan.altStandPenaltyM", min: 0.25, max: 5, step: 0.25 },
+  // R5 314 (T0): the fire-and-maneuver tunables (four genes; the count reaches the 50 cap).
+  { path: "doctrine.tactics.overwatchLosM", min: 5, max: 40, step: 1 },
+  { path: "doctrine.tactics.formationSpacingM", min: 1, max: 5, step: 0.25 },
+  { path: "doctrine.tactics.sectorCount", min: 1, max: 8, step: 1 },
+  { path: "doctrine.tactics.flankWeight", min: 0, max: 3, step: 0.1 },
   { path: "doctrine.pursuit.replanMs", min: 50, max: 1_000, step: 25 },
   { path: "doctrine.pursuit.driftM", min: 0.2, max: 5, step: 0.1 },
   { path: "doctrine.pursuit.windowMs", min: 100, max: 2_000, step: 50 },

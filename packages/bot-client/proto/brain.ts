@@ -703,6 +703,10 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       await sleepRest(loopStart);
       continue;
     }
+    const incomingNow = session.world.incoming?.(clock());
+    if (incomingNow !== undefined) {
+      log(`INCOMING at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${incomingNow.shooter} age=${(incomingNow.ageMs / 1000).toFixed(2)}s`);
+    }
     const hpNow = session.world.health?.()?.hp;
     // Track the last hp, not the running minimum: after a heal the next hit is
     // a drop again and must refresh `underFire` (F6 in the hunt review).

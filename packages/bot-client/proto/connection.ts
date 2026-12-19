@@ -436,6 +436,7 @@ function applyArenaText(world: BotWorld, text: string, onLog?: (line: string) =>
   } else if (frame.t === "health") world.applyHealth(frame);
   else if (frame.t === "grenade") world.applyGrenade(frame);
   else if (frame.t === "loadout") world.applyLoadout(frame);
+  else if (frame.t === "laser") world.applyLaser(frame);
   else if (frame.t === "sceneGraph") {
     const reason = world.loadSceneGraph(frame.graph, frame.hash);
     if (reason) onLog?.(`scene graph: ${reason}`);

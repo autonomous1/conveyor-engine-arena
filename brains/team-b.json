@@ -27,13 +27,28 @@
     "movement": {
       "teamQueueM": 1.6,
       "teamSpreadM": 0.9
+    },
+    "tactics": {
+      "minM": 4,
+      "maxM": 18,
+      "suppressSeconds": 5,
+      "overwatchLosM": 24,
+      "sectorCount": 4,
+      "formationSpacingM": 2.5,
+      "flankWeight": 0.8,
+      "spreadWeight": 0.7,
+      "moveWeight": 0.08,
+      "nextFireMs": 275,
+      "hurtWindowMs": 1500,
+      "standoffLogMs": 500,
+      "coverM": 1.4
     }
   },
   "policy": {
     "params": {
       "coverFire": 1,
       "burstMs": 2000,
-      "peekOutM": 1.0,
+      "peekOutM": 1,
       "coverHoldMs": 600
     }
   }
