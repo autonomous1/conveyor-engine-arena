@@ -161,6 +161,8 @@ export type GroundMissionInput = {
   stand: Stand | undefined;
   doctrine: BrainDoctrine;
   log: (line: string) => void;
+  /** R5 371: the operator's pawn id (excluded from the team pad point, as teamCentroid excludes it). */
+  operatorId?: number;
 };
 
 /**
@@ -171,14 +173,15 @@ export type GroundMissionInput = {
  * @see groundActions
  */
 export function groundMission(input: GroundMissionInput): { actions: Action<BotCtx>[]; missionActions: Action<BotCtx>[]; doorAdded: number } {
-  const { session, graph, goal, placements, stand, doctrine: D, log } = input;
+  const { session, graph, goal, placements, stand, doctrine: D, log, operatorId } = input;
   const teamPadPoint = (): { x: number; z: number } | undefined => {
     const selfP = session.world.self();
     if (selfP === undefined) return undefined;
     const teamP = session.world.teamOf(selfP.id);
     const mates = teamP === undefined
       ? [selfP]
-      : [selfP, ...session.world.others()].filter((pawn) => session.world.teamOf(pawn.id) === teamP);
+      // R5 371: the operator is not a formation mate (the code review's #10; teamCentroid already excludes it).
+      : [selfP, ...session.world.others()].filter((pawn) => session.world.teamOf(pawn.id) === teamP && pawn.id !== operatorId);
     if (mates.length === 0) return undefined;
     return {
       x: mates.reduce((sum, pawn) => sum + pawn.x, 0) / mates.length,

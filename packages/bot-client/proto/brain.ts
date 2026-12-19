@@ -527,7 +527,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // unlocked-door merge and the ammo drop); the brain keeps the team pin, the alternative
     // stand wiring and the grounding cache.
     const groundStarted = performance.now();
-    const groundedActions = groundMission({ session, graph, goal, placements, stand, doctrine: D, log });
+    const groundedActions = groundMission({ session, graph, goal, placements, stand, doctrine: D, log, operatorId: opts.operatorId });
     actions = groundedActions.actions;
     missionActions = groundedActions.missionActions;
     // 285/325: a team order exits as a team — one door, one source. The pin is
