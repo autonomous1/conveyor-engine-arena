@@ -14,11 +14,14 @@
 //   the alternative-stand target; the loop calls begin(id); the attack helpers are exported for
 //   the brain's tests; the runtime wraps the Running a binder returns.
 // Order: targetFor -> bind -> STEP_BINDERS -> begin; the runAttack/returnFire path calls
-//   planPursuit/planToPoint -> createFollower.
+//   planPursuit/planToPoint -> createFollower; the attack ticks at 1000/INPUT_HZ with the
+//   passed `now` and reads the T0 tunables through D.tactics.*/policy.params.
 // Invariants: each plan-step kind has one binder (test: plan_step_map_covers_every_kind);
-//   a step's kind/arg are set by its binder, never re-parsed from the id; the step adapters
-//   choose no stand/door/route (the shared standAlt is the only alternative action); no
-//   Math.random/Date.now additions (the brain's clock is passed in).
+//   the attack clock is the passed `now` and the tick is the fixed INPUT_HZ
+//   (test: tactics_attack_clock_and_tunables); a step's kind/arg are set by its binder,
+//   never re-parsed from the id; the step adapters choose no stand/door/route (the shared
+//   standAlt is the only alternative action); no Math.random/Date.now additions (the brain's
+//   clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
 import { DEFAULT_DOCTRINE, type BrainDoctrine } from "../brain-json.js";

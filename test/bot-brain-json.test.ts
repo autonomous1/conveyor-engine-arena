@@ -51,6 +51,21 @@ const DEFAULTS = {
     rideSummonMs: 30_000,
     rideWaitMs: 60_000,
   },
+  tactics: {
+    minM: 3,
+    maxM: 15,
+    suppressSeconds: 4,
+    overwatchLosM: 20,
+    sectorCount: 4,
+    formationSpacingM: 2,
+    flankWeight: 1,
+    spreadWeight: 0.5,
+    moveWeight: 0.05,
+    nextFireMs: 250,
+    hurtWindowMs: 1_500,
+    standoffLogMs: 500,
+    coverM: 1.2,
+  },
   team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
   nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40 },
   executors: {
@@ -84,6 +99,20 @@ test("load_brain_validates_with_json_paths_and_merges_defaults", () => {
     assert.equal(loaded.id, "test");
     assert.equal(loaded.doctrine.plan.planBudgetMs, 700);
     assert.equal(loaded.doctrine.plan.replanMs, 5_000, "a missing key keeps the default");
+
+    const tactics = loadBrain(file("tactics.json", { v: 1, doctrine: { tactics: { flankWeight: 2 } } }));
+    assert.equal(tactics.doctrine.tactics.flankWeight, 2);
+    assert.equal(tactics.doctrine.tactics.overwatchLosM, 20, "a missing tactics key keeps the default");
+    assert.throws(
+      () => loadBrain(file("tactics-unknown.json", { v: 1, doctrine: { tactics: { nope: 1 } } })),
+      /doctrine\.tactics\.nope/,
+      "an unknown tactics key names the JSON path",
+    );
+    assert.throws(
+      () => loadBrain(file("tactics-type.json", { v: 1, doctrine: { tactics: { sectorCount: "4" } } })),
+      /doctrine\.tactics\.sectorCount/,
+      "a wrong tactics type names the JSON path",
+    );
 
     assert.throws(
       () => loadBrain(file("unknown.json", { v: 1, doctrine: { plan: { nope: 1 } } })),

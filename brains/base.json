@@ -31,6 +31,21 @@
       "teamSpreadM": 1.2,
       "teamQueueM": 2
     },
+    "tactics": {
+      "minM": 3,
+      "maxM": 15,
+      "suppressSeconds": 4,
+      "overwatchLosM": 20,
+      "sectorCount": 4,
+      "formationSpacingM": 2,
+      "flankWeight": 1,
+      "spreadWeight": 0.5,
+      "moveWeight": 0.05,
+      "nextFireMs": 250,
+      "hurtWindowMs": 1500,
+      "standoffLogMs": 500,
+      "coverM": 1.2
+    },
     "executors": {
       "arm": {
         "attempts": 8,

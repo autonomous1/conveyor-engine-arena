@@ -2,10 +2,10 @@
  * Arena world model for a connected bot. No Node builtins and no WebSocket.
  * Snapshots supply pawn poses. Arena frames supply doors, keys, and the scene graph.
  */
-// ARCHITECTURE: The bot's arena model: pawns, doors, elevators, grenade poses, pickups, claims, messages, scene graph, regions, and the last players frame's teams.
-// Wiring: connection.ts builds it from welcome/frames (including `t: "grenade"` and the players frame's `teams`); the brain reads it.
-// Order: A `players` frame replaces the id set and the team map together; `applyWelcome` seeds only the id set.
-// Invariants: `teamOf` is undefined for an id off the last players frame (and for a pawn with no team).
+// ARCHITECTURE: The bot's arena model: pawns, doors, elevators, grenade poses, pickups, claims, messages, scene graph, regions, the last players frame's teams and the T0 laser ring (the incoming fact).
+// Wiring: connection.ts builds it from welcome/frames (including `t: "grenade"`, `t: "laser"` and the players frame's `teams`); the brain reads it.
+// Order: A `players` frame replaces the id set and the team map together; `applyWelcome` seeds only the id set; the laser ring keeps the newest 32 poses.
+// Invariants: `teamOf` is undefined for an id off the last players frame (and for a pawn with no team); `incoming()` excludes the self and teammates and reads only bolts near the self within the 1.5 s window.
 import type { ArenaView } from "../../../src/shared/arena-view.js";
 import type { ClaimRow, MsgRow } from "../../../src/shared/bot-protocol.js";
 import type { GrenadePose } from "../../../src/shared/grenade.js";
@@ -227,6 +227,9 @@ export type BotWorld = {
    * R5 314: the nearest hostile bolt whose ray passes near the self (or ends near
    * it) within the 1.5 s window; teammates and the self are excluded.
    * @post Returns undefined without a self or a qualifying bolt.
+   * @invariant Only a hostile bolt within 1.5 s and near the self qualifies
+   *            (test: tactics_incoming_laser_fact).
+   * @see LASER_MS
    */
   incoming(now: number): Incoming | undefined;
 };

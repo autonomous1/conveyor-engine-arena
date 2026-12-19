@@ -237,6 +237,30 @@
       "step": 0.25
     },
     {
+      "path": "doctrine.tactics.overwatchLosM",
+      "min": 5,
+      "max": 40,
+      "step": 1
+    },
+    {
+      "path": "doctrine.tactics.formationSpacingM",
+      "min": 1,
+      "max": 5,
+      "step": 0.25
+    },
+    {
+      "path": "doctrine.tactics.sectorCount",
+      "min": 1,
+      "max": 8,
+      "step": 1
+    },
+    {
+      "path": "doctrine.tactics.flankWeight",
+      "min": 0,
+      "max": 3,
+      "step": 0.1
+    },
+    {
       "path": "doctrine.pursuit.replanMs",
       "min": 50,
       "max": 1000,

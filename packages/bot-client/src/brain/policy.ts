@@ -9,12 +9,14 @@
 //   templates, the highest-priority goal that plans, the combat floor heuristic and the GOAP
 //   satisfies check; it consumes sense.ts and brain-json.ts, and never owns nav/step state.
 // Wiring: brain.ts builds the VocabularyInput and calls combatFactsFor/combatActionsFor/
-//   combatGoalsFor/chooseCombatGoal; the planner uses combatHeuristic/satisfies.
+//   combatGoalsFor/chooseCombatGoal; the planner uses combatHeuristic/satisfies; the
+//   brain's groundMission call passes the R5 371 operatorId.
 // Order: observe (sense) -> combatFactsFor/combatActionsFor/combatGoalsFor -> chooseCombatGoal
 //   (the planner's PlanRequest) -> the planner.
 // Invariants: the policy tier is required (no silent hard-coded vocabulary); the JSON contract
 //   stays brain-json.ts; the combat goal ranking is priority then array order (chooseGoal's tie
-//   rule); no nav/step state and no date/random call.
+//   rule); the team pad point excludes the operator (as teamCentroid does); no nav/step state
+//   and no date/random call.
 import type { BotCtx } from "../../../../src/shared/bots/actions.js";
 import { goTo, groundActions, pickup, placeOfPickup } from "../../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../../src/shared/bots/goap.js";
@@ -161,6 +163,8 @@ export type GroundMissionInput = {
   stand: Stand | undefined;
   doctrine: BrainDoctrine;
   log: (line: string) => void;
+  /** R5 371: the operator's pawn id (excluded from the team pad point, as teamCentroid excludes it). */
+  operatorId?: number;
 };
 
 /**
@@ -171,14 +175,15 @@ export type GroundMissionInput = {
  * @see groundActions
  */
 export function groundMission(input: GroundMissionInput): { actions: Action<BotCtx>[]; missionActions: Action<BotCtx>[]; doorAdded: number } {
-  const { session, graph, goal, placements, stand, doctrine: D, log } = input;
+  const { session, graph, goal, placements, stand, doctrine: D, log, operatorId } = input;
   const teamPadPoint = (): { x: number; z: number } | undefined => {
     const selfP = session.world.self();
     if (selfP === undefined) return undefined;
     const teamP = session.world.teamOf(selfP.id);
     const mates = teamP === undefined
       ? [selfP]
-      : [selfP, ...session.world.others()].filter((pawn) => session.world.teamOf(pawn.id) === teamP);
+      // R5 371: the operator is not a formation mate (the code review's #10; teamCentroid already excludes it).
+      : [selfP, ...session.world.others()].filter((pawn) => session.world.teamOf(pawn.id) === teamP && pawn.id !== operatorId);
     if (mates.length === 0) return undefined;
     return {
       x: mates.reduce((sum, pawn) => sum + pawn.x, 0) / mates.length,

@@ -5,13 +5,15 @@
 // ARCHITECTURE: The thin bot entry and mission loop: goal claim, the R3 step runtime/step binding wiring,
 //   the R4 module composition (sense/policy/planner/steps), the team door pin and the crossing guard,
 //   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface;
-//   the R5-363 stuck-`dt` duration instrumentation lives here.
+//   the R5-363 stuck-`dt` duration instrumentation and the R5 314 INCOMING log live here;
+//   the R5 371 operatorId pass to groundMission/teamCentroid is wired here.
 // Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world and builds one
 //   mission sense (createMissionSense), the policy/grounding calls (combatFactsFor/groundMission), the planner
 //   (choosePlan) and one step binding (createStepBinding) per run; the R3 `StepRuntime` (brain/runtime.ts)
 //   resolves each plan step; the nav seam owns movement; the R4 modules own the observations (sense.ts),
 //   the policy adapter/grounding (policy.ts), the plan choice (planner.ts) and the step adapters/attack
-//   (steps.ts); the 359 shared stand-action half is used through the shared wiring.
+//   (steps.ts); the 359 shared stand-action half is used through the shared wiring; the R5 371
+//   operatorId flows to groundMission/teamCentroid and the R5 314 INCOMING line reads the world's laser fact.
 // Order: a step result is handled before a new plan — failed and stuck share the runtime's one retry; an
 //   exhausted resolve waits the bounded cooldown and blocks the action/target for the run; the
 //   committed-crossing suppression holds the four protected triggers before the planner; the mission's

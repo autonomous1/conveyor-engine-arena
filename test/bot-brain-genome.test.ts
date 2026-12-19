@@ -13,6 +13,10 @@ const PATHS = [
   "doctrine.plan.exhaustedWaitMs",
   "doctrine.plan.altStandPenaltyM",
   "doctrine.attack.fireMinM",
+  "doctrine.tactics.overwatchLosM",
+  "doctrine.tactics.formationSpacingM",
+  "doctrine.tactics.sectorCount",
+  "doctrine.tactics.flankWeight",
 ] as const;
 
 test("genome_paths_are_numeric_and_immutable", () => {

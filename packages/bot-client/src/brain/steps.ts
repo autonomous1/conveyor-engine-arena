@@ -14,14 +14,18 @@
 //   the alternative-stand target; the loop calls begin(id); the attack helpers are exported for
 //   the brain's tests; the runtime wraps the Running a binder returns.
 // Order: targetFor -> bind -> STEP_BINDERS -> begin; the runAttack/returnFire path calls
-//   planPursuit/planToPoint -> createFollower.
+//   planPursuit/planToPoint -> createFollower; the attack ticks at 1000/INPUT_HZ with the
+//   passed `now` and reads the T0 tunables through D.tactics.*/policy.params.
 // Invariants: each plan-step kind has one binder (test: plan_step_map_covers_every_kind);
-//   a step's kind/arg are set by its binder, never re-parsed from the id; the step adapters
-//   choose no stand/door/route (the shared standAlt is the only alternative action); no
-//   Math.random/Date.now additions (the brain's clock is passed in).
+//   the attack clock is the passed `now` and the tick is the fixed INPUT_HZ
+//   (test: tactics_attack_clock_and_tunables); a step's kind/arg are set by its binder,
+//   never re-parsed from the id; the step adapters choose no stand/door/route (the shared
+//   standAlt is the only alternative action); no Math.random/Date.now additions (the brain's
+//   clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
 import { DEFAULT_DOCTRINE, type BrainDoctrine } from "../brain-json.js";
+import { INPUT_HZ } from "../../../../src/shared/look.js";
 import type { Navigator, NavTarget } from "../nav/service.js";
 import type { Running, Triple } from "../nav/types.js";
 import { EYE_HEIGHT, moveIntent } from "../../../../src/shared/look.js";
@@ -349,7 +353,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const me = session.world.self();
     log(`ATTACK seat=${me?.id ?? "?"} phase=${phase} target=${targetId} range=${range.toFixed(1)} los=${los ? 1 : 0} plan=${plan} at=${me ? `${me.x.toFixed(2)},${me.z.toFixed(2)}` : "?"}`);
   };
-  const STANDOFF_LOG_MS = 500;
+  const STANDOFF_LOG_MS = D.tactics.standoffLogMs;
   /** Non-player pawns within `radius` of `me`. */
   const threatsNear = (me: { x: number; z: number }, radius: number): number => {
     // Interim teams: every player is friendly, every NPC is the enemy. The
@@ -477,7 +481,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           return;
         }
       }
-      await delay(50);
+      await delay(1000 / INPUT_HZ);
     }
   };
   const cache = createNavCache();
@@ -494,7 +498,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   // return. The knobs are policy params (the brain JSON), no new doctrine key.
   const coverFire = (opts.policy?.params.coverFire ?? 0) > 0;
   const burstMs = opts.policy?.params.burstMs ?? 700;
-  const peekOutM = opts.policy?.params.peekOutM ?? 1.2;
+  const peekOutM = opts.policy?.params.peekOutM ?? D.tactics.coverM;
   const coverHoldMs = opts.policy?.params.coverHoldMs ?? 1500;
   let coverPhase: "hold" | "peek" | "burst" = "hold";
   let coverPoint: { x: number; y: number; z: number } | undefined;
@@ -544,7 +548,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const health = session.world.health();
     if (health !== undefined && lastHp !== undefined && health.hp < lastHp) hurtAt = now;
     lastHp = health?.hp;
-    const underFire = now - hurtAt < 1_500;
+    const underFire = now - hurtAt < D.tactics.hurtWindowMs || session.world.incoming?.(now) !== undefined;
     const eye = { x: me.x, y: me.y + session.world.pawnHeight * 0.8, z: me.z };
     const targetPoint = { x: target.x, y: target.y + session.world.pawnHeight * 0.75, z: target.z };
     const dx = targetPoint.x - eye.x;
@@ -731,14 +735,14 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               const dCover = Math.hypot(me.x - coverPoint.x, me.z - coverPoint.z);
               // The cover point is behind a wall; 1.2 m is the closest the capsule
               // reliably gets (0.7 m made the approach never finish).
-              if (dCover > 1.2) {
+              if (dCover > D.tactics.coverM) {
                 const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
                 session.input.sendInput({ ...moveIntent(yawC, 1, 0), yaw: yawC });
                 if (now >= nextCoverLog) {
                   nextCoverLog = now + 500;
                   log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
                 }
-                await delay(50);
+                await delay(1000 / INPUT_HZ);
                 continue;
               }
               if (now - coverAt < coverHoldMs) {
@@ -747,7 +751,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
                   nextCoverLog = now + 500;
                   log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0`);
                 }
-                await delay(50);
+                await delay(1000 / INPUT_HZ);
                 continue;
               }
               const pdx = target.x - coverPoint.x;
@@ -764,7 +768,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               if (dPeek > 0.5 && !losPeek) {
                 const yawP = Math.atan2(p.x - me.x, p.z - me.z);
                 session.input.sendInput({ ...moveIntent(yawP, 1, 0), yaw: yawP });
-                await delay(50);
+                await delay(1000 / INPUT_HZ);
                 continue;
               }
               coverPhase = "burst";
@@ -810,7 +814,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
             const why = blocker.id === opts.operatorId ? "operator" : selfTeam !== undefined && session.world.teamOf(blocker.id) === selfTeam ? "friend" : "not-hostile";
             log(`attack: friendly_blocked id=${blocker.id} why=${why}`);
           } else {
-            nextFire = now + 250;
+            nextFire = now + D.tactics.nextFireMs;
             burstShots += 1;
             session.input.fire(aimYaw, pitch);
             log(`attack: fire range=${range.toFixed(1)} los=${los ? "yes" : "no"} yaw=${aimYaw.toFixed(2)}`);
@@ -818,7 +822,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         }
       }
     }
-    await delay(50);
+    await delay(1000 / INPUT_HZ);
   }
   attackLine("timeout", 0, 0, false);
   log("attack: timeout");
@@ -896,6 +900,7 @@ export function createStepBinding(ctx: StepBindingContext): StepBinding {
         if (stopped) throw new Error("returnFire stopped");
       },
       timeoutMs: Math.max(2_000, deadline - clock()),
+      now: clock,
     })
       .then((code) => {
         outcome = code === 0 ? "done" : "failed";

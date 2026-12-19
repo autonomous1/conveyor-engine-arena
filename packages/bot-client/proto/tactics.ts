@@ -69,6 +69,9 @@ function eyeOf(pawn: { x: number; y: number; z: number }): { x: number; y: numbe
  * (within `losM`) and ammo. The mover itself and ammo-less mates never qualify.
  * @post Returns the nearest qualifying mate (ties: the lower id), else undefined.
  *       The LOS is the shared trace from the mate's eye to the threat's eye.
+ * @invariant The mover is never its own overwatcher and an ammo-less mate never
+ *            qualifies (test: tactics_overwatch_on_off).
+ * @see assignRoles
  */
 export function overwatchFor(
   mover: TacticsPawn,
@@ -98,6 +101,8 @@ export function overwatchFor(
  * @post Every actor gets exactly one role; with 1 actor it is overwatch; with 2
  *       it is overwatch + assault; with 3+ the first is overwatch, the second is
  *       support and the rest are assault. Pure order-preserving.
+ * @invariant Every actor gets exactly one role and the order is preserved
+ *            (test: tactics_roles_and_buddies).
  */
 export function assignRoles(actors: readonly TacticsPawn[]): Map<number, "overwatch" | "support" | "assault"> {
   const roles = new Map<number, "overwatch" | "support" | "assault">();
@@ -110,6 +115,8 @@ export function assignRoles(actors: readonly TacticsPawn[]): Map<number, "overwa
 /**
  * T0 buddies: pair the actors in order (the last unpaired when odd).
  * @post Deterministic adjacent pairs: [0,1], [2,3], ...; the odd tail is a single.
+ * @invariant The pairs are adjacent and ordered, the odd tail a single
+ *            (test: tactics_roles_and_buddies).
  */
 export function buddyPairs(actors: readonly TacticsPawn[]): TacticsPawn[][] {
   const pairs: TacticsPawn[][] = [];
@@ -122,13 +129,19 @@ export function buddyPairs(actors: readonly TacticsPawn[]): TacticsPawn[][] {
  * rotated by `axis` (the leader's chosen squad axis).
  * @post `count <= 0` returns `axis`; the centers are evenly spaced and cover the
  *       full circle (the sector width is 2pi/count).
+ * @invariant The centers are evenly spaced across the circle
+ *            (test: tactics_sectors).
  */
 export function sectorFor(index: number, count: number, axis = 0): number {
   if (count <= 0) return axis;
   return axis + (index / count) * Math.PI * 2;
 }
 
-/** Whether a bearing falls inside the sector centered at `center` (± halfWidth). */
+/**
+ * Whether a bearing falls inside the sector centered at `center` (± halfWidth).
+ * @invariant A bearing within halfWidth of the center is inside
+ *            (test: tactics_sectors).
+ */
 export function inSector(bearing: number, center: number, halfWidth: number): boolean {
   return Math.abs(angleTo(center, bearing)) <= halfWidth;
 }
@@ -138,6 +151,9 @@ export function inSector(bearing: number, center: number, halfWidth: number): bo
  * `spacing`. Wedge: the pairs at ±45° behind; file: single file behind; line:
  * abreast. The leader is not included (slots start at the first follower).
  * @post `wedge`/`file`/`line` return `actors-1` slots; the leader is at (0,0).
+ * @invariant The slots are returned in index order with the leader excluded
+ *            (test: tactics_formations).
+ * @see FormationKind
  */
 export function formationSlots(
   kind: FormationKind,
@@ -167,7 +183,11 @@ export function formationSlots(
   return slots;
 }
 
-/** The cover term for a candidate: 1 when the threat's eye cannot see the point. */
+/**
+ * The cover term for a candidate: 1 when the threat's eye cannot see the point.
+ * @invariant 1 only when the threat's eye cannot see the point
+ *            (test: tactics_flank_score).
+ */
 export function coverScore(point: TacticsPoint, threat: TacticsPawn, boxes: TacticsBox): number {
   return hasLineOfSight(eyeOf(point), eyeOf(threat), boxes) ? 0 : 1;
 }
@@ -179,6 +199,8 @@ export function coverScore(point: TacticsPoint, threat: TacticsPawn, boxes: Tact
  *         - wMove * pathCost.
  * @post Higher is better; the flank term rewards a point off the enemy's facing;
  *       the spread term penalizes clustering; the move term is the caller's path.
+ * @invariant The blind side scores above the front; cover, spread and move act as
+ *            specified (test: tactics_flank_score).
  */
 export function flankScore(
   point: TacticsPoint,
@@ -199,7 +221,11 @@ export function flankScore(
   return cover + weights.flank * flank - weights.spread * gap - weights.move * pathCost;
 }
 
-/** Whether every pair of the points is at least `minSpacing` apart (the spacing enforcement). */
+/**
+ * Whether every pair of the points is at least `minSpacing` apart (the spacing enforcement).
+ * @invariant True only when every pair is at least minSpacing apart
+ *            (test: tactics_spacing).
+ */
 export function spacingOk(points: readonly TacticsPoint[], minSpacing: number): boolean {
   for (let i = 0; i < points.length; i += 1) {
     for (let j = i + 1; j < points.length; j += 1) {

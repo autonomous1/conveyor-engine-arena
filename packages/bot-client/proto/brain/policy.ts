@@ -9,12 +9,14 @@
 //   templates, the highest-priority goal that plans, the combat floor heuristic and the GOAP
 //   satisfies check; it consumes sense.ts and brain-json.ts, and never owns nav/step state.
 // Wiring: brain.ts builds the VocabularyInput and calls combatFactsFor/combatActionsFor/
-//   combatGoalsFor/chooseCombatGoal; the planner uses combatHeuristic/satisfies.
+//   combatGoalsFor/chooseCombatGoal; the planner uses combatHeuristic/satisfies; the
+//   brain's groundMission call passes the R5 371 operatorId.
 // Order: observe (sense) -> combatFactsFor/combatActionsFor/combatGoalsFor -> chooseCombatGoal
 //   (the planner's PlanRequest) -> the planner.
 // Invariants: the policy tier is required (no silent hard-coded vocabulary); the JSON contract
 //   stays brain-json.ts; the combat goal ranking is priority then array order (chooseGoal's tie
-//   rule); no nav/step state and no date/random call.
+//   rule); the team pad point excludes the operator (as teamCentroid does); no nav/step state
+//   and no date/random call.
 import type { BotCtx } from "../../../../src/shared/bots/actions.js";
 import { goTo, groundActions, pickup, placeOfPickup } from "../../../../src/shared/bots/actions.js";
 import type { Action, Fact, Goal, Plan, PlanOptions, WorldState } from "../../../../src/shared/bots/goap.js";

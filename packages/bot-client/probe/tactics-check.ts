@@ -1,15 +1,15 @@
 // Task 314 T0 — the fire-and-maneuver primitives fixture. Runs offline: the pure
-// tactics primitives, the `incoming` laser fact through the proto world, the
+// tactics primitives, the `incoming` laser fact through the src world, the
 // doctrine.tactics values (the defaults + the team variants) and the attack
 // clock/tunables source checks. Prints TACTICS/INCOMING lines.
 import { readFileSync } from "node:fs";
 import { LASER_MS } from "../../../src/shared/hitscan.ts";
-import { DEFAULT_DOCTRINE, loadBrain } from "../proto/brain-json.ts";
-import { createBotWorld, type LaserPose } from "../proto/world.ts";
+import { DEFAULT_DOCTRINE, loadBrain } from "../src/brain-json.ts";
+import { createBotWorld, type LaserPose } from "../src/world.ts";
 import {
   assignRoles, buddyPairs, flankScore, formationSlots, inSector, overwatchFor, sectorFor, spacingOk,
   type TacticsBox, type TacticsPawn,
-} from "../proto/tactics.ts";
+} from "../src/tactics.ts";
 
 const mover: TacticsPawn = { id: 1, x: 0, y: 0, z: 0 };
 const threat: TacticsPawn = { id: 9, x: 10, y: 0, z: 0, yaw: 0 };
@@ -47,7 +47,7 @@ const moved = flankScore({ x: 10, y: 0, z: -6 }, threat, [], clear, weights, 10)
 console.log(`TACTICS flank blind=${blindSide.toFixed(2)} front=${front.toFixed(2)} covered=${covered.toFixed(2)} crowded=${crowded.toFixed(2)} moved=${moved.toFixed(2)} preferBlind=${blindSide > front ? 1 : 0} coverHelps=${covered > blindSide ? 1 : 0} spreadHelps=${crowded < blindSide ? 1 : 0} moveHelps=${moved < blindSide ? 1 : 0}`);
 console.log(`TACTICS spacing ok=${spacingOk([{ x: 0, y: 0, z: 0 }, { x: 2.5, y: 0, z: 0 }], 2) ? 1 : 0} tight=${spacingOk([{ x: 0, y: 0, z: 0 }, { x: 1.5, y: 0, z: 0 }], 2) ? 1 : 0}`);
 
-// The incoming fact through the proto world: the self at 0,0, the enemy shooter
+// The incoming fact through the src world: the self at 0,0, the enemy shooter
 // at 5,0 firing across the self; the age is derived from the frame's `until`.
 function incomingWorld(team: "a" | "b"): { world: ReturnType<typeof createBotWorld>; now: number } {
   const world = createBotWorld({ pawnRadius: 0.4, pawnHeight: 1.6 });
@@ -85,6 +85,6 @@ const teamA = loadBrain("brains/team-a.json").doctrine.tactics;
 const teamB = loadBrain("brains/team-b.json").doctrine.tactics;
 console.log(`TACTICS doctrine defaults overwatchLosM=${DEFAULT_DOCTRINE.tactics.overwatchLosM} suppressSeconds=${DEFAULT_DOCTRINE.tactics.suppressSeconds} sectorCount=${DEFAULT_DOCTRINE.tactics.sectorCount} teamA.flank=${teamA.flankWeight} teamB.flank=${teamB.flankWeight} differ=${teamA.flankWeight !== teamB.flankWeight ? 1 : 0}`);
 
-const steps = readFileSync(new URL("../proto/brain/steps.ts", import.meta.url), "utf8");
-const brain = readFileSync(new URL("../proto/brain.ts", import.meta.url), "utf8");
+const steps = readFileSync(new URL("../src/brain/steps.ts", import.meta.url), "utf8");
+const brain = readFileSync(new URL("../src/brain.ts", import.meta.url), "utf8");
 console.log(`TACTICS clock now=${/now: clock/.test(steps) ? 1 : 0} inputHz=${/await delay\(1000 \/ INPUT_HZ\)/.test(steps) ? 1 : 0} tunables=${/D\.tactics\.nextFireMs/.test(steps) && /D\.tactics\.hurtWindowMs/.test(steps) ? 1 : 0} incomingLog=${/INCOMING at=/.test(brain) ? 1 : 0}`);

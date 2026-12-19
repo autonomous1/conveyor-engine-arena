@@ -18,13 +18,13 @@ const GOLDEN = [
   {
     file: "brains/soldier-default.json",
     fixture: "test/fixtures/brains/soldier-default.resolved.json",
-    hash: "b7dc8d013ac901039bf20aab4ca1d42ef5c25cdfd5d22c84922b03c063e23e74",
+    hash: "5de7870133f8489e239c34c2d63df3c3d41c104767a4664aa4a93386f86f1393",
     sources: ["brains/base.json", "brains/soldier-default.json"],
   },
   {
     file: "brains/commander-flank.json",
     fixture: "test/fixtures/brains/commander-flank.resolved.json",
-    hash: "f0938292623458f00024e72437926ef10dfc7f1bab1fc43d56fd4b1b29cfd735",
+    hash: "b3b9a95c240a9db33f45435589f887df4344c0f916917a2716b97e2c687bbbef",
     sources: ["brains/base.json", "brains/commander-flank.json"],
   },
 ] as const;

@@ -2,7 +2,8 @@
  * The GA genome: the numeric brain leaves a sweep may address.
  */
 // ARCHITECTURE: The addressable numeric genes over a loaded brain: a bounded
-//   whitelist of JSON paths (doctrine and policy parameters) plus a pure get/set.
+//   whitelist of JSON paths (doctrine and policy parameters, including the R5 314
+//   tactics genes) plus a pure get/set.
 // Wiring: scripts/brain-ga.mjs / scripts/ga-search.mjs read GENE_SPECS and apply
 //   setGene to a loaded brain; `brains/brain-search.json` mirrors the same list
 //   for the campaign; production never writes a gene (only the search does).
@@ -22,7 +23,7 @@ import type { BrainFile } from "./brain-json.js";
  */
 export type GeneSpec = { path: string; min: number; max: number; step: number };
 
-/** The bounded gene set (G2): 45 numeric leaves across the doctrine and the policy params. */
+/** The bounded gene set (G2): 49 numeric leaves across the doctrine and the policy params (the R5 314 T0 adds four tactics genes; still under the 50 cap). */
 export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "policy.params.fireS", min: 1, max: 20, step: 0.5 },
   { path: "policy.params.minM", min: 0.1, max: 5, step: 0.1 },

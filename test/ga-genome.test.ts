@@ -25,6 +25,14 @@ test("the_bounded_gene_set_is_20_to_40_and_matches_the_config", () => {
   for (const r3 of ["doctrine.plan.exhaustedWaitMs", "doctrine.plan.altStandPenaltyM"]) {
     assert.ok(GENE_PATHS.includes(r3), r3);
   }
+  for (const t0 of [
+    "doctrine.tactics.overwatchLosM",
+    "doctrine.tactics.formationSpacingM",
+    "doctrine.tactics.sectorCount",
+    "doctrine.tactics.flankWeight",
+  ]) {
+    assert.ok(GENE_PATHS.includes(t0), t0);
+  }
   for (const gene of GENE_SPECS) {
     assert.ok(gene.min < gene.max, gene.path);
     assert.ok(gene.step > 0, gene.path);
