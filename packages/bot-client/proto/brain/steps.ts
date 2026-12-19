@@ -614,6 +614,8 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const dz = targetPoint.z - eye.z;
     const range = Math.hypot(dx, dz);
     const los = hasLineOfSightDag(dag, eye, targetPoint);
+    // 376: the all-hostile LOS matrix — is any opposing pawn looking at us?
+    const exposed = hostiles(session, opts.enemies).some((pawn) => hasLineOfSightDag(dag, eye, { x: pawn.x, y: pawn.y + session.world.pawnHeight * 0.75, z: pawn.z }));
     // T1 live caller: the leader's flank, roles and overwatchFor coverage over the
     // current team and target. The teammate ammo fact is not in the client world;
     // mates are assumed loaded in the live pump (the fixture keeps the ammo-0 case).
@@ -891,15 +893,16 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         }
       } else {
         // 312: cover fire — walk to cover, hold, peek toward the target, burst.
-        // Reaction mode: only while under fire (an unhit seat keeps firing from
-        // position). coverProactive=1 is the 312b experiment: cover even when the
-        // target is visible and the seat is not under fire.
-        if (coverFire && !underFire && !coverProactive && coverPhase !== "burst") {
+        // 376: any hostile LOS (exposed) or under fire -> cover, unless the role
+        // is providing cover fire (overwatch/support); the cover-fire roles keep
+        // firing/suppressing. The unhit seats still burn when not exposed.
+        const coverFireRole = currentRole === "overwatch" || currentRole === "support";
+        if (coverFire && !coverFireRole && !exposed && !underFire && !coverProactive && coverPhase !== "burst") {
           coverPhase = "burst";
           burstAt = now;
           burstShots = 0;
         }
-        if (coverFire && (underFire || coverProactive) && coverPhase !== "burst") {
+        if (coverFire && !coverFireRole && (exposed || underFire || coverProactive) && coverPhase !== "burst") {
           // Pick once per cycle; the 5 s refresh reset the hold timer before it
           // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
           // re-picked after a burst (coverPoint cleared below) or a lost target.
@@ -929,6 +932,18 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               // The cover point is behind a wall; 1.2 m is the closest the capsule
               // reliably gets (0.7 m made the approach never finish).
               if (dCover > D.tactics.coverM) {
+                if (dCover > 3) {
+                  // 375: the cover point is far/unreachable; peek from the current
+                  // position so HOLD/PEEK/BURST still peeks.
+                  const cdx = target.x - me.x;
+                  const cdz = target.z - me.z;
+                  const clen = Math.hypot(cdx, cdz) || 1;
+                  peekPoint = { x: me.x + (cdx / clen) * peekOutM, z: me.z + (cdz / clen) * peekOutM };
+                  coverPhase = "peek";
+                  log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${me.x.toFixed(2)},${me.z.toFixed(2)} why=cover-far`);
+                  await delay(1000 / INPUT_HZ);
+                  continue;
+                }
                 const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
                 sendMove({ ...moveIntent(yawC, 1, 0), yaw: yawC });
                 if (now >= nextCoverLog) {

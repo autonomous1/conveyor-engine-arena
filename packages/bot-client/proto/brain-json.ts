@@ -1069,17 +1069,17 @@ export function observeCombat(
   const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
-  // 312: the nearest hostile within cover range (visible or not) — its sight line
-  // to the self's eye is what `inCover` reports as broken.
-  const nearestHostile = self === undefined
-    ? undefined
+  // 376: the LOS matrix — compare every nearby hostile's sight line to the self,
+  // not only the nearest one. `inCover` is true only when no hostile has LOS.
+  const hostileRows = self === undefined
+    ? []
     : hostiles(session, opts.enemies)
       .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - self.x, pawn.z - self.z) }))
       .filter((row) => row.d <= 20)
-      .sort((a, b) => a.d - b.d)[0]?.pawn;
-  const hostileLos = nearestHostile !== undefined && eye !== undefined
-    ? hasLineOfSight({ x: nearestHostile.x, y: nearestHostile.y + EYE_HEIGHT, z: nearestHostile.z }, eye, boxes)
-    : false;
+      .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id);
+  const nearestHostile = hostileRows[0]?.pawn;
+  const hostileLos = hostileRows.some((row) => eye !== undefined
+    && hasLineOfSight({ x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }, eye, boxes));
   return {
     vars: {
       hp,
@@ -1106,7 +1106,7 @@ export function observeCombat(
       // self is broken. (The proto required the self within 0.8 m of the nearest
       // sampled cover — a point ≥2 m away by construction — and used the *visible*
       // threat, whose LOS is clear by definition; either made it unfulfillable.)
-      inCover: !!(self && nearestHostile && !hostileLos),
+      inCover: !!(self && hostileRows.length > 0 && !hostileLos),
       incoming: incoming !== undefined,
       underFire: now - clock.at < 1_500 || incoming !== undefined,
     },
