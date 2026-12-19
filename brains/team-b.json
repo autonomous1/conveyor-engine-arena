@@ -47,6 +47,7 @@
   "policy": {
     "params": {
       "coverFire": 1,
+      "coverProactive": 0,
       "burstMs": 2000,
       "peekOutM": 1,
       "coverHoldMs": 600

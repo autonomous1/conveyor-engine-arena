@@ -18,8 +18,11 @@
 //   passed `now` and reads the T0 tunables through D.tactics.*/policy.params. The T1 live
 //   caller computes reactToContact each tick, emits TACTICS react/overwatch/suppress/bound/
 //   hold, and gates the assault's forward bound on the overwatchFor result; the base-of-fire
-//   cover/peek/pursuit stays ungated (the scoped gate after the 312 regression). The
-//   mate-ammo fact is not in the client world; the live pump assumes a mate is loaded.
+//   cover/peek/pursuit stays ungated (the scoped gate after the 312 regression). 312b adds
+//   the cover-fire tempo/trigger: coverProactive (the experiment), the nearest-hostile cover
+//   point with the far/unreachable guard, and the existing coverPoint reuse. The
+//   target-not-visible base-of-fire no-LOS cover hold was removed (374 fix).
+//   The mate-ammo fact is not in the client world; the live pump assumes a mate is loaded.
 // Invariants: each plan-step kind has one binder (test: plan_step_map_covers_every_kind);
 //   the attack clock is the passed `now` and the tick is the fixed INPUT_HZ
 //   (test: tactics_attack_clock_and_tunables); a step's kind/arg are set by its binder,
@@ -28,7 +31,7 @@
 //   clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
-import { DEFAULT_DOCTRINE, type BrainDoctrine } from "../brain-json.js";
+import { DEFAULT_DOCTRINE, hostiles, type BrainDoctrine } from "../brain-json.js";
 import { INPUT_HZ } from "../../../../src/shared/look.js";
 import type { Navigator, NavTarget } from "../nav/service.js";
 import type { Running, Triple } from "../nav/types.js";
@@ -508,6 +511,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   // 312: the cover-fire cycle — HOLD behind the nearest cover, PEEK out, BURST,
   // return. The knobs are policy params (the brain JSON), no new doctrine key.
   const coverFire = (opts.policy?.params.coverFire ?? 0) > 0;
+  const coverProactive = (opts.policy?.params.coverProactive ?? 0) > 0;
   const burstMs = opts.policy?.params.burstMs ?? 700;
   const peekOutM = opts.policy?.params.peekOutM ?? D.tactics.coverM;
   const coverHoldMs = opts.policy?.params.coverHoldMs ?? 1500;
@@ -887,23 +891,36 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         }
       } else {
         // 312: cover fire — walk to cover, hold, peek toward the target, burst.
-        // Only while under fire: an unhit seat keeps firing from position.
-        if (coverFire && !underFire && coverPhase !== "burst") {
+        // Reaction mode: only while under fire (an unhit seat keeps firing from
+        // position). coverProactive=1 is the 312b experiment: cover even when the
+        // target is visible and the seat is not under fire.
+        if (coverFire && !underFire && !coverProactive && coverPhase !== "burst") {
           coverPhase = "burst";
           burstAt = now;
           burstShots = 0;
         }
-        if (coverFire && underFire && coverPhase !== "burst") {
+        if (coverFire && (underFire || coverProactive) && coverPhase !== "burst") {
           // Pick once per cycle; the 5 s refresh reset the hold timer before it
           // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
           // re-picked after a burst (coverPoint cleared below) or a lost target.
           if (coverPoint === undefined) {
-            const point = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic: shutDoorBoxes(session) });
+            // 312b fix: the cover point is selected against the nearest hostile
+            // (the same rule as the inCover fact), not the current target only.
+            // Reject far/unreachable points instead of walking across the map.
+            const coverThreat = hostiles(session, opts.enemies)
+              .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - me.x, pawn.z - me.z) }))
+              .filter((row) => row.d <= 20)
+              .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id)[0]?.pawn
+              ?? target;
+            const point = nearestCover(dag, session.world.sceneGraph(), me, coverThreat, { dynamic: shutDoorBoxes(session) });
             if (point) {
-              coverPoint = { x: point.x, y: point.y, z: point.z };
-              coverAt = now;
-              coverPhase = "hold";
-              peekPoint = undefined;
+              const dPoint = Math.hypot(me.x - point.x, me.z - point.z);
+              if (dPoint <= 20) {
+                coverPoint = { x: point.x, y: point.y, z: point.z };
+                coverAt = now;
+                coverPhase = "hold";
+                peekPoint = undefined;
+              }
             }
           }
           if (coverPoint !== undefined) {
@@ -955,8 +972,10 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           }
         }
         if (coverFire && coverPhase === "burst" && now - burstAt > burstMs) {
-          if (underFire) {
+          if (underFire || coverProactive) {
             // Stay on the same cover point — re-picking per cycle added travel.
+            // The proactive experiment returns to HOLD too; the reaction mode
+            // only when under fire (an unhit seat keeps bursting from position).
             coverPhase = "hold";
             coverAt = now;
             peekPoint = undefined;
