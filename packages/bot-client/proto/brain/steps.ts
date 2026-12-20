@@ -31,7 +31,7 @@
 //   clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
-import { DEFAULT_DOCTRINE, doorSignature, hostiles, shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
+import { DEFAULT_DOCTRINE, coverStanceOf, doorSignature, hostiles, setCoverStance, shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import { INPUT_HZ } from "../../../../src/shared/look.js";
 import type { Navigator, NavTarget } from "../nav/service.js";
 import type { Running, Triple } from "../nav/types.js";
@@ -524,8 +524,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   const peekOutM = opts.policy?.params.peekOutM ?? D.tactics.coverM;
   const coverHoldMs = opts.policy?.params.coverHoldMs ?? 1500;
   let coverPhase: "hold" | "peek" | "burst" = "hold";
-  let coverPoint: { x: number; y: number; z: number } | undefined;
-  let coverAt = 0;
+  // 380: a cover point from a previous target/attack is the persistent stance,
+  // not a fresh per-target pick.
+  const stance0 = coverStanceOf(session);
+  let coverPoint: { x: number; y: number; z: number } | undefined = stance0 ? { x: stance0.x, y: stance0.y, z: stance0.z } : undefined;
+  let coverAt = stance0?.at ?? 0;
   let peekPoint: { x: number; z: number } | undefined;
   let burstAt = 0;
   let burstShots = 0;
@@ -678,13 +681,19 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         lastTacticsKey = key;
         log(`TACTICS react seat=${me.id} role=${role} leader=${tacticsNow.leaderId} threat=${targetId} flank=${flankText} overwatch=${overwatch ?? "-"} overwatchRole=${tacticsNow.overwatchId ?? "-"} underFire=${underFire ? 1 : 0} mateAmmo=assumed`);
         log(`TACTICS overwatch mover=${me.id} by=${overwatch ?? "-"} threat=${targetId} role=${role} mateAmmo=assumed`);
-        if (role === "support" && suppressStartedAt === 0) {
+        // 380: the covering fire is sustained — the support AND the base-of-fire
+        // overwatch start it, and it stays active while the role holds instead of
+        // ending at the 4 s counter. The 375/376 cover-fire roles keep firing.
+        if ((role === "support" || role === "overwatch") && suppressStartedAt === 0) {
           suppressStartedAt = now;
           suppressDone = false;
           log(`TACTICS suppress by=${me.id} target=${targetId} seconds=${D.tactics.suppressSeconds} until=${now + D.tactics.suppressSeconds * 1000}`);
         }
       }
-      if (role === "support" && suppressStartedAt > 0 && !suppressDone && now - suppressStartedAt >= D.tactics.suppressSeconds * 1000) {
+      // 380: the initial suppression interval still logs its done/fire-shift, but
+      // the covering fire is sustained — the over/support role keeps firing/covering
+      // across the target and role changes (no suppress reset while the role holds).
+      if ((role === "support" || role === "overwatch") && suppressStartedAt > 0 && !suppressDone && now - suppressStartedAt >= D.tactics.suppressSeconds * 1000) {
         suppressDone = true;
         log(`TACTICS suppress done by=${me.id} target=${targetId}`);
         log(`TACTICS fire-shift by=${me.id} target=${targetId}`);
@@ -950,6 +959,8 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               coverAt = now;
               coverPhase = "hold";
               peekPoint = undefined;
+              // 380: persist the stance so the point survives the target/runAttack.
+              setCoverStance(session, { x: point.x, y: point.y, z: point.z, threatId: targetId, at: now });
             }
           }
           if (coverPoint !== undefined) {

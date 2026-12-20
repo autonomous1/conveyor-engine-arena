@@ -1118,7 +1118,14 @@ export function observeCombat(
   if (threat) lastThreatBySession.set(session, threat.id);
   const trackedThreatId = threat ? threat.id : lastThreatId;
   const threatGone = trackedThreatId !== undefined && !hostileRows.some((row) => row.pawn.id === trackedThreatId);
-  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los) : undefined;
+  // 380: the cover fact prefers the persistent stance (the 379 target-selection
+  // cover point carried across targets) over re-deriving a per-target point.
+  const stanceCover = coverStanceOf(session);
+  const cover = stanceCover
+    ? { x: stanceCover.x, y: stanceCover.y, z: stanceCover.z }
+    : self && graph && threat
+      ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los)
+      : undefined;
   // R5 314: the host's laser near-misses (the incoming fact); underFire = hp drop || incoming.
   const incoming = session.world.incoming?.(now);
   const away = self && graph && threat ? awayPoint(session, threat) : undefined;
@@ -1164,6 +1171,13 @@ export function observeCombat(
 }
 
 /** The nearest point that breaks the threat's sight line, sampled on the floor. */
+/** 380: the persistent cover stance — the 379 target-selection cover point
+ * carried across the runAttack targets and into the hunt/approach. */
+export type CoverStance = { x: number; y: number; z: number; threatId: number; at: number };
+const coverStanceBySession = new WeakMap<BotSession, CoverStance>();
+export function coverStanceOf(session: BotSession): CoverStance | undefined { return coverStanceBySession.get(session); }
+export function setCoverStance(session: BotSession, stance: CoverStance): void { coverStanceBySession.set(session, stance); }
+
 const nearestCoverCache = new WeakMap<BotSession, { key: string; point: { x: number; y: number; z: number } | undefined }>();
 
 function nearestCoverPoint(
