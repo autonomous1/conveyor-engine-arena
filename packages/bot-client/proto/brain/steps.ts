@@ -938,12 +938,13 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
             // 312b fix: the cover point is selected against the nearest hostile
             // (the same rule as the inCover fact), not the current target only.
             // Reject far/unreachable points instead of walking across the map.
-            const coverThreat = hostiles(session, opts.enemies)
-              .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - me.x, pawn.z - me.z) }))
-              .filter((row) => hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, { x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }, dynamic))
-              .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id)[0]?.pawn
-              ?? target;
-            const point = nearestCover(dag, session.world.sceneGraph(), me, coverThreat, { dynamic });
+            // 379: the cover point is picked against the nearest hostile (the
+            // 374 selection); the 377 exposed truth still decides whether to
+            // take cover at all.
+            // 379: select the cover against the current target (the 374 rule,
+            // which held cover 5 times) not the nearest hostile (the 377/379
+            // 312b selection, which left the 312 in the open).
+            const point = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic });
             if (point) {
               coverPoint = { x: point.x, y: point.y, z: point.z };
               coverAt = now;
@@ -957,9 +958,10 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               // The cover point is behind a wall; 1.2 m is the closest the capsule
               // reliably gets (0.7 m made the approach never finish).
               if (dCover > D.tactics.coverM) {
-                if (dCover > 3) {
-                  // 375: the cover point is far/unreachable; peek from the current
-                  // position so HOLD/PEEK/BURST still peeks.
+                if (dCover > 8) {
+                  // 375/379: only the truly far/unreachable cover point peeks from
+                  // the current; a reachable cover is walked to and held (the 379
+                  // cover-fire issue: 3 m kept the 312 in the open).
                   const cdx = target.x - me.x;
                   const cdz = target.z - me.z;
                   const clen = Math.hypot(cdx, cdz) || 1;

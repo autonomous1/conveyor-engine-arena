@@ -32,7 +32,7 @@
     "tactics": {
       "minM": 3,
       "maxM": 12,
-      "suppressSeconds": 3,
+      "suppressSeconds": 4,
       "overwatchLosM": 18,
       "sectorCount": 3,
       "formationSpacingM": 1.75,
