@@ -1118,14 +1118,9 @@ export function observeCombat(
   if (threat) lastThreatBySession.set(session, threat.id);
   const trackedThreatId = threat ? threat.id : lastThreatId;
   const threatGone = trackedThreatId !== undefined && !hostileRows.some((row) => row.pawn.id === trackedThreatId);
-  // 380: the cover fact prefers the persistent stance (the 379 target-selection
-  // cover point carried across targets) over re-deriving a per-target point.
-  const stanceCover = coverStanceOf(session);
-  const cover = stanceCover
-    ? { x: stanceCover.x, y: stanceCover.y, z: stanceCover.z }
-    : self && graph && threat
-      ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los)
-      : undefined;
+  // 384: the cover fact is the current nearest cover (the 379 behaviour); the
+  // 380 stance must not replace it with a stale previous-target point.
+  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los) : undefined;
   // R5 314: the host's laser near-misses (the incoming fact); underFire = hp drop || incoming.
   const incoming = session.world.incoming?.(now);
   const away = self && graph && threat ? awayPoint(session, threat) : undefined;

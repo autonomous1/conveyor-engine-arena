@@ -524,11 +524,10 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   const peekOutM = opts.policy?.params.peekOutM ?? D.tactics.coverM;
   const coverHoldMs = opts.policy?.params.coverHoldMs ?? 1500;
   let coverPhase: "hold" | "peek" | "burst" = "hold";
-  // 380: a cover point from a previous target/attack is the persistent stance,
-  // not a fresh per-target pick.
-  const stance0 = coverStanceOf(session);
-  let coverPoint: { x: number; y: number; z: number } | undefined = stance0 ? { x: stance0.x, y: stance0.y, z: stance0.z } : undefined;
-  let coverAt = stance0?.at ?? 0;
+  // 384: the cover point is the 379 per-target selection (the current target),
+  // not a stale stance point.
+  let coverPoint: { x: number; y: number; z: number } | undefined;
+  let coverAt = 0;
   let peekPoint: { x: number; z: number } | undefined;
   let burstAt = 0;
   let burstShots = 0;
@@ -759,6 +758,17 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     }
     if (range > D.attack.fireMaxM || !los) {
       const pose: Pose = { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw };
+      // 384: a bot with a cover stance holds cover instead of walking to the
+      // 54x26 centre / chasing across the map. The cover point is refreshed by
+      // the current-target selection above; this only gates the pursuit.
+      if (coverStanceOf(session) !== undefined && (exposed || underFire || coverProactive)) {
+        if (!approached) { approached = true; log("attack: approach"); }
+        attackLine("pursue", 1, range, los);
+        const holdYaw = Math.atan2(dx, dz);
+        sendMove({ moveX: 0, moveZ: 0, yaw: holdYaw });
+        await delay(1000 / INPUT_HZ);
+        continue;
+      }
       if (tacticsNow !== undefined && currentRole === "assault" && tacticsNow.flank !== undefined) {
         const tacticalOverwatch = tacticsNow.overwatchers.get(me.id);
         const flankDistance = Math.hypot(me.x - tacticsNow.flank.x, me.z - tacticsNow.flank.z);
