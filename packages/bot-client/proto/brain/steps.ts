@@ -175,9 +175,12 @@ export function exposedTo(
   enemies?: ReadonlySet<number>,
   dag = session.world.spatialDag(),
   dynamic = shutDoorBoxes(session),
+  excludeId?: number,
 ): boolean {
   const eye = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
-  return hostiles(session, enemies).some((pawn) => hasLineOfSightDag(dag, eye, {
+  // 385: the cover trigger's exposure is the OTHER hostiles; the current
+  // target's LOS is the fire, not the cover.
+  return hostiles(session, enemies).some((pawn) => pawn.id !== excludeId && hasLineOfSightDag(dag, eye, {
     x: pawn.x,
     y: pawn.y + EYE_HEIGHT,
     z: pawn.z,
@@ -628,7 +631,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const dynamic = shutDoorBoxes(session);
     const los = hasLineOfSightDag(dag, eye, targetPoint, dynamic);
     // 376: the all-hostile LOS matrix — is any opposing pawn looking at us?
-    const exposed = exposedTo(session, me, opts.enemies, dag, dynamic);
+    const exposed = exposedTo(session, me, opts.enemies, dag, dynamic, targetId);
     // T1 live caller: the leader's flank, roles and overwatchFor coverage over the
     // current team and target. The teammate ammo fact is not in the client world;
     // mates are assumed loaded in the live pump (the fixture keeps the ammo-0 case).
@@ -756,19 +759,110 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       log("attack: no_ammo");
       return 2;
     }
+    // 385: the fused cover phase is independent of the target's current range.
+    const aimYaw = Math.atan2(dx, dz);
+    const pitch = Math.atan2(targetPoint.y - eye.y, range);
+    // 312: cover fire — walk to cover, hold, peek toward the target, burst.
+    // 376: any hostile LOS (exposed) or under fire -> cover, unless the role
+    // is providing cover fire (overwatch/support); the cover-fire roles keep
+    // firing/suppressing. The unhit seats still burn when not exposed.
+    // 385: the firing bot is providing cover fire while it peeks; only the
+    // overwatch/support (the T1 base of fire) are exempt from the cover.
+    const coverFireRole = currentRole === "overwatch" || currentRole === "support";
+    if (coverFire && !coverFireRole && !exposed && !underFire && !coverProactive && coverPhase !== "burst") {
+      coverPhase = "burst";
+      burstAt = now;
+      burstShots = 0;
+    }
+    if (coverFire && !coverFireRole && (exposed || underFire || coverProactive) && coverPhase !== "burst") {
+      // Pick once per cycle; the 5 s refresh reset the hold timer before it
+      // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
+      // re-picked after a burst (coverPoint cleared below) or a lost target.
+      if (coverPoint === undefined) {
+        // 312b fix: the cover point is selected against the nearest hostile
+        // (the same rule as the inCover fact), not the current target only.
+        // Reject far/unreachable points instead of walking across the map.
+        // 379: the cover point is picked against the nearest hostile (the
+        // 374 selection); the 377 exposed truth still decides whether to
+        // take cover at all.
+        // 379: select the cover against the current target (the 374 rule,
+        // which held cover 5 times) not the nearest hostile (the 377/379
+        // 312b selection, which left the 312 in the open).
+        const point = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic });
+        if (point) {
+          coverPoint = { x: point.x, y: point.y, z: point.z };
+          coverAt = now;
+          coverPhase = "hold";
+          peekPoint = undefined;
+          // 380: persist the stance so the point survives the target/runAttack.
+          setCoverStance(session, { x: point.x, y: point.y, z: point.z, threatId: targetId, at: now });
+        }
+      }
+      if (coverPoint !== undefined) {
+        if (coverPhase === "hold") {
+          const dCover = Math.hypot(me.x - coverPoint.x, me.z - coverPoint.z);
+          // The cover point is behind a wall; 1.2 m is the closest the capsule
+          // reliably gets (0.7 m made the approach never finish).
+          if (dCover > D.tactics.coverM) {
+            const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
+            sendMove({ ...moveIntent(yawC, 1, 0), yaw: yawC });
+            if (now >= nextCoverLog) {
+              nextCoverLog = now + 500;
+              log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+          if (now - coverAt < coverHoldMs) {
+            sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
+            if (now >= nextCoverLog) {
+              nextCoverLog = now + 500;
+              log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0`);
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+          const pdx = target.x - coverPoint.x;
+          const pdz = target.z - coverPoint.z;
+          const plen = Math.hypot(pdx, pdz) || 1;
+          peekPoint = { x: coverPoint.x + (pdx / plen) * peekOutM, z: coverPoint.z + (pdz / plen) * peekOutM };
+          coverPhase = "peek";
+          log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
+        }
+        if (coverPhase === "peek") {
+          const p = peekPoint ?? { x: coverPoint.x, z: coverPoint.z };
+          const dPeek = Math.hypot(me.x - p.x, me.z - p.z);
+          const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint, dynamic);
+          if (dPeek > 0.5 && !losPeek) {
+            const yawP = Math.atan2(p.x - me.x, p.z - me.z);
+            sendMove({ ...moveIntent(yawP, 1, 0), yaw: yawP });
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+          coverPhase = "burst";
+          burstAt = now;
+          burstShots = 0;
+          log(`attack: burst range=${range.toFixed(1)} los=${losPeek ? 1 : 0}`);
+        }
+      }
+    }
+    if (coverFire && coverPhase === "burst" && now - burstAt > burstMs) {
+      if (underFire || coverProactive) {
+        // Stay on the same cover point — re-picking per cycle added travel.
+        // The proactive experiment returns to HOLD too; the reaction mode
+        // only when under fire (an unhit seat keeps bursting from position).
+        coverPhase = "hold";
+        coverAt = now;
+        peekPoint = undefined;
+        log(`attack: burst done shots=${burstShots}`);
+      } else {
+        burstAt = now;
+        burstShots = 0;
+      }
+      continue;
+    }
     if (range > D.attack.fireMaxM || !los) {
       const pose: Pose = { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw };
-      // 384: a bot with a cover stance holds cover instead of walking to the
-      // 54x26 centre / chasing across the map. The cover point is refreshed by
-      // the current-target selection above; this only gates the pursuit.
-      if (coverStanceOf(session) !== undefined && (exposed || underFire || coverProactive)) {
-        if (!approached) { approached = true; log("attack: approach"); }
-        attackLine("pursue", 1, range, los);
-        const holdYaw = Math.atan2(dx, dz);
-        sendMove({ moveX: 0, moveZ: 0, yaw: holdYaw });
-        await delay(1000 / INPUT_HZ);
-        continue;
-      }
       if (tacticsNow !== undefined && currentRole === "assault" && tacticsNow.flank !== undefined) {
         const tacticalOverwatch = tacticsNow.overwatchers.get(me.id);
         const flankDistance = Math.hypot(me.x - tacticsNow.flank.x, me.z - tacticsNow.flank.z);
@@ -897,8 +991,6 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         return 2;
       }
     } else {
-      const aimYaw = Math.atan2(dx, dz);
-      const pitch = Math.atan2(targetPoint.y - eye.y, range);
       attackLine("face", pursuit ? 1 : 0, range, los);
       // The body turns before the shot: the fire frame's yaw is authoritative, so
       // the shot leaves a sideways pawn unless the yaw settles first.
@@ -939,116 +1031,6 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           if (blocked) log(`attack: standoff wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${back.toFixed(2)}${side !== 0 ? ` slide=${(back + side).toFixed(2)}` : " hold"}`);
         }
       } else {
-        // 312: cover fire — walk to cover, hold, peek toward the target, burst.
-        // 376: any hostile LOS (exposed) or under fire -> cover, unless the role
-        // is providing cover fire (overwatch/support); the cover-fire roles keep
-        // firing/suppressing. The unhit seats still burn when not exposed.
-        const coverFireRole = currentRole === "overwatch" || currentRole === "support";
-        if (coverFire && !coverFireRole && !exposed && !underFire && !coverProactive && coverPhase !== "burst") {
-          coverPhase = "burst";
-          burstAt = now;
-          burstShots = 0;
-        }
-        if (coverFire && !coverFireRole && (exposed || underFire || coverProactive) && coverPhase !== "burst") {
-          // Pick once per cycle; the 5 s refresh reset the hold timer before it
-          // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
-          // re-picked after a burst (coverPoint cleared below) or a lost target.
-          if (coverPoint === undefined) {
-            // 312b fix: the cover point is selected against the nearest hostile
-            // (the same rule as the inCover fact), not the current target only.
-            // Reject far/unreachable points instead of walking across the map.
-            // 379: the cover point is picked against the nearest hostile (the
-            // 374 selection); the 377 exposed truth still decides whether to
-            // take cover at all.
-            // 379: select the cover against the current target (the 374 rule,
-            // which held cover 5 times) not the nearest hostile (the 377/379
-            // 312b selection, which left the 312 in the open).
-            const point = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic });
-            if (point) {
-              coverPoint = { x: point.x, y: point.y, z: point.z };
-              coverAt = now;
-              coverPhase = "hold";
-              peekPoint = undefined;
-              // 380: persist the stance so the point survives the target/runAttack.
-              setCoverStance(session, { x: point.x, y: point.y, z: point.z, threatId: targetId, at: now });
-            }
-          }
-          if (coverPoint !== undefined) {
-            if (coverPhase === "hold") {
-              const dCover = Math.hypot(me.x - coverPoint.x, me.z - coverPoint.z);
-              // The cover point is behind a wall; 1.2 m is the closest the capsule
-              // reliably gets (0.7 m made the approach never finish).
-              if (dCover > D.tactics.coverM) {
-                if (dCover > 8) {
-                  // 375/379: only the truly far/unreachable cover point peeks from
-                  // the current; a reachable cover is walked to and held (the 379
-                  // cover-fire issue: 3 m kept the 312 in the open).
-                  const cdx = target.x - me.x;
-                  const cdz = target.z - me.z;
-                  const clen = Math.hypot(cdx, cdz) || 1;
-                  peekPoint = { x: me.x + (cdx / clen) * peekOutM, z: me.z + (cdz / clen) * peekOutM };
-                  coverPhase = "peek";
-                  log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${me.x.toFixed(2)},${me.z.toFixed(2)} why=cover-far`);
-                  await delay(1000 / INPUT_HZ);
-                  continue;
-                }
-                const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
-                sendMove({ ...moveIntent(yawC, 1, 0), yaw: yawC });
-                if (now >= nextCoverLog) {
-                  nextCoverLog = now + 500;
-                  log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
-                }
-                await delay(1000 / INPUT_HZ);
-                continue;
-              }
-              if (now - coverAt < coverHoldMs) {
-                sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
-                if (now >= nextCoverLog) {
-                  nextCoverLog = now + 500;
-                  log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0`);
-                }
-                await delay(1000 / INPUT_HZ);
-                continue;
-              }
-              const pdx = target.x - coverPoint.x;
-              const pdz = target.z - coverPoint.z;
-              const plen = Math.hypot(pdx, pdz) || 1;
-              peekPoint = { x: coverPoint.x + (pdx / plen) * peekOutM, z: coverPoint.z + (pdz / plen) * peekOutM };
-              coverPhase = "peek";
-              log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
-            }
-            if (coverPhase === "peek") {
-              const p = peekPoint ?? { x: coverPoint.x, z: coverPoint.z };
-              const dPeek = Math.hypot(me.x - p.x, me.z - p.z);
-              const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint, dynamic);
-              if (dPeek > 0.5 && !losPeek) {
-                const yawP = Math.atan2(p.x - me.x, p.z - me.z);
-                sendMove({ ...moveIntent(yawP, 1, 0), yaw: yawP });
-                await delay(1000 / INPUT_HZ);
-                continue;
-              }
-              coverPhase = "burst";
-              burstAt = now;
-              burstShots = 0;
-              log(`attack: burst range=${range.toFixed(1)} los=${losPeek ? 1 : 0}`);
-            }
-          }
-        }
-        if (coverFire && coverPhase === "burst" && now - burstAt > burstMs) {
-          if (underFire || coverProactive) {
-            // Stay on the same cover point — re-picking per cycle added travel.
-            // The proactive experiment returns to HOLD too; the reaction mode
-            // only when under fire (an unhit seat keeps bursting from position).
-            coverPhase = "hold";
-            coverAt = now;
-            peekPoint = undefined;
-            log(`attack: burst done shots=${burstShots}`);
-          } else {
-            burstAt = now;
-            burstShots = 0;
-          }
-          continue;
-        }
         // 280: a fire frame carries no movement, and the host keeps applying the
         // last input, so the previous pursue/standoff wish would keep walking the
         // pawn into the wall while it fires. Zero it for the whole fire band.
