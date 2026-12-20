@@ -1177,7 +1177,8 @@ export function setCoverStance(session: BotSession, stance: CoverStance): void {
 
 const nearestCoverCache = new WeakMap<BotSession, { key: string; point: { x: number; y: number; z: number } | undefined }>();
 
-function nearestCoverPoint(
+// 386: exported so the runAttack uses the same self-centric cover as inCover/cover/takeCover.
+export function nearestCoverPoint(
   session: BotSession,
   threat: { x: number; y: number; z: number },
   eye: { x: number; y: number; z: number },
