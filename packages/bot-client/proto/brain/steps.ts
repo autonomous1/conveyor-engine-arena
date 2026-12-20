@@ -31,7 +31,7 @@
 //   clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
-import { DEFAULT_DOCTRINE, hostiles, shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
+import { DEFAULT_DOCTRINE, doorSignature, hostiles, shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import { INPUT_HZ } from "../../../../src/shared/look.js";
 import type { Navigator, NavTarget } from "../nav/service.js";
 import type { Running, Triple } from "../nav/types.js";
@@ -173,14 +173,15 @@ export function exposedTo(
   session: BotSession,
   me: { x: number; y: number; z: number },
   enemies?: ReadonlySet<number>,
+  dag = session.world.spatialDag(),
+  dynamic = shutDoorBoxes(session),
 ): boolean {
-  const dag = session.world.spatialDag();
   const eye = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
   return hostiles(session, enemies).some((pawn) => hasLineOfSightDag(dag, eye, {
     x: pawn.x,
     y: pawn.y + EYE_HEIGHT,
     z: pawn.z,
-  }, shutDoorBoxes(session)));
+  }, dynamic));
 }
 
 
@@ -551,6 +552,8 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let bound: { follower: ReturnType<typeof createFollower>; to: { x: number; z: number }; at: number } | undefined;
   let lastCloseKey = "";
   let hadTactics = false;
+  // 378: the T1 reactToContact/pickFlank cache (same inputs -> same contact).
+  let lastTacticsCache: { key: string; tactics: ReturnType<typeof reactToContact> } | undefined;
   const rawSend = session.input.sendInput.bind(session.input);
   /**
    * Movement is not globally gated: the 312 cover/peek/pursuit/retreat stays
@@ -620,32 +623,42 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     const dx = targetPoint.x - eye.x;
     const dz = targetPoint.z - eye.z;
     const range = Math.hypot(dx, dz);
-    const los = hasLineOfSightDag(dag, eye, targetPoint, shutDoorBoxes(session));
+    const dynamic = shutDoorBoxes(session);
+    const los = hasLineOfSightDag(dag, eye, targetPoint, dynamic);
     // 376: the all-hostile LOS matrix — is any opposing pawn looking at us?
-    const exposed = exposedTo(session, me, opts.enemies);
+    const exposed = exposedTo(session, me, opts.enemies, dag, dynamic);
     // T1 live caller: the leader's flank, roles and overwatchFor coverage over the
     // current team and target. The teammate ammo fact is not in the client world;
     // mates are assumed loaded in the live pump (the fixture keeps the ammo-0 case).
     const squad = squadActors();
     const threatPawn: TacticsPawn = { id: targetId, x: target.x, y: target.y, z: target.z, yaw: target.yaw };
-    const tacticsBoxes = [...session.world.aabbs, ...shutDoorBoxes(session)] as unknown as Parameters<typeof reactToContact>[2];
+    const tacticsBoxes = [...session.world.aabbs, ...dynamic] as unknown as Parameters<typeof reactToContact>[2];
     // 377: the T1 uses the one authoritative DAG+dynamic 1.6 sight line.
     const tacticsLos = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
-      hasLineOfSightDag(dag, from, to, shutDoorBoxes(session))
+      hasLineOfSightDag(dag, from, to, dynamic)
     );
-    const tacticsNow = squad.length >= 2
-      ? reactToContact(
-        squad,
-        threatPawn,
-        tacticsBoxes,
-        D.tactics,
-        {
-          underFire,
-          pointOk: (point) => standFree(session, point.x, point.z, point.y, D.movement.walkClearanceM),
-          los: tacticsLos,
-        },
-      )
-      : undefined;
+    const tacticsKey = squad.length >= 2
+      ? JSON.stringify([squad, threatPawn, underFire, D.tactics, D.movement.walkClearanceM, doorSignature(session)])
+      : "no-squad";
+    let tacticsNow: ReturnType<typeof reactToContact>;
+    if (lastTacticsCache !== undefined && lastTacticsCache.key === tacticsKey) {
+      tacticsNow = lastTacticsCache.tactics;
+    } else {
+      tacticsNow = squad.length >= 2
+        ? reactToContact(
+          squad,
+          threatPawn,
+          tacticsBoxes,
+          D.tactics,
+          {
+            underFire,
+            pointOk: (point) => standFree(session, point.x, point.z, point.y, D.movement.walkClearanceM),
+            los: tacticsLos,
+          },
+        )
+        : undefined;
+      lastTacticsCache = { key: tacticsKey, tactics: tacticsNow };
+    }
     currentRole = tacticsNow?.roles.get(me.id);
     if (tacticsNow !== undefined) {
       const role = currentRole ?? "assault";
@@ -719,7 +732,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           // 280: the hold is a non-moving phase; the host keeps the last input
           // frame, so a silent branch keeps the previous walk pressing.
           sendMove({ moveX: 0, moveZ: 0, yaw: me.yaw });
-          const broken = !hasLineOfSightDag(dag, eye, targetPoint, shutDoorBoxes(session));
+          const broken = !hasLineOfSightDag(dag, eye, targetPoint, dynamic);
           if (broken !== hold.broken) {
             hold.broken = broken;
             log(`attack: cover hold hp=${health.hp} broken=${broken}`);
@@ -927,10 +940,10 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
             // Reject far/unreachable points instead of walking across the map.
             const coverThreat = hostiles(session, opts.enemies)
               .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - me.x, pawn.z - me.z) }))
-              .filter((row) => hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, { x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }, shutDoorBoxes(session)))
+              .filter((row) => hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, { x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }, dynamic))
               .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id)[0]?.pawn
               ?? target;
-            const point = nearestCover(dag, session.world.sceneGraph(), me, coverThreat, { dynamic: shutDoorBoxes(session) });
+            const point = nearestCover(dag, session.world.sceneGraph(), me, coverThreat, { dynamic });
             if (point) {
               coverPoint = { x: point.x, y: point.y, z: point.z };
               coverAt = now;
@@ -984,7 +997,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
             if (coverPhase === "peek") {
               const p = peekPoint ?? { x: coverPoint.x, z: coverPoint.z };
               const dPeek = Math.hypot(me.x - p.x, me.z - p.z);
-              const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint, shutDoorBoxes(session));
+              const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint, dynamic);
               if (dPeek > 0.5 && !losPeek) {
                 const yawP = Math.atan2(p.x - me.x, p.z - me.z);
                 sendMove({ ...moveIntent(yawP, 1, 0), yaw: yawP });

@@ -942,8 +942,20 @@ export type PolicyObservation = {
 /** The caller-owned hp clock: `at` is set when a health frame drops hp. */
 export type HpClock = { hp: number; at: number };
 
+/** 378: the door state signature for the dynamic-box + cover-point caches. */
+export function doorSignature(session: BotSession): string {
+  let key = "";
+  for (const door of session.world.doors()) key += `${door.id}:${door.open ? 1 : 0}|`;
+  return key;
+}
+
+const shutDoorBoxCache = new WeakMap<BotSession, { key: string; boxes: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> }>();
+
 /** The closed doors' world AABBs (the dynamic half of the server's DAG trace). */
 export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
+  const key = doorSignature(session);
+  const cached = shutDoorBoxCache.get(session);
+  if (cached !== undefined && cached.key === key) return cached.boxes;
   const boxes = [];
   for (const door of session.world.doors()) {
     if (door.open) continue;
@@ -953,6 +965,7 @@ export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: 
     const [sx, sy, sz] = body.size;
     boxes.push({ minX: x - sx / 2, maxX: x + sx / 2, minY: 0, maxY: sy, minZ: z - sz / 2, maxZ: z + sz / 2 });
   }
+  shutDoorBoxCache.set(session, { key, boxes });
   return boxes;
 }
 
@@ -1043,9 +1056,6 @@ export function observeCombat(
   const self = session.world.self();
   const health = session.world.health?.();
   const hp = health?.hp ?? clock.hp;
-  const threats8 = threatCount(session, 8, opts.enemies);
-  const threats12 = threatCount(session, 12, opts.enemies);
-  const threat = visibleThreat(session, opts.enemies);
   const boxes = session.world.aabbs ?? [];
   const eye = self ? { x: self.x, y: self.y + EYE_HEIGHT, z: self.z } : undefined;
   const available = new Set(session.world.pickups());
@@ -1055,6 +1065,21 @@ export function observeCombat(
   const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
     dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
   );
+  // 378: ONE all-hostile matrix per observation; the threat ring, the nearest
+  // visible threat, inCover and targetLos all read the same pair LOS.
+  const hostileRows = self === undefined
+    ? []
+    : hostiles(session, opts.enemies)
+      .map((pawn) => ({
+        pawn,
+        d: Math.hypot(pawn.x - self.x, pawn.z - self.z),
+        los: eye !== undefined && los(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z }),
+      }))
+      .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id);
+  const threats8 = hostileRows.filter((row) => row.d <= 8 && row.los).length;
+  const threats12 = hostileRows.filter((row) => row.d <= 12 && row.los).length;
+  const threat = hostileRows.find((row) => row.d <= 30 && row.los)?.pawn;
+  const hostileLos = hostileRows.some((row) => row.los);
   const healthCrates: CrateObs[] = [];
   const ammoCrates: CrateObs[] = [];
   const crateRows = (kind: "health" | "ammo"): CrateObs[] => {
@@ -1084,29 +1109,21 @@ export function observeCombat(
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
   const target = threat ?? missionPawn;
-  const targetLos = !!(target && eye && los(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z }));
+  const targetLos = !!(target && eye && (
+    hostileRows.find((row) => row.pawn.id === target.id)?.los
+    ?? los(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z })
+  ));
   const targetDead = !!(target && session.world.healthOf?.(target.id)?.dead === true);
   const lastThreatId = lastThreatBySession.get(session);
   if (threat) lastThreatBySession.set(session, threat.id);
   const trackedThreatId = threat ? threat.id : lastThreatId;
-  const threatGone = trackedThreatId !== undefined && !hostiles(session, opts.enemies).some((pawn) => pawn.id === trackedThreatId);
+  const threatGone = trackedThreatId !== undefined && !hostileRows.some((row) => row.pawn.id === trackedThreatId);
   const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los) : undefined;
   // R5 314: the host's laser near-misses (the incoming fact); underFire = hp drop || incoming.
   const incoming = session.world.incoming?.(now);
   const away = self && graph && threat ? awayPoint(session, threat) : undefined;
   const placeOf = (p: { x: number; y: number; z: number }): string => (graph ? session.world.placeOf(p)?.id ?? "" : "");
-  const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
-    ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
-    : undefined;
-  // 377: the LOS matrix — every hostile, no range cap. `inCover` is true only
-  // when no hostile has LOS on the one authoritative DAG+dynamic 1.6 truth.
-  const hostileRows = self === undefined
-    ? []
-    : hostiles(session, opts.enemies)
-      .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - self.x, pawn.z - self.z) }))
-      .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id);
-  const hostileLos = hostileRows.some((row) => eye !== undefined
-    && los(eye, { x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }));
+  const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id ? missionPawn : undefined;
   return {
     vars: {
       hp,
@@ -1147,6 +1164,8 @@ export function observeCombat(
 }
 
 /** The nearest point that breaks the threat's sight line, sampled on the floor. */
+const nearestCoverCache = new WeakMap<BotSession, { key: string; point: { x: number; y: number; z: number } | undefined }>();
+
 function nearestCoverPoint(
   session: BotSession,
   threat: { x: number; y: number; z: number },
@@ -1156,6 +1175,9 @@ function nearestCoverPoint(
 ): { x: number; y: number; z: number } | undefined {
   const self = session.world.self();
   if (!self) return undefined;
+  const key = `${self.x},${self.y},${self.z}|${threat.x},${threat.y},${threat.z}|${eye.x},${eye.y},${eye.z}|${threatEye.x},${threatEye.y},${threatEye.z}|${doorSignature(session)}`;
+  const cached = nearestCoverCache.get(session);
+  if (cached !== undefined && cached.key === key) return cached.point;
   let best: { x: number; y: number; z: number } | undefined;
   let bestD = 12;
   for (let step = 0; step < 16; step += 1) {
@@ -1171,6 +1193,7 @@ function nearestCoverPoint(
       break;
     }
   }
+  nearestCoverCache.set(session, { key, point: best });
   return best;
 }
 

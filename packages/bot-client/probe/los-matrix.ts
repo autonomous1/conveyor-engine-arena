@@ -17,9 +17,10 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { observeCombat, type HpClock } from "../src/brain-json.ts";
+import { observeCombat, DEFAULT_DOCTRINE, type HpClock } from "../src/brain-json.ts";
 import type { BotSession } from "../src/connection.ts";
 import { exposedTo, shutDoorBoxes } from "../src/brain/steps.ts";
+import { reactToContact, type TacticsPawn } from "../src/tactics.ts";
 import { EYE_HEIGHT } from "../../../src/shared/look.ts";
 import { hasLineOfSight, hasLineOfSightDag } from "../../../src/shared/hitscan.ts";
 
@@ -63,9 +64,41 @@ export function sampleLosMatrix(
       const enemyRows = others.filter((pawn) => !teammateIds.has(pawn.id));
       const enemies = new Set(enemyRows.map((pawn) => pawn.id));
       const clock: HpClock = { hp: 0, at: opts.now - 10_000 };
+      const observeStart = performance.now();
       const observation = observeCombat(session, clock, opts.now, { enemies });
+      const msObserve = performance.now() - observeStart;
       const inCover = observation.vars.inCover;
+      const exposedStart = performance.now();
       const exposed = exposedTo(session, self, enemies);
+      const msExposed = performance.now() - exposedStart;
+      // 378: the T1 per-observation cost (reactToContact + overwatchFor +
+      // pickFlank/flankScore/coverScore). The live pointOk (standFree) is
+      // approximated by true so the measure is the LOS/flank work; the
+      // baseline vs the 378 cache uses the same inputs.
+      const t1Start = performance.now();
+      const squadT1: TacticsPawn[] = seated
+        .filter((r) => r.seat.team === selfTeam)
+        .map((r) => ({ id: r.self.id, x: r.self.x, y: r.self.y, z: r.self.z, yaw: r.self.yaw ?? 0, ammo: 1 }));
+      const threatT1 = enemyRows
+        .map((pawn) => ({
+          id: pawn.id,
+          x: pawn.x,
+          y: pawn.y,
+          z: pawn.z,
+          yaw: (pawn as { yaw?: number }).yaw ?? 0,
+          ammo: 1,
+          d: Math.hypot(pawn.x - self.x, pawn.z - self.z),
+        }))
+        .sort((a, b) => a.d - b.d || a.id - b.id)[0];
+      const t1Tactics = squadT1.length >= 2 && threatT1 !== undefined
+        ? reactToContact(squadT1, threatT1, boxes, DEFAULT_DOCTRINE.tactics, {
+          underFire: false,
+          pointOk: () => true,
+          los: (from, to) => hasLineOfSightDag(dag, from, to, dynamic),
+        })
+        : undefined;
+      const msTactics = performance.now() - t1Start;
+      void t1Tactics;
       let serverExposed = false;
       let inCover376 = true;
       let exposed376 = false;
@@ -108,7 +141,7 @@ export function sampleLosMatrix(
       const fnExposed376 = !exposed376 && serverExposed;
       const fpExposed376 = exposed376 && !serverExposed;
       opts.log(
-        `LOSSAMPLE self=${self.id} team=${seat.team} enemies=${enemies.size} inCover=${inCover ? 1 : 0} exposed=${exposed ? 1 : 0} srvExposed=${serverExposed ? 1 : 0} fnInCover=${fnInCover ? 1 : 0} fpInCover=${fpInCover ? 1 : 0} fnExposed=${fnExposed ? 1 : 0} fpExposed=${fpExposed ? 1 : 0} inCover376=${inCover376 ? 1 : 0} exposed376=${exposed376 ? 1 : 0} fnInCover376=${fnInCover376 ? 1 : 0} fpInCover376=${fpInCover376 ? 1 : 0} fnExposed376=${fnExposed376 ? 1 : 0} fpExposed376=${fpExposed376 ? 1 : 0} eye=${EYE_HEIGHT} lowSelf=${(world.pawnHeight * 0.8).toFixed(2)} lowOther=${(world.pawnHeight * 0.75).toFixed(2)} boxes=${boxes.length} dyn=${dynamic.length} dag=${dag ? 1 : 0}`,
+        `LOSSAMPLE self=${self.id} team=${seat.team} enemies=${enemies.size} inCover=${inCover ? 1 : 0} exposed=${exposed ? 1 : 0} srvExposed=${serverExposed ? 1 : 0} fnInCover=${fnInCover ? 1 : 0} fpInCover=${fpInCover ? 1 : 0} fnExposed=${fnExposed ? 1 : 0} fpExposed=${fpExposed ? 1 : 0} inCover376=${inCover376 ? 1 : 0} exposed376=${exposed376 ? 1 : 0} fnInCover376=${fnInCover376 ? 1 : 0} fpInCover376=${fpInCover376 ? 1 : 0} fnExposed376=${fnExposed376 ? 1 : 0} fpExposed376=${fpExposed376 ? 1 : 0} msObserve=${msObserve.toFixed(2)} msExposed=${msExposed.toFixed(2)} msTactics=${msTactics.toFixed(2)} eye=${EYE_HEIGHT} lowSelf=${(world.pawnHeight * 0.8).toFixed(2)} lowOther=${(world.pawnHeight * 0.75).toFixed(2)} boxes=${boxes.length} dyn=${dynamic.length} dag=${dag ? 1 : 0}`,
       );
     } catch (err) {
       opts.log(`LOSERROR seat=${seat.index} why=${err instanceof Error ? err.message : String(err)}`);
