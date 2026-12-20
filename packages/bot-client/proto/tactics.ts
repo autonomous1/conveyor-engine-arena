@@ -41,6 +41,8 @@ export type TacticsPoint = { x: number; y: number; z: number };
 
 /** Bound boxes for the shared line-of-sight trace. */
 export type TacticsBox = Parameters<typeof hasLineOfSight>[2];
+/** The one authoritative LOS: from/to are eye points; the caller may supply the DAG truth. */
+export type TacticsLos = (from: TacticsPoint, to: TacticsPoint) => boolean;
 
 /** The flank-score weights (the doctrine.tactics flank weights). */
 export type FlankWeights = {
@@ -122,8 +124,10 @@ export function overwatchFor(
   mates: readonly TacticsPawn[],
   boxes: TacticsBox,
   losM: number,
+  los?: TacticsLos,
 ): TacticsPawn | undefined {
   if (threat === undefined) return undefined;
+  const losFn = los ?? ((from: TacticsPoint, to: TacticsPoint): boolean => hasLineOfSight(from, to, boxes));
   let best: TacticsPawn | undefined;
   let bestD = losM;
   for (const mate of mates) {
@@ -131,7 +135,7 @@ export function overwatchFor(
     if ((mate.ammo ?? 0) <= 0) continue;
     const d = Math.hypot(mate.x - threat.x, mate.z - threat.z);
     if (d > bestD) continue;
-    if (!hasLineOfSight(eyeOf(mate), eyeOf(threat), boxes)) continue;
+    if (!losFn(eyeOf(mate), eyeOf(threat))) continue;
     best = mate;
     bestD = d;
   }
@@ -157,14 +161,16 @@ export function reactToContact(
     leaderId?: number;
     underFire?: boolean;
     pointOk?: (point: TacticsPoint) => boolean;
+    los?: TacticsLos;
   } = {},
 ): TacticsContact | undefined {
   const sorted = [...actors].filter((actor) => Number.isFinite(actor.id)).sort((a, b) => a.id - b.id);
   if (sorted.length < 2) return undefined;
+  const losFn = opts.los ?? ((from: TacticsPoint, to: TacticsPoint): boolean => hasLineOfSight(from, to, boxes));
   const leader = sorted.find((actor) => actor.id === opts.leaderId) ?? sorted[0]!;
   const threatEye = eyeOf(threat);
-  const leaderLos = hasLineOfSight(eyeOf(leader), threatEye, boxes);
-  const anyLos = sorted.some((actor) => hasLineOfSight(eyeOf(actor), threatEye, boxes));
+  const leaderLos = losFn(eyeOf(leader), threatEye);
+  const anyLos = sorted.some((actor) => losFn(eyeOf(actor), threatEye));
   const underFire = opts.underFire === true;
   // A base of fire needs LOS AND ammo AND to be within the T0 overwatch range.
   // Without the range the role label claimed an overwatcher that overwatchFor
@@ -172,7 +178,7 @@ export function reactToContact(
   const qualified = sorted
     .filter((actor) => (actor.ammo ?? 0) > 0
       && Math.hypot(actor.x - threat.x, actor.z - threat.z) <= tunables.overwatchLosM
-      && hasLineOfSight(eyeOf(actor), threatEye, boxes))
+      && losFn(eyeOf(actor), threatEye))
     .sort((a, b) => Math.hypot(a.x - threat.x, a.z - threat.z) - Math.hypot(b.x - threat.x, b.z - threat.z) || a.id - b.id);
   // Contact is a valid base of fire, or incoming fire. A visible threat beyond
   // the overwatch range is pre-contact approach (the existing attack closes).
@@ -189,7 +195,7 @@ export function reactToContact(
     for (const [id, role] of assignRoles(sorted)) roles.set(id, role);
   }
   const overwatchers = new Map<number, number | undefined>();
-  for (const actor of sorted) overwatchers.set(actor.id, overwatchFor(actor, threat, sorted, boxes, tunables.overwatchLosM)?.id);
+  for (const actor of sorted) overwatchers.set(actor.id, overwatchFor(actor, threat, sorted, boxes, tunables.overwatchLosM, losFn)?.id);
   const flank = pickFlank(
     leader,
     threat,
@@ -198,6 +204,7 @@ export function reactToContact(
     { flank: tunables.flankWeight, spread: tunables.spreadWeight, move: tunables.moveWeight, minSpacingM: tunables.formationSpacingM },
     tunables,
     opts.pointOk,
+    losFn,
   );
   return {
     leaderId: leader.id,
@@ -228,7 +235,9 @@ export function pickFlank(
   weights: FlankWeights,
   tunables: Pick<TacticsTunables, "minM" | "maxM" | "sectorCount">,
   pointOk?: (point: TacticsPoint) => boolean,
+  los?: TacticsLos,
 ): (TacticsPoint & { score: number }) | undefined {
+  const losFn = los ?? ((from: TacticsPoint, to: TacticsPoint): boolean => hasLineOfSight(from, to, boxes));
   const maxD = Math.max(tunables.minM, tunables.maxM);
   const lo = Math.min(maxD, Math.max(tunables.minM, 8));
   const hi = Math.max(lo, Math.min(maxD, 15));
@@ -251,6 +260,7 @@ export function pickFlank(
         boxes,
         weights,
         Math.hypot(point.x - leader.x, point.z - leader.z),
+        losFn,
       );
       if (best === undefined || score > best.score) best = { ...point, score };
     }
@@ -276,13 +286,15 @@ export function boundPoint(
     minStepM?: number;
     maxStepM?: number;
     pointOk?: (point: TacticsPoint) => boolean;
+    los?: TacticsLos;
   } = {},
 ): (TacticsPoint & { covered: boolean; score: number }) | undefined {
+  const losFn = opts.los ?? ((from: TacticsPoint, to: TacticsPoint): boolean => hasLineOfSight(from, to, boxes));
   const dx = flank.x - from.x;
   const dz = flank.z - from.z;
   const remaining = Math.hypot(dx, dz);
   if (remaining < 1e-6) {
-    return { x: flank.x, y: flank.y, z: flank.z, covered: coverScore(flank, threat, boxes) === 1, score: 0 };
+    return { x: flank.x, y: flank.y, z: flank.z, covered: coverScore(flank, threat, boxes, losFn) === 1, score: 0 };
   }
   const maxStep = opts.maxStepM ?? 8;
   const minStep = opts.minStepM ?? 3;
@@ -300,9 +312,9 @@ export function boundPoint(
       z: from.z + Math.cos(yaw) * step,
     };
     if (opts.pointOk !== undefined && !opts.pointOk(point)) continue;
-    const score = flankScore(point, threat, mates, boxes, weights, step);
+    const score = flankScore(point, threat, mates, boxes, weights, step, losFn);
     if (best === undefined || score > best.score) {
-      best = { ...point, covered: coverScore(point, threat, boxes) === 1, score };
+      best = { ...point, covered: coverScore(point, threat, boxes, losFn) === 1, score };
     }
   }
   return best;
@@ -401,8 +413,9 @@ export function formationSlots(
  * @invariant 1 only when the threat's eye cannot see the point
  *            (test: tactics_flank_score).
  */
-export function coverScore(point: TacticsPoint, threat: TacticsPawn, boxes: TacticsBox): number {
-  return hasLineOfSight(eyeOf(point), eyeOf(threat), boxes) ? 0 : 1;
+export function coverScore(point: TacticsPoint, threat: TacticsPawn, boxes: TacticsBox, los?: TacticsLos): number {
+  const losFn = los ?? ((from: TacticsPoint, to: TacticsPoint): boolean => hasLineOfSight(from, to, boxes));
+  return losFn(eyeOf(point), eyeOf(threat)) ? 0 : 1;
 }
 
 /**
@@ -422,8 +435,9 @@ export function flankScore(
   boxes: TacticsBox,
   weights: FlankWeights,
   pathCost: number,
+  los?: TacticsLos,
 ): number {
-  const cover = coverScore(point, threat, boxes);
+  const cover = coverScore(point, threat, boxes, los);
   // The bearing from the enemy to the point: directly in front of the enemy = 0,
   // its blind side/behind = pi (the flank term's maximum).
   const bearingToPoint = Math.atan2(point.x - threat.x, point.z - threat.z);

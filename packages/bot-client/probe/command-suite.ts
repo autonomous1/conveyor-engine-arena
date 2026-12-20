@@ -33,6 +33,7 @@ import { openNodeSocket } from "../src/node-socket.ts";
 import { loadTeam, memberAt, resolveMemberBrain, type TeamFile } from "../src/team-json.ts";
 import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type CommandResult, type SurfaceModule } from "./surface.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
+import { sampleLosMatrix } from "./los-matrix.ts";
 
 // --- argv -----------------------------------------------------------------
 const args = new Map<string, string>();
@@ -71,6 +72,8 @@ const SEATS = Number(args.get("seats") ?? 1);
 const TEAM_PATH = args.get("team") ?? "";
 /** `--teams a,b`: a two-team match: the seats' members/models/brains from the files, then the match. */
 const TEAMS_ARG = args.get("teams") ?? "";
+/** `--los-matrix`: sample every seat/pair against the server truth during the match. */
+const LOS_MATRIX = args.has("los-matrix");
 const MATCH_TEAMS: TeamFile[] = [];
 if (TEAMS_ARG.length > 0) {
   try {
@@ -2101,6 +2104,19 @@ async function main(): Promise<void> {
         // A match hunt is foes-only: the wander NPCs are scenery, not prey.
         const huntMinutes = Math.round(capMs / 60_000);
         const hunts = [...seats.values()].map((seat) => dispatchTo(seat, `hunt ${huntMinutes} foes`, `match hunt seat=${seat.index}`));
+        const losMatrix = LOS_MATRIX
+          ? setInterval(() => {
+            try {
+              sampleLosMatrix(
+                [...seats.values()].map((seat) => ({ index: seat.index, session: seat.session, team: teamOfSeat(seat.index).id })),
+                { now: Date.now(), log: record },
+              );
+            } catch (err) {
+              record(`LOSERROR why=${err instanceof Error ? err.message : String(err)}`);
+            }
+          }, 3_000)
+          : undefined;
+        if (losMatrix !== undefined) record(`MATCH los-matrix every=3s`);
         let winner: string | undefined;
         let reason = "timer";
         while (Date.now() - huntStart < capMs + 5_000) {
@@ -2143,6 +2159,7 @@ async function main(): Promise<void> {
         record(`MATCH deaths ${rows.map((r) => `${r.team}=${r.killed}`).join(" ")} (latched; the host revives)`);
         record(`MATCH end winner=${winner ?? "draw"} reason=${reason} ${rows.map((r) => `${r.team}=${r.alive}/${r.members}`).join(" ")} ms=${Date.now() - started}`);
         record(`MATCH RESULT ${JSON.stringify({ schema: "team-match-v1", winner: winner ?? "draw", reason, minutes, elapsedMs: Date.now() - started, teams: rows })}`);
+        if (losMatrix !== undefined) clearInterval(losMatrix);
         await finish(winner ? `match-${winner}` : "match-draw", 0);
       })();
       return;

@@ -34,7 +34,7 @@ import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/go
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { placeOfPickup } from "../../../src/shared/bots/actions.js";
 import { AT, HAS_AMMO, HAS_WEAPON, availFact } from "../../../src/shared/bots/state.js";
-import { hasLineOfSight } from "../../../src/shared/hitscan.js";
+import { hasLineOfSight, hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT } from "../../../src/shared/look.js";
 import type { BotSession } from "./connection.js";
 import type { PickupPlacement } from "../../../src/shared/pickups.js";
@@ -942,6 +942,20 @@ export type PolicyObservation = {
 /** The caller-owned hp clock: `at` is set when a health frame drops hp. */
 export type HpClock = { hp: number; at: number };
 
+/** The closed doors' world AABBs (the dynamic half of the server's DAG trace). */
+export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
+  const boxes = [];
+  for (const door of session.world.doors()) {
+    if (door.open) continue;
+    const body = session.world.doorBody(door.id);
+    if (!body) continue;
+    const [x, , z] = body.position;
+    const [sx, sy, sz] = body.size;
+    boxes.push({ minX: x - sx / 2, maxX: x + sx / 2, minY: 0, maxY: sy, minZ: z - sz / 2, maxZ: z + sz / 2 });
+  }
+  return boxes;
+}
+
 /** Hostile pawns: the interim team rule (players friendly, NPCs enemy; `enemies` declares). */
 export function hostiles(
   session: BotSession,
@@ -960,11 +974,16 @@ export function threatCount(session: BotSession, meters: number, enemies?: Reado
   const self = session.world.self();
   if (!self) return 0;
   const boxes = session.world.aabbs ?? [];
+  const dag = session.world.spatialDag();
+  const dynamic = shutDoorBoxes(session);
+  const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+    dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
+  );
   const eye = { x: self.x, y: self.y + EYE_HEIGHT, z: self.z };
   let n = 0;
   for (const pawn of hostiles(session, enemies)) {
     if (Math.hypot(pawn.x - self.x, pawn.z - self.z) > meters) continue;
-    if (!hasLineOfSight(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z }, boxes)) continue;
+    if (!los(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z })) continue;
     n += 1;
   }
   return n;
@@ -979,6 +998,11 @@ export function visibleThreat(
   const self = session.world.self();
   const boxes = session.world.aabbs ?? [];
   if (!self) return undefined;
+  const dag = session.world.spatialDag();
+  const dynamic = shutDoorBoxes(session);
+  const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+    dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
+  );
   const eye = { x: self.x, y: self.y + EYE_HEIGHT, z: self.z };
   let best: { id: number; x: number; y: number; z: number } | undefined;
   let bestD = meters;
@@ -986,7 +1010,7 @@ export function visibleThreat(
     const d = Math.hypot(pawn.x - self.x, pawn.z - self.z);
     if (d > bestD) continue;
     const target = { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z };
-    if (!hasLineOfSight(eye, target, boxes)) continue;
+    if (!los(eye, target)) continue;
     best = pawn;
     bestD = d;
   }
@@ -1026,6 +1050,11 @@ export function observeCombat(
   const eye = self ? { x: self.x, y: self.y + EYE_HEIGHT, z: self.z } : undefined;
   const available = new Set(session.world.pickups());
   const graph = session.world.sceneGraph();
+  const dag = session.world.spatialDag();
+  const dynamic = shutDoorBoxes(session);
+  const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+    dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
+  );
   const healthCrates: CrateObs[] = [];
   const ammoCrates: CrateObs[] = [];
   const crateRows = (kind: "health" | "ammo"): CrateObs[] => {
@@ -1055,13 +1084,13 @@ export function observeCombat(
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
   const target = threat ?? missionPawn;
-  const targetLos = !!(target && eye && hasLineOfSight(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z }, boxes));
+  const targetLos = !!(target && eye && los(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z }));
   const targetDead = !!(target && session.world.healthOf?.(target.id)?.dead === true);
   const lastThreatId = lastThreatBySession.get(session);
   if (threat) lastThreatBySession.set(session, threat.id);
   const trackedThreatId = threat ? threat.id : lastThreatId;
   const threatGone = trackedThreatId !== undefined && !hostiles(session, opts.enemies).some((pawn) => pawn.id === trackedThreatId);
-  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, boxes) : undefined;
+  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los) : undefined;
   // R5 314: the host's laser near-misses (the incoming fact); underFire = hp drop || incoming.
   const incoming = session.world.incoming?.(now);
   const away = self && graph && threat ? awayPoint(session, threat) : undefined;
@@ -1069,17 +1098,15 @@ export function observeCombat(
   const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
-  // 376: the LOS matrix — compare every nearby hostile's sight line to the self,
-  // not only the nearest one. `inCover` is true only when no hostile has LOS.
+  // 377: the LOS matrix — every hostile, no range cap. `inCover` is true only
+  // when no hostile has LOS on the one authoritative DAG+dynamic 1.6 truth.
   const hostileRows = self === undefined
     ? []
     : hostiles(session, opts.enemies)
       .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - self.x, pawn.z - self.z) }))
-      .filter((row) => row.d <= 20)
       .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id);
-  const nearestHostile = hostileRows[0]?.pawn;
   const hostileLos = hostileRows.some((row) => eye !== undefined
-    && hasLineOfSight({ x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }, eye, boxes));
+    && los(eye, { x: row.pawn.x, y: row.pawn.y + EYE_HEIGHT, z: row.pawn.z }));
   return {
     vars: {
       hp,
@@ -1125,7 +1152,7 @@ function nearestCoverPoint(
   threat: { x: number; y: number; z: number },
   eye: { x: number; y: number; z: number },
   threatEye: { x: number; y: number; z: number },
-  boxes: Parameters<typeof hasLineOfSight>[2],
+  los: (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) => boolean,
 ): { x: number; y: number; z: number } | undefined {
   const self = session.world.self();
   if (!self) return undefined;
@@ -1138,7 +1165,7 @@ function nearestCoverPoint(
       const d = Math.hypot(point.x - self.x, point.z - self.z);
       if (d >= bestD) continue;
       if (!session.world.placeOf(point)) continue;
-      if (hasLineOfSight({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye, boxes)) continue;
+      if (los({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye)) continue;
       best = point;
       bestD = d;
       break;
