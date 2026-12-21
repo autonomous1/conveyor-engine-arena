@@ -25,14 +25,13 @@
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import {
-  wishTo,
   type FollowInput,
   type FollowPawn,
   type Pose,
 } from "../../../../src/shared/nav/follow.js";
 import { placeAt } from "../../../../src/shared/scene-graph.js";
 import { portalQueue } from "../portal-queue.js";
-import { createDoorThread, doorThreadGeometry, portalGap, standFree } from "./move.js";
+import { collisionBoxes, createDoorThread, doorThreadGeometry, portalGap, standFree } from "./move.js";
 import type { Step } from "../brain/runtime.js";
 import type { TickStatus, UseState, Walk } from "./types.js";
 import { failureLine, type NavFailureReason } from "./failures.js";
@@ -67,9 +66,13 @@ function makeFollow(
   book: VelocityBook,
   log: (line: string) => void,
   nav: BrainDoctrine["nav"],
+  clearance: number,
 ): BotFollower {
   return createBotFollower(walked.points, walked.grid, {
     radius: session.world.pawnRadius,
+    height: session.world.pawnHeight,
+    boxes: collisionBoxes(session),
+    clearance,
     passages: walked.passages,
     selfId: session.world.self()?.id,
     velocityBook: book,
@@ -101,7 +104,8 @@ export function pressDoor(
   const body = session.world.doorBody(doorId);
   const door = session.world.door(doorId);
   if (!body || !door) return "failed";
-  send(wishTo(pose, { x: body.position[0], z: body.position[2] }, 0));
+  // 391: the press is yaw-only (no displacement); the align target owns the position.
+  send({ moveX: 0, moveZ: 0, yaw: Math.atan2(body.position[0] - pose.x, body.position[2] - pose.z) });
   const press = (): boolean => session.input.use();
   if (unlock) {
     if (!door.locked && door.open) return "done";
@@ -251,7 +255,7 @@ export function navigateCrossPortal(
   };
   const planSlot = (from: Pose): void => {
     const w = walkToPoint(from, slotAt(ticket.index), new Set());
-    follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav) : undefined;
+    follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav, ctx.doctrine.movement.walkClearanceM) : undefined;
   };
   planSlot(pose);
   log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
@@ -305,7 +309,7 @@ export function navigateCrossPortal(
             lastWalk = { status: "failed", plan: walkPlan };
             return "failed";
           }
-          follow = makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav);
+          follow = makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav, ctx.doctrine.movement.walkClearanceM);
           let len = 0;
           for (let i = 1; i < w.points.length; i += 1) {
             const a0 = w.points[i - 1]!;

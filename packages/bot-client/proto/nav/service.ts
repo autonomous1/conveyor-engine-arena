@@ -25,13 +25,11 @@ import type { BrainDoctrine } from "../brain-json.js";
 import { navigateCrossPortal, pressDoor, type NavContext } from "./navigate.js";
 import { createVelocityBook } from "./velocity.js";
 import type { FollowInput, Pose } from "../../../../src/shared/nav/follow.js";
-import { wishTo } from "../../../../src/shared/nav/follow.js";
 import type { Gate } from "../../../../src/shared/nav/route.js";
 import type { ScenePortal } from "../../../../src/shared/scene-graph.js";
 import { placeAt, stopOf } from "../../../../src/shared/scene-graph.js";
 import type { Stand } from "../../../../src/shared/nav/stand.js";
 import type { Plan, WorldState } from "../../../../src/shared/bots/goap.js";
-import { moveIntent } from "../../../../src/shared/look.js";
 import { pickupBoxSource, capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
 import type { createNavCache } from "../../../../src/shared/nav/legs.js";
 import {
@@ -549,18 +547,28 @@ export function createNavigator(state: NavState): Navigator {
     const stand = navCtx.standFor(doorId, navCtx.here(), pose);
     const face = stand ?? { x: body.position[0], y: pose.y, z: body.position[2] };
     const use: UseState = { started: clock(), sent: false, second: false, secondAt: 0 };
+    const walked = navCtx.walkPoint(pose, { x: face.x, y: face.y, z: face.z }, new Set());
+    const follow = walked ? navCtx.followFor(walked) : undefined;
     let armed = false;
     return {
       id: `unlock:${doorId}`,
       kind: "unlock",
       arg: doorId,
-      moving: false,
+      moving: follow !== undefined,
       started: clock(),
-      tick(current, _tick, now) {
+      tick(current, nowTick, now) {
         const self = session.world.self();
         const near = !!self && Math.hypot(self.x - face.x, self.z - face.z) <= 0.35;
         if (!near) {
-          send(wishTo(current, face, 1));
+          // 391: no direct wish. The approach is the planned walk; if it
+          // cannot plan, hold and let the step time out/fail.
+          if (follow) {
+            const step = follow.step(current, otherPawns(session), nowTick);
+            send(step.input);
+            if (step.status === "stuck") return "stuck";
+          } else {
+            send({ moveX: 0, moveZ: 0, yaw: Math.atan2(face.x - current.x, face.z - current.z) });
+          }
           if (now - use.started > 8_000) return "failed";
           return "running";
         }
@@ -612,7 +620,7 @@ export function createNavigator(state: NavState): Navigator {
         const step = follow.step(current, otherPawns(session), nowTick);
         if (step.status === "arrived" || touching) {
           if (waitStart === 0) waitStart = now;
-          send(wishTo(current, center, touching ? 0.35 : 1));
+          send({ moveX: 0, moveZ: 0, yaw: current.yaw });
           if (now - waitStart > D.movement.pickupWaitMs) return "failed";
           return step.status === "stuck" ? "stuck" : "running";
         }

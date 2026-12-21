@@ -79,7 +79,7 @@ export {
 } from "./nav/move.js";
 export { combatFactsFor, combatActionsFor, combatGoalsFor, chooseCombatGoal, combatHeuristic, type VocabularyInput } from "./brain/policy.js";
 export { actionsForGoal, heuristicFor } from "./brain/planner.js";
-export { wallAhead, slideYaw, clampClearEnd, runAttack } from "./brain/steps.js";
+export { wallAhead, clampClearEnd, runAttack } from "./brain/steps.js";
 
 const STEP_MS = 1000 / INPUT_HZ;
 

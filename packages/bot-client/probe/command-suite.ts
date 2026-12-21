@@ -932,6 +932,11 @@ async function oneTrial(pass: number, def: TrialDef, attempt: number, shared?: B
         hostRef.abort();
         record(`TASK timeout pass=${pass} trial=${def.id} ms=${def.timeoutMs}`);
         await Promise.race([p, sleep(5_000)]);
+        // 390: re-arm the seat after a timeout — clear the host-retained move
+        // wish so the next trial cannot inherit a stale attack walk.
+        const halted = world.self();
+        if (halted) session.input.sendInput({ moveX: 0, moveZ: 0, yaw: halted.yaw });
+        record(`TASK re-arm pass=${pass} trial=${def.id} stop=1 busy=${hostRef.busy ? 1 : 0}`);
         result = { ok: false, code: 3, why: "timeout" };
       } else result = r.r;
     }
@@ -1435,6 +1440,13 @@ async function main(): Promise<void> {
     // counts print on `status` and at exit.
     const seatCollisions = new Map<number, number>();
     const seatPens = new Map<number, number>();
+    // 391/operator ruling: contacts sampled at a speed far above the walk speed
+    // are host pose jumps/corrections, not bot-driven wall collisions. Keep
+    // them visible as POSEJUMP and count them separately; only the remaining
+    // contacts are COLLIDE. The threshold follows the 247 pose-jump analysis.
+    const POSE_JUMP_MPS = 8;
+    const seatJumps = new Map<number, number>();
+    const seatJumpTouching = new Map<number, Set<string>>();
     /** The last `attack:` phase line per seat (pursue/retreat/standoff/…). */
     const seatPhase = new Map<number, string>();
     /** Per-seat, per-box phase at the last logged contact; a phase change re-logs. */
@@ -1446,7 +1458,7 @@ async function main(): Promise<void> {
       for (const seat of seats.values()) {
         const counts = seatPhaseCounts.get(seat.index);
         const phases = counts ? [...counts.entries()].map(([phase, n]) => `${phase}:${n}`).join(",") : "-";
-        record(`SHELL collisions seat=${seat.index} count=${seatCollisions.get(seat.index) ?? 0} pen=${seatPens.get(seat.index) ?? 0} phases=${phases}`);
+        record(`SHELL collisions seat=${seat.index} count=${seatCollisions.get(seat.index) ?? 0} pen=${seatPens.get(seat.index) ?? 0} phases=${phases} jumps=${seatJumps.get(seat.index) ?? 0}`);
       }
     };
     const sampleCollisions = (): void => {
@@ -1476,14 +1488,28 @@ async function main(): Promise<void> {
           }
         }
         const touching = seatContactPhase.get(seat.index) ?? new Map<string, string>();
+        const jumpTouching = seatJumpTouching.get(seat.index) ?? new Set<string>();
         const seen = new Set<string>();
+        const poseJump = speed >= POSE_JUMP_MPS;
         for (const h of hits) {
           const key = `${h.id ?? "?"}:${h.source}`;
           seen.add(key);
           const prev = touching.get(key);
+          const at = `${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)}`;
+          if (poseJump) {
+            // The operator's 391 ruling: a host pose jump is not a bot-wall collision.
+            if (!jumpTouching.has(key)) {
+              jumpTouching.add(key);
+              seatJumps.set(seat.index, (seatJumps.get(seat.index) ?? 0) + 1);
+              record(`POSEJUMP seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
+            }
+            // Mark the box as already contacted so the continuing pose does not
+            // become a fresh COLLIDE on the first normal-speed sample.
+            if (prev !== phase) touching.set(key, phase);
+            continue;
+          }
           if (prev === phase) continue;
           touching.set(key, phase);
-          const at = `${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)}`;
           if (prev === undefined) {
             // A new box contact: the collision count.
             seatCollisions.set(seat.index, (seatCollisions.get(seat.index) ?? 0) + 1);
@@ -1498,9 +1524,11 @@ async function main(): Promise<void> {
           }
         }
         for (const key of [...touching.keys()]) if (!seen.has(key)) touching.delete(key);
+        for (const key of [...jumpTouching]) if (!seen.has(key)) jumpTouching.delete(key);
         seatContactPhase.set(seat.index, touching);
+        seatJumpTouching.set(seat.index, jumpTouching);
         seatLastPose.set(seat.index, { x: me.x, z: me.z });
-        if (pen > 0) seatPens.set(seat.index, (seatPens.get(seat.index) ?? 0) + 1);
+        if (pen > 0 && !poseJump) seatPens.set(seat.index, (seatPens.get(seat.index) ?? 0) + 1);
       }
     };
     let done = false;
@@ -2017,6 +2045,24 @@ async function main(): Promise<void> {
         // shape, where the rank 2/3 step-up is crowded (default keeps the 4 s column).
         const staggerArg = Number(args.get("march-stagger") ?? 4_000);
         const MARCH_STAGGER_MS = Number.isFinite(staggerArg) ? Math.max(0, staggerArg) : 4_000;
+        // 390: the line-up monitor must run DURING the staggered dispatch. The
+        // 388's rank-0 seats arrived at 27/34 s while the later ranks were still
+        // being dispatched, so a monitor started after the dispatch loop missed
+        // them and the line-up read 6/8 while 8/8 were physically on their slots.
+        const arrived = new Map<number, number>();
+        const noteMatchArrival = (): void => {
+          for (const seat of seats.values()) {
+            if (arrived.has(seat.index)) continue;
+            const me = seat.world.self();
+            const slot = slots.get(seat.index);
+            if (me !== undefined && slot !== undefined && Math.hypot(me.x - slot.x, me.z - slot.z) <= 1.5) {
+              arrived.set(seat.index, Date.now() - started);
+              haltSeat(seat);
+              record(`MATCH hold seat=${seat.index} t=${((Date.now() - started) / 1000).toFixed(1)}`);
+            }
+          }
+        };
+        const matchArrivalTimer = setInterval(noteMatchArrival, 250);
         const byTeam = [ta, tb].map((team) => [...seats.values()]
           .filter((seat) => teamOfSeat(seat.index) === team)
           .sort((l, r) => l.index - r.index));
@@ -2057,23 +2103,14 @@ async function main(): Promise<void> {
         // seat that arrives drifts off its slot — the line-up dissolved and
         // `march-done` read 0/7 while every `goto-at` had returned ok. Halt a seat
         // the moment it is within 1.5 m of its slot; the line then holds.
-        const arrived = new Map<number, number>();
-        // A seat that cannot reach its slot must not cost the whole march window:
-        // 45 s in, the rest of the squad hunts from wherever it stands.
+        // 390: `noteMatchArrival` has been running with the dispatch interval above;
+        // this loop only waits for the remaining seats.
         while (Date.now() - marchStart < 90_000) {
-          for (const seat of seatedNow) {
-            if (arrived.has(seat.index)) continue;
-            const me = seat.world.self();
-            const slot = slots.get(seat.index);
-            if (me !== undefined && slot !== undefined && Math.hypot(me.x - slot.x, me.z - slot.z) <= 1.5) {
-              arrived.set(seat.index, Date.now() - started);
-              haltSeat(seat);
-              record(`MATCH hold seat=${seat.index} t=${((Date.now() - started) / 1000).toFixed(1)}`);
-            }
-          }
+          noteMatchArrival();
           if (arrived.size === seatedNow.length) break;
           await sleep(250);
         }
+        clearInterval(matchArrivalTimer);
         record(`MATCH march-done=${arrived.size}/${seatedNow.length} ms=${Date.now() - marchStart}`);
         // 306: the line-up metric — match start to the LAST seat on its slot (not
         // to the end of a wait that a straggler stretched).

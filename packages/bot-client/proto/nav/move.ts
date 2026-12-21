@@ -13,7 +13,7 @@
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
-import { createBotFollower, type BotFollower } from "./follow.js";
+import { createBotFollower, type BotFollower, type FollowerBox } from "./follow.js";
 import type { VelocityBook } from "./velocity.js";
 import { buildGrid, navBoxes, specForPlace, type Grid } from "../../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/shared/nav/legs.js";
@@ -343,6 +343,28 @@ export function gridFor(
 }
 
 /** The grid start floor: the pawn's feet (never below the place base). */
+/**
+ * 391: the live collision boxes for the follower's exact capsule probe. The
+ * source filter matches the shell's collision sampler: pickup trigger boxes
+ * and generic aabb metadata are not walls.
+ */
+export function collisionBoxes(session: BotSession): FollowerBox[] {
+  const out: FollowerBox[] = [];
+  for (const box of session.world.aabbs) {
+    const source = (box as { source?: string }).source ?? "";
+    if (source.endsWith("-box") || source === "aabb") continue;
+    out.push({
+      minX: box.minX,
+      maxX: box.maxX,
+      minY: box.minY ?? 0,
+      maxY: box.maxY ?? 0,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    });
+  }
+  return out;
+}
+
 export function placeY(graph: SceneGraph, pose: Pose): number {
   // @why The grid must start on the pawn's feet, not the place's base: a
   //      crate-top pickup solved from the outside base (0) walks off the crate.
@@ -867,6 +889,9 @@ export function createWalker(state: LowLevelState) {
   function makeFollow(walked: Walk): BotFollower {
     return createBotFollower(walked.points, walked.grid, {
       radius: session.world.pawnRadius,
+      height: session.world.pawnHeight,
+      boxes: collisionBoxes(session),
+      clearance: D.movement.walkClearanceM,
       passages: walked.passages,
       selfId: session.world.self()?.id,
       velocityBook: state.velocityBook,

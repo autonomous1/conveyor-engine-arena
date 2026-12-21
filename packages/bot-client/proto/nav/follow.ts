@@ -23,6 +23,16 @@ import { MOVE_SPEED } from "../../../../src/shared/movements.js";
 import type { Grid } from "../../../../src/shared/nav/grid.js";
 import { createVelocityBook, type VelocityBook } from "./velocity.js";
 
+/** A world collision box for the follower's exact capsule probe. */
+export type FollowerBox = {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+};
+
 /** A path point: the R1 `Walk.points` triple or a named point. */
 export type BotPathPoint = readonly [number, number, number] | { x: number; y: number; z: number };
 
@@ -30,6 +40,12 @@ export type BotPathPoint = readonly [number, number, number] | { x: number; y: n
 export type BotFollowerOptions = {
   /** Own capsule radius; default is the arena pawn. */
   radius?: number;
+  /** The capsule height for the exact box probe. */
+  height?: number;
+  /** The world collision boxes for the exact capsule probe. */
+  boxes?: readonly FollowerBox[];
+  /** Extra clearance the exact probe keeps beyond the pawn radius (the plan margin). */
+  clearance?: number;
   /** Open door strips (the portal speed cap zone). */
   passages?: readonly Passage[];
   /** The self's pawn id for the velocity book. */
@@ -327,6 +343,10 @@ function cellBlocked(grid: Grid, x: number, z: number): boolean {
 export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, opts: BotFollowerOptions = {}): BotFollower {
   const path = pathIn.map(asPoint);
   const radius = opts.radius !== undefined && opts.radius > 0 ? opts.radius : 0.5;
+  const height = opts.height !== undefined && opts.height > 0 ? opts.height : 1.8;
+  const boxes = opts.boxes ?? [];
+  const clearance = opts.clearance !== undefined && opts.clearance >= 0 ? opts.clearance : 0;
+  const probeRadius = radius + clearance;
   const passages = opts.passages ?? [];
   const book = opts.velocityBook ?? createVelocityBook();
   const neighborDist = opts.neighborDistM ?? NEIGHBOR_DIST_M;
@@ -504,8 +524,9 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   }
 
   /**
-   * The shared follower's proven side-probe/slide safety (R2d): probe the wish against the raster (and
-   * the open-door strips), try the waypoint/both slides/the back point, then keep the straight wish.
+   * The shared follower's safe steering (391): every candidate must pass the clearance probe
+   * against the raster and open-door strips; if none is clear it holds and reports blocked so
+   * the step returns stuck (no unchecked straight wish).
    */
   function fitWish(
     pose: Pose,
@@ -514,7 +535,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     strafe: number,
     rightBlocked: boolean,
     probeM: number,
-  ): FollowInput {
+  ): { input: FollowInput; blocked: boolean } {
     const command = (f: number, s: number): FollowInput => {
       const wish = moveIntent(yaw, f, s);
       return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
@@ -522,6 +543,17 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const insidePassage = (x: number, z: number): boolean => {
       for (const passage of passages) {
         if (segmentDistance(x, z, passage.a, passage.b) <= passage.halfWidth) return true;
+      }
+      return false;
+    };
+    const capsuleBlocked = (x: number, y: number, z: number): boolean => {
+      for (const box of boxes) {
+        if (box.maxY <= y + 0.05 || box.minY >= y + height) continue;
+        const nx = x < box.minX ? box.minX : x > box.maxX ? box.maxX : x;
+        const nz = z < box.minZ ? box.minZ : z > box.maxZ ? box.maxZ : z;
+        const dx = x - nx;
+        const dz = z - nz;
+        if (dx * dx + dz * dz <= probeRadius * probeRadius) return true;
       }
       return false;
     };
@@ -536,31 +568,39 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
         const z = pose.z + dz * dist;
         if (!insidePassage(x, z) && cellBlocked(grid, x, z)) return true;
       }
+      // 391: exact capsule-vs-AABB clearance at 0.1 m, so a free grid cell cannot
+      // hide a wall contact between the coarse samples.
+      if (boxes.length > 0) {
+        for (let dist = 0.1; dist <= far + 1e-9; dist += 0.1) {
+          if (capsuleBlocked(pose.x + dx * dist, pose.y, pose.z + dz * dist)) return true;
+        }
+      }
       const fx = pose.x + dx * far;
       const fz = pose.z + dz * far;
       if (!insidePassage(fx, fz) && cellBlocked(grid, fx, fz)) return true;
       return false;
     };
     const input = command(forward, strafe);
-    if (!blockedAhead(input)) return input;
+    if (!blockedAhead(input)) return { input, blocked: false };
     const here = path[index]!;
     if (xz(pose, here) > 1e-6) {
       const toWaypoint = wishTo(pose, here, 1);
-      if (!blockedAhead(toWaypoint)) return toWaypoint;
+      if (!blockedAhead(toWaypoint)) return { input: toWaypoint, blocked: false };
     }
     const away = strafe !== 0 ? -strafe : rightBlocked ? -AVOID_CAP : AVOID_CAP;
     const slide = command(Math.max(forward, 0.2), away);
-    if (!blockedAhead(slide)) return slide;
+    if (!blockedAhead(slide)) return { input: slide, blocked: false };
     const mirror = command(Math.max(forward, 0.2), -away);
-    if (!blockedAhead(mirror)) return mirror;
+    if (!blockedAhead(mirror)) return { input: mirror, blocked: false };
     if (index > 0) {
       const back = path[index - 1]!;
       if (xz(pose, back) > 1e-6) {
         const toBack = wishTo(pose, back, 1);
-        if (!blockedAhead(toBack)) return toBack;
+        if (!blockedAhead(toBack)) return { input: toBack, blocked: false };
       }
     }
-    return command(forward, 0);
+    // 391: no unchecked last-resort wish; hold and let the step report stuck.
+    return { input: hold(yaw), blocked: true };
   }
 
   function logSummary(pose: Pose): void {
@@ -619,10 +659,14 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const forward = (orca.velocity.x * fx + orca.velocity.z * fz) / MOVE_SPEED;
     const strafe = (orca.velocity.x * rx + orca.velocity.z * rz) / MOVE_SPEED;
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
-    const input = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM);
+    const fitted = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM);
     noteProgress(pose, nowTick, others);
+    if (fitted.blocked) {
+      if (ticks % STUCK_TICKS === 0) logSummary(pose);
+      return { input: fitted.input, status: "stuck" };
+    }
     if (stuck || ticks % STUCK_TICKS === 0) logSummary(pose);
-    return { input, status: stuck ? "stuck" : "running", ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}) };
+    return { input: fitted.input, status: stuck ? "stuck" : "running", ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}) };
   }
 
   return { step };
