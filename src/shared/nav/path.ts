@@ -2,11 +2,12 @@
 //   approaches, and a reason for every failure.
 // Wiring: the bot brain's walkToPoint and drivers use it; it composes route.ts
 //   and legs.ts without changing their public shapes.
-// Order: route, then legs, then the destination-place grid, all at
-//   `pawnRadius + clearance`.
-// Invariants: a plan is only returned when the start is clear at the planning
-//   radius; a blocked start is `start-blocked` and is never snapped.
+// Order: route, then legs, then the route-start check and the destination-place
+//   grid, all at `pawnRadius + clearance`.
+// Invariants: the route start and the destination local start are clear at the
+//   planning radius; a blocked start is `start-blocked` and is never snapped.
 import type { ArenaView } from "../arena-view.js";
+import { capsuleOverlapsAabb } from "../pickups.js";
 import { buildGrid, findLocalPath, navBoxes, specForPlace } from "./grid.js";
 import { createNavCache, planLegs, type NavCache } from "./legs.js";
 import { planRoute, type Gate, type Vec3Like } from "./route.js";
@@ -27,16 +28,19 @@ const EMPTY_VIEW: PathView = { aabbs: [], doors: [], pawnRadius: 0.5, pawnHeight
 
 /**
  * Plan a complete walk from `from` to a coordinate.
- * @pre `opts.clearance` is the follower's extra margin; the legs and the
- *      destination grid are checked at `pawnRadius + clearance`.
- * @post On success the start is clear at `pawnRadius + clearance` and the
- *       polyline starts there; it ends at `to` or a free cell within 1 m.
- *       Every failure names a PathReason; a blocked start is `start-blocked`
- *       and is never snapped.
- * @invariant The start is never returned unclear at the planning radius
- *            (test: plan_path_returns_start_blocked_for_a_start_inside_the_clearance).
+ * @pre `opts.clearance` is the follower's extra margin; the route start, legs,
+ *      and destination grid are checked at `pawnRadius + clearance`.
+ * @post On success the route start and the local destination start are clear
+ *       at `pawnRadius + clearance`; the returned first point is clear and the
+ *       path ends at `to` or a free cell within 1 m. Every failure names a
+ *       PathReason; a blocked start is `start-blocked` and is never snapped.
+ * @invariant The local destination start is never returned unclear at the
+ *            planning radius (test: plan_path_returns_start_blocked_for_a_start_inside_the_clearance).
+ * @invariant The route start is never returned unclear at the planning radius
+ *            (test: plan_path_returns_start_blocked_for_an_unclear_route_start).
  * @why 392: `CLAMP ... clear=0` showed the follower handed a path whose first
- *      point sat at/inside a wall; the planner must refuse that start.
+ *      point sat at/inside a wall; 396 repeated it on the route start (64
+ *      CLAMP, 229 retries); the planner must refuse either start.
  */
 export function planPath(
   graph: SceneGraph,
@@ -89,7 +93,26 @@ export function planPath(
   const spec = specForPlace(graph, targetPlace);
   if (!spec) return { ok: false, reason: "no-floor" };
   const shut = new Set(inflated.doors.filter((door) => !door.open).map((door) => door.id));
-  const grid = buildGrid(spec.area, navBoxes(inflated, graph, shut, opts.cabs), {
+  const boxes = navBoxes(inflated, graph, shut, opts.cabs);
+  // 397: the route start (from / points[0]) must be clear too; the 395 local
+  // check below only covers the destination local start. Use the follower's
+  // exact capsule clearance, not a destination-grid cell.
+  const blockedAt = (x: number, y: number, z: number): boolean =>
+    boxes.some((box) => capsuleOverlapsAabb(x, y, z, inflated.pawnRadius, inflated.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      // A FloorBox without Y blocks at every height; the capsule helper rejects
+      // non-finite bounds, so use a finite stand-in.
+      minY: box.minY ?? -1e9,
+      maxY: box.maxY ?? 1e9,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    }));
+  const routeStart = points[0];
+  if (blockedAt(from.x, from.y, from.z) || (routeStart !== undefined && blockedAt(routeStart[0], routeStart[1], routeStart[2]))) {
+    return { ok: false, reason: "start-blocked" };
+  }
+  const grid = buildGrid(spec.area, boxes, {
     cell: 0.25,
     radius: inflated.pawnRadius,
     height: inflated.pawnHeight,

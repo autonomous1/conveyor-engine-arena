@@ -43,6 +43,66 @@ test("plan_path_keeps_a_clear_start_at_the_clearance", () => {
   assert.ok(Math.hypot(last[0] - 5, last[2]) < 0.35, `ended ${last[0]},${last[2]}`);
 });
 
+const ROUTE_HALL = graph.placeById.get("brutalist-building-1-cbake.floor-1.hall")!;
+const ROUTE_START = {
+  x: ROUTE_HALL.polygon.reduce((sum, point) => sum + point[0], 0) / ROUTE_HALL.polygon.length,
+  y: ROUTE_HALL.y + 0.1,
+  z: ROUTE_HALL.polygon.reduce((sum, point) => sum + point[1], 0) / ROUTE_HALL.polygon.length,
+};
+const ROUTE_TARGET = { x: 0.7, y: 0, z: 0 };
+const ROUTE_DOOR_ID = "brutalist-building-1-cbake.door-1-1-9-22-0";
+const routeDoors = view.doors.map((door) => String(door.id) === ROUTE_DOOR_ID ? { ...door, open: true } : door);
+
+function routeWall(face: number): { id: number; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } {
+  return {
+    id: 996,
+    minX: ROUTE_START.x + face,
+    maxX: ROUTE_START.x + face + 1,
+    minY: 0,
+    maxY: 2,
+    minZ: ROUTE_START.z - 0.5,
+    maxZ: ROUTE_START.z + 0.5,
+  };
+}
+
+function routeView(face: number) {
+  return { ...view, doors: routeDoors, aabbs: [...view.aabbs, routeWall(face)] };
+}
+
+test("plan_path_returns_start_blocked_for_an_unclear_route_start", () => {
+  assert.equal(placeAt(graph, ROUTE_START.x, ROUTE_START.y, ROUTE_START.z).id, ROUTE_HALL.id);
+  assert.equal(placeAt(graph, ROUTE_TARGET.x, ROUTE_TARGET.y, ROUTE_TARGET.z).id, "outside");
+  assert.ok(
+    !clearsBox(ROUTE_START.x, ROUTE_START.z, routeWall(0.42), view.pawnRadius + WALK_CLEARANCE),
+    "the route start must be inside the follower clearance",
+  );
+  const plan = planPath(graph, ROUTE_START, ROUTE_TARGET, gate, {
+    view: routeView(0.42),
+    clearance: WALK_CLEARANCE,
+  });
+  if (plan.ok) {
+    assert.fail(`unexpected plan starting at ${plan.points[0]?.join(",")}; the route start is inside the follower clearance`);
+  }
+  assert.equal(plan.reason, "start-blocked");
+});
+
+test("plan_path_keeps_a_clear_route_start_at_the_clearance", () => {
+  const wall = routeWall(0.6);
+  const plan = planPath(graph, ROUTE_START, ROUTE_TARGET, gate, {
+    view: routeView(0.6),
+    clearance: WALK_CLEARANCE,
+  });
+  assert.ok(plan.ok, plan.ok ? "" : plan.reason);
+  const first = plan.points[0]!;
+  assert.ok(
+    clearsBox(first[0], first[2], wall, view.pawnRadius + WALK_CLEARANCE),
+    `first point ${first[0]},${first[2]} is not clear at the planning radius`,
+  );
+  assert.equal(plan.placeId, "outside");
+  const last = plan.points.at(-1)!;
+  assert.ok(Math.hypot(last[0] - ROUTE_TARGET.x, last[2] - ROUTE_TARGET.z) < 0.35, `ended ${last[0]},${last[2]}`);
+});
+
 test("path_reaches_the_centre_of_each_place_kind", () => {
   const kinds = new Map<string, string>();
   for (const place of graph.placeById.values()) if (!kinds.has(place.kind) && place.kind !== "outside") kinds.set(place.kind, place.id);
