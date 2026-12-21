@@ -33,6 +33,7 @@ import { dirname, join } from "node:path";
 import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { placeOfPickup } from "../../../src/shared/bots/actions.js";
+import { capsuleOverlapsAabb } from "../../../src/shared/pickups.js";
 import { AT, HAS_AMMO, HAS_WEAPON, availFact } from "../../../src/shared/bots/state.js";
 import { hasLineOfSight, hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT } from "../../../src/shared/look.js";
@@ -1199,6 +1200,9 @@ export function nearestCoverPoint(
       const d = Math.hypot(point.x - self.x, point.z - self.z);
       if (d >= bestD) continue;
       if (!session.world.placeOf(point)) continue;
+      // 388: holdable cover — reject a point whose capsule overlaps a wall/door box.
+      const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)];
+      if (boxes.some((box) => capsuleOverlapsAabb(point.x, point.y, point.z, session.world.pawnRadius, session.world.pawnHeight, box))) continue;
       if (los({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye)) continue;
       best = point;
       bestD = d;

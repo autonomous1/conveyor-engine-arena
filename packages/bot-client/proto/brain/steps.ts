@@ -806,7 +806,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           // reliably gets (0.7 m made the approach never finish).
           if (dCover > D.tactics.coverM) {
             const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
-            sendMove({ ...moveIntent(yawC, 1, 0), yaw: yawC });
+            // 388: slides along the wall like the straight/standoff/retreat paths.
+            const slideC = slideYaw(session, me, yawC, D.attack.straightProbeM, D.attack.slideOffsetsRad);
+            sendMove({ ...moveIntent(slideC, 1, 0), yaw: slideC });
             if (now >= nextCoverLog) {
               nextCoverLog = now + 500;
               log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
