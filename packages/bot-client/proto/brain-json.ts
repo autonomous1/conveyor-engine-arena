@@ -1152,9 +1152,9 @@ export function observeCombat(
       // self is broken. (The proto required the self within 0.8 m of the nearest
       // sampled cover — a point ≥2 m away by construction — and used the *visible*
       // threat, whose LOS is clear by definition; either made it unfulfillable.)
-      // 385: cover = the OTHER hostiles' sight line is broken; the current
-      // target's LOS is the fire (not the cover).
-      inCover: !!(self && hostileRows.length > 0 && !hostileRows.some((row) => row.pawn.id !== target?.id && row.los)),
+      // 387: the user's rule — ANY opposing bot (the target included) with LOS
+      // triggers the cover; inCover = no hostile LOS.
+      inCover: !!(self && hostileRows.length > 0 && !hostileLos),
       incoming: incoming !== undefined,
       underFire: now - clock.at < 1_500 || incoming !== undefined,
     },
