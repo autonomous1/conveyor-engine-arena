@@ -1422,7 +1422,17 @@ async function main(): Promise<void> {
     const SEATS_OPEN = MATCH_TEAMS.length > 0 ? MATCH_CAP : SEATS;
     record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS_OPEN} surface=${SURFACE_NAME} tree=${tree}${TEAM ? ` team=${TEAM.id}` : ""}${MATCH_TEAMS.length > 0 ? ` match=${MATCH_TEAMS.map((t) => t.id).join(",")}` : ""}`);
     if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
-    type Seat = { index: number; session: BotSession; cmdHost: CommandHost; world: BotSession["world"]; name: string; closed: boolean; wish: { x: number; z: number; yaw: number } };
+    type Seat = {
+      index: number;
+      session: BotSession;
+      cmdHost: CommandHost;
+      world: BotSession["world"];
+      name: string;
+      closed: boolean;
+      wish: { x: number; z: number; yaw: number };
+      /** 392: collision-timing state (last nonzero wish and command/hold boundary). */
+      timing: { lastNonzeroAt: number; boundaryAt: number; boundary: string };
+    };
     const seats = new Map<number, Seat>();
     /** Abort the seat's running command and stop its pawn where it stands. */
     const haltSeat = (seat: Seat): void => {
@@ -1431,6 +1441,8 @@ async function main(): Promise<void> {
       } catch {
         // idle
       }
+      seat.timing.boundaryAt = Date.now();
+      seat.timing.boundary = "hold";
       const me = seat.world.self();
       if (me) seat.session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
     };
@@ -1449,6 +1461,8 @@ async function main(): Promise<void> {
     const seatJumpTouching = new Map<number, Set<string>>();
     /** The last `attack:` phase line per seat (pursue/retreat/standoff/…). */
     const seatPhase = new Map<number, string>();
+    /** 392: the last attack plan flag (plan=1 planned) for the follower state. */
+    const seatPlan = new Map<number, string>();
     /** Per-seat, per-box phase at the last logged contact; a phase change re-logs. */
     const seatContactPhase = new Map<number, Map<string, string>>();
     const seatPhaseCounts = new Map<number, Map<string, number>>();
@@ -1491,6 +1505,13 @@ async function main(): Promise<void> {
         const jumpTouching = seatJumpTouching.get(seat.index) ?? new Set<string>();
         const seen = new Set<string>();
         const poseJump = speed >= POSE_JUMP_MPS;
+        const nowSample = Date.now();
+        const lastWish = seat.timing.lastNonzeroAt > 0 ? `${((seat.timing.lastNonzeroAt - t0) / 1000).toFixed(2)}s` : "-";
+        const sinceWish = seat.timing.lastNonzeroAt > 0 ? `${((nowSample - seat.timing.lastNonzeroAt) / 1000).toFixed(2)}s` : "-";
+        const boundaryAt = `${((seat.timing.boundaryAt - t0) / 1000).toFixed(2)}s`;
+        const sinceBoundary = `${((nowSample - seat.timing.boundaryAt) / 1000).toFixed(2)}s`;
+        const task = seat.cmdHost.busy?.name ?? "-";
+        const plan = seatPlan.get(seat.index) ?? "-";
         for (const h of hits) {
           const key = `${h.id ?? "?"}:${h.source}`;
           seen.add(key);
@@ -1501,7 +1522,7 @@ async function main(): Promise<void> {
             if (!jumpTouching.has(key)) {
               jumpTouching.add(key);
               seatJumps.set(seat.index, (seatJumps.get(seat.index) ?? 0) + 1);
-              record(`POSEJUMP seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
+              record(`POSEJUMP seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${seat.timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${plan}`);
             }
             // Mark the box as already contacted so the continuing pose does not
             // become a fresh COLLIDE on the first normal-speed sample.
@@ -1516,7 +1537,7 @@ async function main(): Promise<void> {
             const counts = seatPhaseCounts.get(seat.index) ?? new Map<string, number>();
             counts.set(phase, (counts.get(phase) ?? 0) + 1);
             seatPhaseCounts.set(seat.index, counts);
-            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
+            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${seat.timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${plan}`);
           } else {
             // Still touching the same box, the attack phase changed: a CONTACT
             // line, not a second collision.
@@ -1617,11 +1638,13 @@ async function main(): Promise<void> {
         // as a slam (wish into the face) or a slide (along it). The brain sends
         // through this object, so wrapping the method covers every caller.
         const wish = { x: 0, z: 0, yaw: 0 };
+        const timing = { lastNonzeroAt: 0, boundaryAt: Date.now(), boundary: "join" };
         const sendWish = session.input.sendInput.bind(session.input);
         session.input.sendInput = (cmd) => {
           wish.x = cmd.moveX;
           wish.z = cmd.moveZ;
           wish.yaw = cmd.yaw;
+          if (Math.abs(cmd.moveX) + Math.abs(cmd.moveZ) > 1e-6) timing.lastNonzeroAt = Date.now();
           sendWish(cmd);
         };
         const joinAt = Date.now();
@@ -1655,9 +1678,11 @@ async function main(): Promise<void> {
             recordFile(`  shell[${i}] ${line}`);
             const m = /attack: ([a-z-]+)/.exec(line);
             if (m) seatPhase.set(i, m[1]!);
+            const plan = /ATTACK seat=\d+.* plan=(\d+)/.exec(line);
+            if (plan) seatPlan.set(i, plan[1]!);
           },
         });
-        seats.set(i, { index: i, session, cmdHost, world, name: member?.name ?? `${NAME}-${i}`, closed: false, wish });
+        seats.set(i, { index: i, session, cmdHost, world, name: member?.name ?? `${NAME}-${i}`, closed: false, wish, timing });
         record(`SHELL seat ${i} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
         if (member !== undefined) {
           const memberTeam = MATCH_TEAMS.length > 0
@@ -1761,6 +1786,8 @@ async function main(): Promise<void> {
         { ...opts, operatorId },
       ).then((result) => {
         if (done) return;
+        seat.timing.boundaryAt = Date.now();
+        seat.timing.boundary = action.name;
         record(`SHELL result seat=${seat.index} name=${action.name} ok=${result.ok ? 1 : 0} code=${result.ok ? (result.code ?? 0) : result.code} why=${result.ok ? "-" : result.why} ms=${Date.now() - at}`);
       }).catch((err: unknown) => {
         record(`SHELL result seat=${seat.index} name=${action.name} ok=0 code=1 why=error:${err instanceof Error ? err.message : String(err)} ms=${Date.now() - at}`);

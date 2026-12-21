@@ -19,7 +19,7 @@
 //   GA key; the 327 token and typed/one-retry stay; ORCA is not a queue.
 import { shouldYield, wishTo, type FollowInput, type FollowPawn, type FollowStep, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
 import { INPUT_HZ, moveIntent } from "../../../../src/shared/look.js";
-import { MOVE_SPEED } from "../../../../src/shared/movements.js";
+import { MOVE_ACCEL, MOVE_DT, MOVE_IDLE, MOVE_SPEED, MOVE_TICKS } from "../../../../src/shared/movements.js";
 import type { Grid } from "../../../../src/shared/nav/grid.js";
 import { createVelocityBook, type VelocityBook } from "./velocity.js";
 
@@ -80,12 +80,12 @@ const LOOKAHEAD = 1.2;
 /** Slow inside this distance of a sharp corner. */
 const TURN_DISTANCE = 1.5;
 const TURN_ANGLE = (60 * Math.PI) / 180;
-/** Half speed on a corner, and this fraction on the last metre (the R1 contract). */
+/** Half speed on a corner (the R1 contract). */
 const TURN_SCALE = 0.5;
-const GOAL_DISTANCE = 1;
-const GOAL_SCALE = 0.35;
 /** Declare the goal once the feet are inside this ball (the 336 arrival contract). */
 const ARRIVE_XZ = 0.2;
+/** 392: the at-rest confirmation is the host's full braking window. */
+const SETTLE_TICKS = Math.max(1, Math.ceil((MOVE_TICKS * MOVE_DT) * INPUT_HZ));
 /** The no-progress window and threshold. */
 const STUCK_PROGRESS = 0.25;
 const APERTURE_STUCK_TICKS = 20;
@@ -362,6 +362,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   let samples: Array<{ tick: number; dist: number }> = [];
   let stuck = false;
   let stuckReason: "aperture" | "pawn" | undefined;
+  let settleTicks = 0;
   let ticks = 0;
   let constraints = 0;
   let accepted = 0;
@@ -612,19 +613,48 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     );
   }
 
+  /** 392: cap the wish speed from the remaining path and the host's stopping law. */
+  function terminalScale(pose: Pose): number {
+    const brakeDistance = Math.max(0, remaining(pose) - ARRIVE_XZ);
+    const decel = MOVE_ACCEL / MOVE_DT;
+    const allowed = Math.sqrt(2 * decel * brakeDistance);
+    return Math.min(1, allowed / MOVE_SPEED);
+  }
+
+  function settled(pose: Pose, nowTick: number): boolean {
+    // 392: book.observe was called at the top of step; this is the sampled self
+    // speed for the current virtual tick, not the desired velocity.
+    void pose;
+    void nowTick;
+    const v = book.selfVelocity();
+    // VelocityBook is per virtual tick; MOVE_IDLE is m/s at MOVE_DT.
+    return Math.hypot(v.x, v.z) <= MOVE_IDLE * MOVE_DT;
+  }
+
   function step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep {
     ticks += 1;
     book.observe(nowTick, { id: opts.selfId, x: pose.x, z: pose.z }, others);
-    if (path.length === 0) return { input: hold(pose.yaw), status: "arrived" };
+    const atRest = settled(pose, nowTick);
+    if (path.length === 0) {
+      settleTicks = atRest ? settleTicks + 1 : 0;
+      if (settleTicks >= SETTLE_TICKS) return { input: hold(pose.yaw), status: "arrived" };
+      return { input: hold(pose.yaw), status: "running" };
+    }
     const before = index;
     advance(pose);
     if (index !== before) samples = [];
     const goal = path[path.length - 1]!;
     if (index === path.length - 1 && xz(pose, goal) <= ARRIVE_XZ && Math.abs(pose.y - goal.y) < WAYPOINT_Y) {
-      logSummary(pose);
-      return { input: hold(pose.yaw), status: "arrived" };
+      settleTicks = atRest ? settleTicks + 1 : 0;
+      if (settleTicks >= SETTLE_TICKS) {
+        settleTicks = 0;
+        logSummary(pose);
+        return { input: hold(pose.yaw), status: "arrived" };
+      }
+      return { input: hold(pose.yaw), status: "running" };
     }
-    const scale = remaining(pose) <= GOAL_DISTANCE ? GOAL_SCALE : sharpTurn(pose) ? TURN_SCALE : 1;
+    settleTicks = 0;
+    const scale = Math.min(terminalScale(pose), sharpTurn(pose) ? TURN_SCALE : 1);
     const look = lookahead(pose);
     const yaw = Math.atan2(look.x - pose.x, look.z - pose.z);
     const fx = Math.sin(yaw);
