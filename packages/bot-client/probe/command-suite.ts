@@ -35,6 +35,16 @@ import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type Comm
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
 import { sampleLosMatrix } from "./los-matrix.ts";
 
+// 393: the follower publishes its last internal candidate frame under this
+// cross-fork symbol (the probe side must run the proto follower to see it).
+const FOLLOWER_TRACE_KEY = Symbol.for("ce.bot.followerTrace");
+type FollowerTraceStore = Map<number, string>;
+function followerTraceForId(id: number | undefined): string | undefined {
+  if (id === undefined) return undefined;
+  const holder = globalThis as unknown as Record<symbol, FollowerTraceStore | undefined>;
+  return holder[FOLLOWER_TRACE_KEY]?.get(id);
+}
+
 // --- argv -----------------------------------------------------------------
 const args = new Map<string, string>();
 const argv = process.argv.slice(2);
@@ -1452,13 +1462,9 @@ async function main(): Promise<void> {
     // counts print on `status` and at exit.
     const seatCollisions = new Map<number, number>();
     const seatPens = new Map<number, number>();
-    // 391/operator ruling: contacts sampled at a speed far above the walk speed
-    // are host pose jumps/corrections, not bot-driven wall collisions. Keep
-    // them visible as POSEJUMP and count them separately; only the remaining
-    // contacts are COLLIDE. The threshold follows the 247 pose-jump analysis.
-    const POSE_JUMP_MPS = 8;
-    const seatJumps = new Map<number, number>();
-    const seatJumpTouching = new Map<number, Set<string>>();
+    // 396: the speed is distance / the actual sample dt. The old fixed *4
+    // (250 ms assumption) and the 8 m/s POSEJUMP filter are removed; all wall
+    // contacts are recorded as COLLIDE.
     /** The last `attack:` phase line per seat (pursue/retreat/standoff/…). */
     const seatPhase = new Map<number, string>();
     /** 392: the last attack plan flag (plan=1 planned) for the follower state. */
@@ -1466,13 +1472,13 @@ async function main(): Promise<void> {
     /** Per-seat, per-box phase at the last logged contact; a phase change re-logs. */
     const seatContactPhase = new Map<number, Map<string, string>>();
     const seatPhaseCounts = new Map<number, Map<string, number>>();
-    const seatLastPose = new Map<number, { x: number; z: number }>();
+    const seatLastPose = new Map<number, { x: number; z: number; at: number }>();
     let collisionSampler: ReturnType<typeof setInterval> | undefined;
     const logCollisionCounts = (): void => {
       for (const seat of seats.values()) {
         const counts = seatPhaseCounts.get(seat.index);
         const phases = counts ? [...counts.entries()].map(([phase, n]) => `${phase}:${n}`).join(",") : "-";
-        record(`SHELL collisions seat=${seat.index} count=${seatCollisions.get(seat.index) ?? 0} pen=${seatPens.get(seat.index) ?? 0} phases=${phases} jumps=${seatJumps.get(seat.index) ?? 0}`);
+        record(`SHELL collisions seat=${seat.index} count=${seatCollisions.get(seat.index) ?? 0} pen=${seatPens.get(seat.index) ?? 0} phases=${phases}`);
       }
     };
     const sampleCollisions = (): void => {
@@ -1480,10 +1486,12 @@ async function main(): Promise<void> {
         if (seat.closed) continue;
         const me = seat.world.self();
         if (!me) continue;
+        const nowSample = Date.now();
         const last = seatLastPose.get(seat.index);
         const dx = last ? me.x - last.x : 0;
         const dz = last ? me.z - last.z : 0;
-        const speed = Math.hypot(dx, dz) * 4; // 250 ms samples
+        const dtMs = last ? Math.max(1, nowSample - last.at) : 0;
+        const speed = last && dtMs > 0 ? Math.hypot(dx, dz) / (dtMs / 1000) : 0;
         const forward = dx * Math.sin(me.yaw) + dz * Math.cos(me.yaw);
         const ratio = speed > 0.15 ? forward / Math.hypot(dx, dz) : 0;
         const move = !last || speed < 0.15 ? "still" : ratio > 0.5 ? "forward" : ratio < -0.5 ? "back" : "side";
@@ -1502,10 +1510,8 @@ async function main(): Promise<void> {
           }
         }
         const touching = seatContactPhase.get(seat.index) ?? new Map<string, string>();
-        const jumpTouching = seatJumpTouching.get(seat.index) ?? new Set<string>();
         const seen = new Set<string>();
-        const poseJump = speed >= POSE_JUMP_MPS;
-        const nowSample = Date.now();
+        let traceThisSample = false;
         const lastWish = seat.timing.lastNonzeroAt > 0 ? `${((seat.timing.lastNonzeroAt - t0) / 1000).toFixed(2)}s` : "-";
         const sinceWish = seat.timing.lastNonzeroAt > 0 ? `${((nowSample - seat.timing.lastNonzeroAt) / 1000).toFixed(2)}s` : "-";
         const boundaryAt = `${((seat.timing.boundaryAt - t0) / 1000).toFixed(2)}s`;
@@ -1517,39 +1523,30 @@ async function main(): Promise<void> {
           seen.add(key);
           const prev = touching.get(key);
           const at = `${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)}`;
-          if (poseJump) {
-            // The operator's 391 ruling: a host pose jump is not a bot-wall collision.
-            if (!jumpTouching.has(key)) {
-              jumpTouching.add(key);
-              seatJumps.set(seat.index, (seatJumps.get(seat.index) ?? 0) + 1);
-              record(`POSEJUMP seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${seat.timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${plan}`);
-            }
-            // Mark the box as already contacted so the continuing pose does not
-            // become a fresh COLLIDE on the first normal-speed sample.
-            if (prev !== phase) touching.set(key, phase);
-            continue;
-          }
           if (prev === phase) continue;
           touching.set(key, phase);
           if (prev === undefined) {
             // A new box contact: the collision count.
+            traceThisSample = true;
             seatCollisions.set(seat.index, (seatCollisions.get(seat.index) ?? 0) + 1);
             const counts = seatPhaseCounts.get(seat.index) ?? new Map<string, number>();
             counts.set(phase, (counts.get(phase) ?? 0) + 1);
             seatPhaseCounts.set(seat.index, counts);
-            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${seat.timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${plan}`);
+            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} dt=${dtMs}ms wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${seat.timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${plan}`);
           } else {
             // Still touching the same box, the attack phase changed: a CONTACT
             // line, not a second collision.
             record(`CONTACT seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} from=${prev} to=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
           }
         }
+        if (traceThisSample) {
+          const trace = followerTraceForId(me.id);
+          if (trace) record(`FOLLOWER seat=${seat.index} t=${secs().toFixed(1)}s ${trace}`);
+        }
         for (const key of [...touching.keys()]) if (!seen.has(key)) touching.delete(key);
-        for (const key of [...jumpTouching]) if (!seen.has(key)) jumpTouching.delete(key);
         seatContactPhase.set(seat.index, touching);
-        seatJumpTouching.set(seat.index, jumpTouching);
-        seatLastPose.set(seat.index, { x: me.x, z: me.z });
-        if (pen > 0 && !poseJump) seatPens.set(seat.index, (seatPens.get(seat.index) ?? 0) + 1);
+        seatLastPose.set(seat.index, { x: me.x, z: me.z, at: nowSample });
+        if (pen > 0) seatPens.set(seat.index, (seatPens.get(seat.index) ?? 0) + 1);
       }
     };
     let done = false;

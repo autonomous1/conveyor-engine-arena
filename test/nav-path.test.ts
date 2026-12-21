@@ -10,6 +10,39 @@ const view = { aabbs: loaded.view.aabbs, doors: loaded.view.doors, pawnRadius: l
 const gate = () => "open" as const;
 const from = { x: 0.54, y: 0, z: -1.78 };
 
+const CLEARANCE_WALL = { id: 997, minX: 1.12, maxX: 2, minY: 0, maxY: 2, minZ: -2, maxZ: 2 };
+const clearanceView = { ...view, aabbs: [...view.aabbs, CLEARANCE_WALL] };
+const WALK_CLEARANCE = 0.06;
+
+function clearsBox(x: number, z: number, box: { minX: number; maxX: number; minZ: number; maxZ: number }, radius: number): boolean {
+  return !(x > box.minX - radius && x < box.maxX + radius && z > box.minZ - radius && z < box.maxZ + radius);
+}
+
+test("plan_path_returns_start_blocked_for_a_start_inside_the_clearance", () => {
+  const plan = planPath(graph, { x: 0.7, y: 0, z: 0 }, { x: 5, y: 0, z: 0 }, gate, {
+    view: clearanceView,
+    clearance: WALK_CLEARANCE,
+  });
+  assert.equal(plan.ok, false, plan.ok ? `unexpected plan starting at ${plan.points[0]?.join(",")}` : "");
+  assert.equal(plan.reason, "start-blocked");
+});
+
+test("plan_path_keeps_a_clear_start_at_the_clearance", () => {
+  const plan = planPath(graph, { x: 0.4, y: 0, z: 0 }, { x: 5, y: 0, z: 0 }, gate, {
+    view: clearanceView,
+    clearance: WALK_CLEARANCE,
+  });
+  assert.ok(plan.ok, plan.ok ? "" : plan.reason);
+  const first = plan.points[0]!;
+  assert.ok(
+    clearsBox(first[0], first[2], CLEARANCE_WALL, view.pawnRadius + WALK_CLEARANCE),
+    `first point ${first[0]},${first[2]} is not clear at the planning radius`,
+  );
+  assert.ok(plan.points.length >= 2);
+  const last = plan.points.at(-1)!;
+  assert.ok(Math.hypot(last[0] - 5, last[2]) < 0.35, `ended ${last[0]},${last[2]}`);
+});
+
 test("path_reaches_the_centre_of_each_place_kind", () => {
   const kinds = new Map<string, string>();
   for (const place of graph.placeById.values()) if (!kinds.has(place.kind) && place.kind !== "outside") kinds.set(place.kind, place.id);

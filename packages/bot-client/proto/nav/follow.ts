@@ -36,6 +36,22 @@ export type FollowerBox = {
 /** A path point: the R1 `Walk.points` triple or a named point. */
 export type BotPathPoint = readonly [number, number, number] | { x: number; y: number; z: number };
 
+/** 393: the internal follower candidate trace, keyed by the self pawn id across the probe/fork boundary. */
+const FOLLOWER_TRACE_KEY = Symbol.for("ce.bot.followerTrace");
+type FollowerTraceStore = Map<number, string>;
+let followerTraceSeq = 0;
+
+function publishFollowerTrace(selfId: number | undefined, line: string): void {
+  if (selfId === undefined) return;
+  const holder = globalThis as unknown as Record<symbol, FollowerTraceStore | undefined>;
+  let store = holder[FOLLOWER_TRACE_KEY];
+  if (store === undefined) {
+    store = new Map();
+    holder[FOLLOWER_TRACE_KEY] = store;
+  }
+  store.set(selfId, `seq=${++followerTraceSeq} ${line}`);
+}
+
 /** The bot-local follower inputs: the capsule radius, portal zone, ORCA tunables and the per-run velocity book. */
 export type BotFollowerOptions = {
   /** Own capsule radius; default is the arena pawn. */
@@ -363,6 +379,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   let stuck = false;
   let stuckReason: "aperture" | "pawn" | undefined;
   let settleTicks = 0;
+  let fitLog = "";
   let ticks = 0;
   let constraints = 0;
   let accepted = 0;
@@ -484,7 +501,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     rx: number,
     rz: number,
     rightBlocked: boolean,
-  ): { forward: number; strafe: number } {
+  ): { forward: number; strafe: number; yielded: boolean } {
     let nearest = Infinity;
     let pawn: { d: number; reach: number; along: number; lat: number; radius: number; other: FollowPawn } | undefined;
     for (const other of others) {
@@ -506,22 +523,22 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     }
     if (!pawn || !(pawn.along > -0.25)) {
       passSign = 0;
-      return { forward: scale, strafe: 0 };
+      return { forward: scale, strafe: 0, yielded: false };
     }
     // R2d: the shared 324 priority — the lower id leads; the higher id yields (the side push).
     if (!shouldYield(selfId, pawn.other)) {
       passSign = 0;
-      return { forward: scale, strafe: 0 };
+      return { forward: scale, strafe: 0, yielded: false };
     }
     if (passSign === 0) passSign = rightBlocked ? -1 : 1;
     const sign = passSign;
     const need = radius + pawn.radius;
     const clear = sign > 0 ? pawn.lat >= need : pawn.lat <= -need;
-    if (clear) return { forward: scale, strafe: 0 };
+    if (clear) return { forward: scale, strafe: 0, yielded: true };
     const cap = AVOID_CAP * scale;
     const push = Math.min(cap, Math.max(0, pawn.reach - pawn.d));
     const taken = cap > 0 ? push / cap : 0;
-    return { forward: scale * (1 - taken), strafe: sign * push };
+    return { forward: scale * (1 - taken), strafe: sign * push, yielded: true };
   }
 
   /**
@@ -537,6 +554,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     rightBlocked: boolean,
     probeM: number,
   ): { input: FollowInput; blocked: boolean } {
+    const attempts: string[] = [];
     const command = (f: number, s: number): FollowInput => {
       const wish = moveIntent(yaw, f, s);
       return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
@@ -582,25 +600,46 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
       return false;
     };
     const input = command(forward, strafe);
-    if (!blockedAhead(input)) return { input, blocked: false };
+    if (!blockedAhead(input)) {
+      fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}forward:clear`;
+      return { input, blocked: false };
+    }
+    attempts.push("forward:blocked");
     const here = path[index]!;
     if (xz(pose, here) > 1e-6) {
       const toWaypoint = wishTo(pose, here, 1);
-      if (!blockedAhead(toWaypoint)) return { input: toWaypoint, blocked: false };
+      if (!blockedAhead(toWaypoint)) {
+        fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}waypoint:clear`;
+        return { input: toWaypoint, blocked: false };
+      }
+      attempts.push("waypoint:blocked");
     }
     const away = strafe !== 0 ? -strafe : rightBlocked ? -AVOID_CAP : AVOID_CAP;
     const slide = command(Math.max(forward, 0.2), away);
-    if (!blockedAhead(slide)) return { input: slide, blocked: false };
+    if (!blockedAhead(slide)) {
+      fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}slide:clear`;
+      return { input: slide, blocked: false };
+    }
+    attempts.push("slide:blocked");
     const mirror = command(Math.max(forward, 0.2), -away);
-    if (!blockedAhead(mirror)) return { input: mirror, blocked: false };
+    if (!blockedAhead(mirror)) {
+      fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}mirror:clear`;
+      return { input: mirror, blocked: false };
+    }
+    attempts.push("mirror:blocked");
     if (index > 0) {
       const back = path[index - 1]!;
       if (xz(pose, back) > 1e-6) {
         const toBack = wishTo(pose, back, 1);
-        if (!blockedAhead(toBack)) return { input: toBack, blocked: false };
+        if (!blockedAhead(toBack)) {
+          fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}back:clear`;
+          return { input: toBack, blocked: false };
+        }
+        attempts.push("back:blocked");
       }
     }
     // 391: no unchecked last-resort wish; hold and let the step report stuck.
+    fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}hold:blocked`;
     return { input: hold(yaw), blocked: true };
   }
 
@@ -611,6 +650,21 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
         `params=nD=${neighborDist}/tH=${timeHorizon}/pZ=${portalZone}/pS=${portalSpeedScale}/sT=${stuckTicks} ` +
         `path=${Math.min(index + 1, path.length)}/${path.length} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`,
     );
+  }
+
+  /** 393: the nearest peer velocity-book values inside the ORCA neighbour range. */
+  function peerTrace(pose: Pose, others: readonly FollowPawn[]): string {
+    const rows: Array<{ id: number; d: number; v: Vec }> = [];
+    for (const other of others) {
+      if (other.id === undefined || other.id === selfId) continue;
+      if (!Number.isFinite(other.x) || !Number.isFinite(other.z)) continue;
+      const d = Math.hypot(other.x - pose.x, other.z - pose.z);
+      if (!(d <= neighborDist)) continue;
+      rows.push({ id: other.id, d, v: book.velocityOf(other.id) });
+    }
+    rows.sort((a, b) => a.d - b.d);
+    const text = rows.slice(0, 4).map((row) => `${row.id}:${row.d.toFixed(1)}:${row.v.x.toFixed(2)},${row.v.z.toFixed(2)}`).join(";");
+    return text.length > 0 ? text : "-";
   }
 
   /** 392: cap the wish speed from the remaining path and the host's stopping law. */
@@ -634,9 +688,17 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   function step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep {
     ticks += 1;
     book.observe(nowTick, { id: opts.selfId, x: pose.x, z: pose.z }, others);
+    const selfV = book.selfVelocity();
+    const selfMps = Math.hypot(selfV.x, selfV.z) * INPUT_HZ;
+    const peers = peerTrace(pose, others);
+    const traceBase = (pp: string, extra: string): string =>
+      `self=${selfId ?? "-"} tick=${nowTick} path=${path.length === 0 ? "0/0" : `${index + 1}/${path.length}`} ` +
+      `at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} pp=${pp} selfV=${selfV.x.toFixed(2)},${selfV.z.toFixed(2)} ` +
+      `selfMps=${selfMps.toFixed(2)} peers=${peers} ${extra}`;
     const atRest = settled(pose, nowTick);
     if (path.length === 0) {
       settleTicks = atRest ? settleTicks + 1 : 0;
+      publishFollowerTrace(selfId, traceBase("-", `fit=empty settle=${atRest ? 1 : 0} settleTicks=${settleTicks}`));
       if (settleTicks >= SETTLE_TICKS) return { input: hold(pose.yaw), status: "arrived" };
       return { input: hold(pose.yaw), status: "running" };
     }
@@ -646,6 +708,10 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const goal = path[path.length - 1]!;
     if (index === path.length - 1 && xz(pose, goal) <= ARRIVE_XZ && Math.abs(pose.y - goal.y) < WAYPOINT_Y) {
       settleTicks = atRest ? settleTicks + 1 : 0;
+      publishFollowerTrace(
+        selfId,
+        traceBase(`${goal.x.toFixed(2)},${goal.z.toFixed(2)}`, `fit=goal settle=${atRest ? 1 : 0} settleTicks=${settleTicks}`),
+      );
       if (settleTicks >= SETTLE_TICKS) {
         settleTicks = 0;
         logSummary(pose);
@@ -691,6 +757,20 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
     const fitted = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM);
     noteProgress(pose, nowTick, others);
+    const pathPoint = path[index]!;
+    publishFollowerTrace(
+      selfId,
+      traceBase(
+        `${pathPoint.x.toFixed(2)},${pathPoint.z.toFixed(2)}`,
+        `look=${look.x.toFixed(2)},${look.z.toFixed(2)} rem=${remaining(pose).toFixed(2)} scale=${scale.toFixed(2)} ` +
+          `fit=${fitLog} fwd=${forward.toFixed(2)} str=${strafe.toFixed(2)} ` +
+          `steer=${steered.forward.toFixed(2)},${steered.strafe.toFixed(2)} yield=${steered.yielded ? 1 : 0} rb=${rightBlocked ? 1 : 0} ` +
+          `max=${maxSpeed.toFixed(2)} req=${preferred.x.toFixed(2)},${preferred.z.toFixed(2)} ` +
+          `cmd=${orca.velocity.x.toFixed(2)},${orca.velocity.z.toFixed(2)} n=${orca.constraints} acc=${orca.accepted} ` +
+          `lp3=${orca.lp3} full=${orca.full} contact=${orca.contacts} stuck=${stuck ? 1 : 0} ` +
+          `input=${fitted.input.moveX.toFixed(2)},${fitted.input.moveZ.toFixed(2)} blocked=${fitted.blocked ? 1 : 0}`,
+      ),
+    );
     if (fitted.blocked) {
       if (ticks % STUCK_TICKS === 0) logSummary(pose);
       return { input: fitted.input, status: "stuck" };

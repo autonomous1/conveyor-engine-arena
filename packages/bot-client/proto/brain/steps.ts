@@ -206,21 +206,22 @@ export function interceptPoint(
  *      the follower is commanded across it (the 281 after's `pursue` slam had
  *      `wish=0.07,1.00 dot=1.00`); the grid's cell margin cannot stop the goal.
  *      Keep the last clear point and let the attack re-plan from there.
- * @post The first point is always kept; when even it is blocked the original list
- *       comes back and `clear=0` is logged (the de-wedge case is `beginDoor`'s).
+ * @post The first point is clear at `pawnRadius + clearance`; when it is not,
+ *       the clamp returns undefined and logs `clear=0` (the caller holds/re-picks).
+ *       The end is trimmed to the last clear point.
  * @internal Exported for test/bot-brain-team.test.ts.
- * @invariant The clamp keeps the first point and trims only the end
+ * @invariant The clamp keeps a clear first point and trims only the end
  *            (test: clampClearEnd_trims_the_end_at_a_wall).
- * @invariant A blocked first point returns the original list
- *            (test: clampClearEnd_keeps_the_original_when_the_first_point_is_blocked).
+ * @invariant A blocked first point returns no plan, never the original list
+ *            (the 396 proto invariant; the production test follows the coder migration).
  */
 export function clampClearEnd(
   session: BotSession,
   points: readonly Triple[],
   trace: ((line: string) => void) | undefined,
   clearance: number,
-): Triple[] {
-  if (points.length <= 1) return [...points];
+): Triple[] | undefined {
+  if (points.length === 0) return [];
   const radius = session.world.pawnRadius + clearance;
   const height = session.world.pawnHeight;
   const boxes = [
@@ -238,8 +239,9 @@ export function clampClearEnd(
   const seat = me?.id ?? "?";
   if (!clear(points[0]!)) {
     trace?.(`CLAMP seat=${seat} n=${points.length}->${points.length} at=${points[0]![0].toFixed(2)},${points[0]![2].toFixed(2)} clear=0`);
-    return [...points];
+    return undefined;
   }
+  if (points.length === 1) return [...points];
   let kept = points.length;
   while (kept > 1 && !clear(points[kept - 1]!)) kept -= 1;
   if (kept < points.length) {
@@ -272,9 +274,11 @@ export function planPursuit(
     view: navView(session, new Set()),
     cache,
     regions: bakedRegions(session),
+    clearance,
   });
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
+  if (points === undefined) return undefined;
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance), intercept };
 }
 
@@ -298,9 +302,11 @@ export function planToPoint(
     view: navView(session, new Set()),
     cache,
     regions: bakedRegions(session),
+    clearance,
   });
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
+  if (points === undefined) return undefined;
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance) };
 }
 

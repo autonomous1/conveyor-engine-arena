@@ -2,7 +2,10 @@
 //   approaches, and a reason for every failure.
 // Wiring: the bot brain's walkToPoint and drivers use it; it composes route.ts
 //   and legs.ts without changing their public shapes.
-// Order: route, then legs, then the destination-place grid.
+// Order: route, then legs, then the destination-place grid, all at
+//   `pawnRadius + clearance`.
+// Invariants: a plan is only returned when the start is clear at the planning
+//   radius; a blocked start is `start-blocked` and is never snapped.
 import type { ArenaView } from "../arena-view.js";
 import { buildGrid, findLocalPath, navBoxes, specForPlace } from "./grid.js";
 import { createNavCache, planLegs, type NavCache } from "./legs.js";
@@ -24,8 +27,16 @@ const EMPTY_VIEW: PathView = { aabbs: [], doors: [], pawnRadius: 0.5, pawnHeight
 
 /**
  * Plan a complete walk from `from` to a coordinate.
- * @post On success the polyline starts at the un-stuck start and ends at `to`
- *       or a free cell within 1 m; every failure names a PathReason.
+ * @pre `opts.clearance` is the follower's extra margin; the legs and the
+ *      destination grid are checked at `pawnRadius + clearance`.
+ * @post On success the start is clear at `pawnRadius + clearance` and the
+ *       polyline starts there; it ends at `to` or a free cell within 1 m.
+ *       Every failure names a PathReason; a blocked start is `start-blocked`
+ *       and is never snapped.
+ * @invariant The start is never returned unclear at the planning radius
+ *            (test: plan_path_returns_start_blocked_for_a_start_inside_the_clearance).
+ * @why 392: `CLAMP ... clear=0` showed the follower handed a path whose first
+ *      point sat at/inside a wall; the planner must refuse that start.
  */
 export function planPath(
   graph: SceneGraph,
@@ -40,6 +51,11 @@ export function planPath(
     elevators?: boolean;
     dag?: SpatialDAG;
     /**
+     * 395: the follower's extra margin. The legs and the destination grid use
+     * `pawnRadius + clearance`; the default 0 keeps existing callers' behavior.
+     */
+    clearance?: number;
+    /**
      * 324: the plan-time pawn cost. Each pawn's cells (its capsule plus a
      * 0.2 m clearance) are blocked in the grid, so the local path detours
      * around a teammate instead of orbiting it. The caller passes the live
@@ -50,6 +66,7 @@ export function planPath(
 ): PathPlan {
   if (opts.dag) return planDagPath(opts.dag, from, to, placeAt(graph, to.x, to.y, to.z, opts.cabs).id);
   const view = opts.view ?? EMPTY_VIEW;
+  const clearance = opts.clearance ?? 0;
   // 324: a pawn-inflated view is what both the legs and the destination grid
   // see; with no pawns the object is the original view (no behaviour change).
   const planView = opts.pawns === undefined || opts.pawns.length === 0
@@ -59,20 +76,23 @@ export function planPath(
       // A synthetic negative id: the pawn boxes are not scene AABBs.
       return { id: -(index + 1), minX: pawn.x - r, maxX: pawn.x + r, minZ: pawn.z - r, maxZ: pawn.z + r, minY: 0, maxY: 2.2 };
     })] };
+  // 395: the legs and the destination grid use the follower's clearance, not
+  // the bare pawn radius; the grid cache key includes pawnRadius.
+  const inflated = { ...planView, pawnRadius: planView.pawnRadius + clearance };
   const cache = opts.cache ?? createNavCache();
   const targetPlace = placeAt(graph, to.x, to.y, to.z, opts.cabs).id;
   const route = planRoute(graph, from, to, gate, { elevators: opts.elevators, cabs: opts.cabs });
   if (!route.ok) return { ok: false, reason: "no-portal" };
-  const legs = planLegs(graph, planView, route, from, { cache, cabs: opts.cabs, regions: opts.regions });
+  const legs = planLegs(graph, inflated, route, from, { cache, cabs: opts.cabs, regions: opts.regions });
   if (!legs.ok) return { ok: false, reason: "no-portal" };
   const points = legs.points.map((point) => [point[0], point[1], point[2]] as Vec3);
   const spec = specForPlace(graph, targetPlace);
   if (!spec) return { ok: false, reason: "no-floor" };
-  const shut = new Set(planView.doors.filter((door) => !door.open).map((door) => door.id));
-  const grid = buildGrid(spec.area, navBoxes(planView, graph, shut, opts.cabs), {
+  const shut = new Set(inflated.doors.filter((door) => !door.open).map((door) => door.id));
+  const grid = buildGrid(spec.area, navBoxes(inflated, graph, shut, opts.cabs), {
     cell: 0.25,
-    radius: planView.pawnRadius,
-    height: planView.pawnHeight,
+    radius: inflated.pawnRadius,
+    height: inflated.pawnHeight,
     baseY: spec.baseY,
     block: spec.block,
   });
@@ -83,12 +103,8 @@ export function planPath(
     if (!snapped) return { ok: false, reason: "target-blocked" };
     goal = snapped;
   }
-  let start = { x: last[0], z: last[2] };
-  if (cellBlocked(grid, start.x, start.z) !== 0) {
-    const freed = freeCellNear(grid, start.x, start.z, 1);
-    if (!freed) return { ok: false, reason: "start-blocked" };
-    start = freed;
-  }
+  const start = { x: last[0], z: last[2] };
+  if (cellBlocked(grid, start.x, start.z) !== 0) return { ok: false, reason: "start-blocked" };
   let local = findLocalPath(grid, start, goal);
   if (!local) return { ok: false, reason: "target-blocked" };
   if (local.length === 1 && Math.hypot(local[0]![0] - goal.x, local[0]![2] - goal.z) > 0.05) {

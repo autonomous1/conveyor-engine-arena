@@ -11,7 +11,7 @@
 //   deletion removed the chooseStand fallback and the walkToPlace special cases; the 327/328/267 constants
 //   remain; no new planner/fallback/tunable beyond the `doctrine.nav` schema keys.
 import type { BotSession } from "../connection.js";
-import type { BrainDoctrine } from "../brain-json.js";
+import { shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
 import { createBotFollower, type BotFollower, type FollowerBox } from "./follow.js";
 import type { VelocityBook } from "./velocity.js";
@@ -711,20 +711,38 @@ export type LowLevelState = {
  */
 export function createWalker(state: LowLevelState) {
   const { session, doctrine: D, clock, log, here, gate, cache } = state;
+  // 396: the nav place walk must not start inside the follower clearance; the
+  // shared planPath enforces this for point walks, this is the place-walk guard.
+  const walkStartClear = (pose: Pose): boolean => {
+    const clearance = D.movement.walkClearanceM;
+    if (!standFree(session, pose.x, pose.z, pose.y, clearance)) return false;
+    const radius = session.world.pawnRadius + clearance;
+    const height = session.world.pawnHeight;
+    for (const box of shutDoorBoxes(session)) {
+      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) continue;
+      if (capsuleOverlapsAabb(pose.x, pose.y, pose.z, radius, height, box)) return false;
+    }
+    return true;
+  };
   const walkToPlace = (place: string, pose: Pose): Walk | undefined => {
     const graph = session.world.sceneGraph();
     if (!graph) return undefined;
+    if (!walkStartClear(pose)) {
+      log(`no plan: start-blocked at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+      return undefined;
+    }
     const route = planRoute(graph, pose, place, gate);
     if (!route.ok) return undefined;
     if (route.steps.length > 0 && route.steps.every((step) => step.portal.kind === "elevator")) return undefined;
     if (route.steps.length === 0) {
       if (here() === place) {
         const points: Triple[] = [[pose.x, pose.y, pose.z]];
-        return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log) };
+        return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
       }
       return undefined;
     }
-    const legs = planLegs(graph, navView(session, new Set()), route, pose, legOpts(session, cache));
+    const view = navView(session, new Set());
+    const legs = planLegs(graph, { ...view, pawnRadius: view.pawnRadius + D.movement.walkClearanceM }, route, pose, legOpts(session, cache));
     if (!legs.ok) return undefined;
     const points = legs.points.map(triple);
     const passages = route.steps
@@ -755,7 +773,7 @@ export function createWalker(state: LowLevelState) {
     }
     // 259: the cell is per route — a door route pays the 0.1 m approach cell
     // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route)), passages, ...(thread ? { thread } : {}) };
+    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route), D.movement.walkClearanceM), passages, ...(thread ? { thread } : {}) };
   };
 
   const walkToPoint = (
@@ -772,7 +790,7 @@ export function createWalker(state: LowLevelState) {
     // the feet-floor grid first; planPath then keeps the local path up there.
     let goal = target;
     if (pose.y > floorBase(graph, pose) + RAISED_EPS && target.y >= pose.y - RAISED_EPS) {
-      const grid = gridFor(session, graph, [[pose.x, pose.y, pose.z], [target.x, target.y, target.z]], omit, pose.y, log);
+      const grid = gridFor(session, graph, [[pose.x, pose.y, pose.z], [target.x, target.y, target.z]], omit, pose.y, log, APPROACH_GRID_CELL, D.movement.walkClearanceM);
       const snapped = nearestFreeCell(grid, target.x, target.z, 1, pose.y);
       if (snapped) goal = { x: snapped.x, y: pose.y, z: snapped.z };
     }
@@ -793,6 +811,7 @@ export function createWalker(state: LowLevelState) {
           view: navView(session, omit),
           cache,
           regions: bakedRegions(session),
+          clearance: D.movement.walkClearanceM,
         });
         if (toDoor.ok) {
           const doorId = shut.portal.door ?? shut.portal.id;
@@ -800,7 +819,7 @@ export function createWalker(state: LowLevelState) {
           const points = toDoor.points.map(triple);
           return {
             points,
-            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
+            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM),
             door: { id: doorId, target: goal },
           };
         }
@@ -810,6 +829,7 @@ export function createWalker(state: LowLevelState) {
       view: navView(session, omit),
       cache,
       regions: bakedRegions(session),
+      clearance: D.movement.walkClearanceM,
     });
     if (!plan.ok) {
       if (plan.reason === "no-portal") {
@@ -828,6 +848,7 @@ export function createWalker(state: LowLevelState) {
             view: navView(session, omit),
             cache,
             regions: bakedRegions(session),
+            clearance: D.movement.walkClearanceM,
           });
           if (toDoor.ok) {
             const doorId = step.portal.door ?? step.portal.id;
@@ -835,7 +856,7 @@ export function createWalker(state: LowLevelState) {
             const points = toDoor.points.map(triple);
             return {
               points,
-              grid: gridFor(session, graph, points, omit, placeY(graph, pose), log),
+              grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM),
               door: { id: doorId, target: goal },
             };
           }
@@ -851,11 +872,12 @@ export function createWalker(state: LowLevelState) {
             view: navView(session, omit),
             cache,
             regions: bakedRegions(session),
+            clearance: D.movement.walkClearanceM,
           });
           if (alt.ok) {
             log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);
             const altPoints = alt.points.map(triple);
-            return { points: altPoints, grid: gridFor(session, graph, altPoints, omit, placeY(graph, pose), log) };
+            return { points: altPoints, grid: gridFor(session, graph, altPoints, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
           }
         }
       }
@@ -863,7 +885,7 @@ export function createWalker(state: LowLevelState) {
       return undefined;
     }
     const points = plan.points.map(triple);
-    return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose), log) };
+    return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
   };
 
   const chooseStand = (

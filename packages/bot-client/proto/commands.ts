@@ -1529,6 +1529,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       view: { aabbs: [...world.aabbs], doors: doors as any, pawnRadius: world.pawnRadius, pawnHeight: world.pawnHeight },
       cache: planCache,
       regions: world.regions(),
+      clearance: doctrine.movement.walkClearanceM,
     });
     return plan.ok ? { ok: true, reason: null } : { ok: false, reason: plan.reason };
   };
