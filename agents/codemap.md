@@ -157,12 +157,12 @@ src/shared/bots/ (10 files, 3005 lines)
   goap.ts 131L 8x
   sense.ts 696L 18x — Observe-only surroundings for a wander bot.
   state.ts 136L 15x — World-state keys for the shared planner.
-src/shared/nav/ (8 files, 3536 lines)
+src/shared/nav/ (8 files, 3635 lines)
   follow.ts 502L 12x — Turns a world path into the input frame a player would send.
   funnel.ts 270L 2x — String-pull a region path into movement waypoints.
   grid.ts 728L 12x — Occupancy grid for one place.
   legs.ts 405L 6x — Walks each leg of a portal route.
-  path.ts 239L 4x
+  path.ts 338L 7x
   regions.ts 585L 16x — Search and door overlay for a baked region adjacency graph.
   route.ts 660L 15x — Portal sequence over a scene graph.
   stand.ts 147L 6x
@@ -4064,29 +4064,37 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/sense.t
 - `shutDoors` fn (local) :388 `(view: NavView): ReadonlySet<string>`
 - `append` fn (local) :396 `(out: Vec3[], extra: readonly Vec3[]): void`
 
-### src/shared/nav/path.ts (239)
+### src/shared/nav/path.ts (338)
 imports: src/shared/arena-view.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts, src/shared/nav/route.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
 pkgs: three
 used by: packages/bot-client/src/brain/steps.ts, packages/bot-client/src/commands.ts, packages/bot-client/src/nav/move.ts
-- `PathReason` type :20 `= "no-portal" | "start-blocked" | "target-blocked" | "no-floor" | "no-cell"` — Why a point-to-point plan failed.
-- `PathPlan` type :23 `= { ok: true; points: Vec3[]; placeId: string } | { ok: false; reason: PathReason }` — A complete polyline, or the named failure.
-- `PathView` type (local) :25 `= Pick<ArenaView, "aabbs" | "doors" | "pawnRadius" | "pawnHeight">`
-- `EMPTY_VIEW` const (local) :27 `: PathView`
-- `planPath` fn :45 `(graph: SceneGraph, from: Vec3Like, to: Vec3Like, gate: (portal: import("../scene-graph.js").ScenePortal) => Gate, opts: { view?: PathView; cabs?: readonly Cab…` — Plan a complete walk from `from` to a coordinate.
+- `PathReason` type :23 `= "no-portal" | "start-blocked" | "target-blocked" | "no-floor" | "no-cell"` — Why a point-to-point plan failed.
+- `PathPlan` type :26 `= { ok: true; points: Vec3[]; placeId: string } | { ok: false; reason: PathReason }` — A complete polyline, or the named failure.
+- `WedgeReason` type :29 `= "already-clear" | "no-clear-start"` — Why a start wedge was not returned.
+- `WedgePlan` type :32 `= { ok: true; points: Vec3[]; placeId: string } | { ok: false; reason: WedgeReason }` — A contiguous start-escape polyline, or the typed no-wedge.
+- `PathView` type (local) :34 `= Pick<ArenaView, "aabbs" | "doors" | "pawnRadius" | "pawnHeight">`
+- `EMPTY_VIEW` const (local) :36 `: PathView`
+- `planPath` fn :54 `(graph: SceneGraph, from: Vec3Like, to: Vec3Like, gate: (portal: import("../scene-graph.js").ScenePortal) => Gate, opts: { view?: PathView; cabs?: readonly Cab…` — Plan a complete walk from `from` to a coordinate.
   `@invariant` The local destination start is never returned unclear at the planning radius (test: plan_path_returns_start_blocked_for_a_start_inside_the_clearance).
   `@invariant` The route start is never returned unclear at the planning radius (test: plan_path_returns_start_blocked_for_an_unclear_route_start).
   `@pre` `opts.clearance` is the follower's extra margin; the route start, legs, and destination grid are checked at `pawnRadius + clearance`.
   `@post` On success the route start and the local destination start are clear at `pawnRadius + clearance`; the returned first point is clear and the path ends at `to` or a free cell within 1 m. Every failure names a PathReason; a blocked start is `start-blocked` and is never snapped.
   `@why` 392: `CLAMP ... clear=0` showed the follower handed a path whose first point sat at/inside a wall; 396 repeated it on the route start (64 CLAMP, 229 retries); the planner must refuse either start.
   calls: `buildGrid`, `capsuleOverlapsAabb`, `cellBlocked`, `createNavCache`, `findLocalPath`, `freeCellNear`, `navBoxes`, `placeAt`, `planDagPath`, `planLegs`, `planRoute`, `specForPlace`
-- `macroPath` fn (local) :154 `(dag: SpatialDAG, start: string, goal: string): string[] | undefined` — True when a moving target has drifted more than `driftM` from the plan's destination or changed place.
+- `planWedge` fn :179 `(graph: SceneGraph, from: Vec3Like, gate: (portal: import("../scene-graph.js").ScenePortal) => Gate, opts: { view?: PathView; cabs?: readonly CabState[]; regio…` — Plan a bounded contiguous escape from the actual collision-blocked start to a point clear at `pawnRadius + clearance`, in the same place an…
+  `@invariant` The wedge starts at the actual pose and ends at a same-place clear start (test: plan_wedge_returns_a_contiguous_escape_from_the_host_face).
+  `@pre` `from` is the actual host pose; the normal `planPath` still returns `start-blocked` for it. `maxM > 0` (the 403 caller passes the doctrine `movement.dewedgeM`; the 2 m default is pure-test only).
+  `@post` On success the polyline starts at `from`, is contiguous, stays in `from`'s place, crosses no portal, and its endpoint is clear at `pawnRadius + clearance` within `maxM`; the first leg is clear at the body radius except the actual host-face touch. A start already clear at clearance is `already-clear`; no clear endpoint within `maxM` is `no-clear-start`.
+  `@why` 396/400: the host collision leaves the body at 0.4 m and the 1 mm touch slop makes the 0.46 m start check reject the face; the normal plan correctly refuses it, so the bounded wedge is the caller's escape rather than a start snap or a host bypass.
+  calls: `capsuleOverlapsAabb`, `navBoxes`, `placeAt`
+- `macroPath` fn (local) :253 `(dag: SpatialDAG, start: string, goal: string): string[] | undefined` — True when a moving target has drifted more than `driftM` from the plan's destination or changed place.
   `@pre` `plan` came from `planPath`, or the caller supplies `plannedPlace`.
   `@post` A missing or empty plan always re-plans; a place change re-plans when the planned place is supplied.
-- `planDagPath` fn (local) :186 `(dag: SpatialDAG, from: Vec3Like, to: Vec3Like, targetPlace: string): PathPlan`
+- `planDagPath` fn (local) :285 `(dag: SpatialDAG, from: Vec3Like, to: Vec3Like, targetPlace: string): PathPlan`
   calls: `macroPath`, `nodeAt`
-- `cellBlocked` fn (local) :202 `(grid: ReturnType<typeof buildGrid>, x: number, z: number): number`
-- `freeCellNear` fn (local) :209 `(grid: ReturnType<typeof buildGrid>, x: number, z: number, metres: number): { x: number; z: number } | undefined`
-- `replanNeeded` fn :234 `(plan: readonly Vec3[], target: Vec3Like, placeId: string, driftM = 3, plannedPlace?: string): boolean` — True when a moving target has drifted more than `driftM` from the plan's destination or changed place.
+- `cellBlocked` fn (local) :301 `(grid: ReturnType<typeof buildGrid>, x: number, z: number): number`
+- `freeCellNear` fn (local) :308 `(grid: ReturnType<typeof buildGrid>, x: number, z: number, metres: number): { x: number; z: number } | undefined`
+- `replanNeeded` fn :333 `(plan: readonly Vec3[], target: Vec3Like, placeId: string, driftM = 3, plannedPlace?: string): boolean` — True when a moving target has drifted more than `driftM` from the plan's destination or changed place.
   `@pre` `plan` came from `planPath`, or the caller supplies `plannedPlace`.
   `@post` A missing or empty plan always re-plans; a place change re-plans when the planned place is supplied.
 
@@ -4615,7 +4623,7 @@ used by: src/util/bake-map-page.ts
 `cellBlocked` packages/bot-client/src/nav/follow.ts:314 fn
 `cellBlocked` src/shared/nav/follow.ts:495 fn
 `cellBlocked` src/shared/nav/grid.ts:331 fn
-`cellBlocked` src/shared/nav/path.ts:202 fn
+`cellBlocked` src/shared/nav/path.ts:301 fn
 `cellExit` src/shared/hitscan.ts:573 fn
 `centerX` src/shared/nav/grid.ts:615 fn
 `centerZ` src/shared/nav/grid.ts:619 fn
@@ -4959,7 +4967,7 @@ used by: src/util/bake-map-page.ts
 `EMPTY_BODIES` src/server/bot-sense.ts:28 const
 `EMPTY_NEARBY` src/shared/bots/sense.ts:205 const
 `EMPTY_PICKUPS` src/shared/bots/sense.ts:206 const
-`EMPTY_VIEW` src/shared/nav/path.ts:27 const
+`EMPTY_VIEW` src/shared/nav/path.ts:36 const
 `EMPTY` src/server/tick-metrics.ts:51 const
 `emptyAudit` src/shared/audit.ts:41 fn
 `Encoded` src/shared/spatial-dag.ts:51 type
@@ -5138,7 +5146,7 @@ used by: src/util/bake-map-page.ts
 `Frame` src/client/elevator-room.ts:22 type
 `frameFromGamepad` src/client/input.ts:141 fn
 `frameText` packages/bot-client/src/connection.ts:449 fn
-`freeCellNear` src/shared/nav/path.ts:209 fn
+`freeCellNear` src/shared/nav/path.ts:308 fn
 `freePort` src/util/bake-map.ts:380 fn
 `freshFireGate` src/shared/hitscan.ts:161 fn
 `freshGrenadeGate` src/shared/grenade.ts:144 fn
@@ -5477,7 +5485,7 @@ used by: src/util/bake-map-page.ts
 `lowestIdleSole` src/client/pawn-feet.ts:130 fn
 `LowLevelNav` packages/bot-client/src/nav/service.ts:90 type
 `LowLevelState` packages/bot-client/src/nav/move.ts:674 type
-`macroPath` src/shared/nav/path.ts:154 fn
+`macroPath` src/shared/nav/path.ts:253 fn
 `Mailbox` packages/bot-client/src/mailbox.ts:63 type
 `MailboxFiles` packages/bot-client/src/mailbox.ts:37 type
 `MailboxOptions` packages/bot-client/src/mailbox.ts:49 type
@@ -5775,11 +5783,11 @@ used by: src/util/bake-map-page.ts
 `Passage` src/shared/nav/follow.ts:130 type
 `passesNear` src/shared/bots/flee.ts:230 fn
 `PATH_TOKEN` src/shared/building-profile.ts:37 const
-`PathPlan` src/shared/nav/path.ts:23 type
+`PathPlan` src/shared/nav/path.ts:26 type
 `PathPoint` src/shared/nav/follow.ts:161 type
-`PathReason` src/shared/nav/path.ts:20 type
+`PathReason` src/shared/nav/path.ts:23 type
 `pathsIn` src/shared/building-profile.ts:294 fn
-`PathView` src/shared/nav/path.ts:25 type
+`PathView` src/shared/nav/path.ts:34 type
 `PatrolLegOutcome` packages/bot-client/src/brain.ts:153 type
 `patrolLegOutcome` packages/bot-client/src/brain.ts:159 fn
 `PAWN_YAW_STEP` src/shared/movements.ts:85 const
@@ -5865,19 +5873,20 @@ used by: src/util/bake-map-page.ts
 `PlanarVelocity` packages/bot-client/src/nav/velocity.ts:15 type
 `PlanChoice` packages/bot-client/src/brain/planner.ts:98 type
 `planClaimed` src/server/game.ts:494 fn
-`planDagPath` src/shared/nav/path.ts:186 fn
+`planDagPath` src/shared/nav/path.ts:285 fn
 `planEscapeGoal` src/server/game.ts:514 fn
 `planLegs` src/shared/nav/legs.ts:93 fn
 `PlanLegsOptions` src/shared/nav/legs.ts:60 type
 `PlannedWalk` src/server/game.ts:288 type
 `PlanOptions` src/shared/bots/goap.ts:38 type
-`planPath` src/shared/nav/path.ts:45 fn
+`planPath` src/shared/nav/path.ts:54 fn
 `planPursuit` packages/bot-client/src/brain/steps.ts:256 fn
 `PlanRequest` packages/bot-client/src/brain/planner.ts:74 type
 `planRoute` src/shared/nav/route.ts:172 fn
 `planToPoint` packages/bot-client/src/brain/steps.ts:285 fn
 `planWanderTarget` src/server/game.ts:567 fn
 `planWanderTo` src/server/game.ts:583 fn
+`planWedge` src/shared/nav/path.ts:179 fn
 `PlanXZ` src/shared/nav/grid.ts:72 type
 `playerOnSegment` packages/bot-client/src/brain/steps.ts:131 fn
 `playerRoster` src/server/players.ts:9 fn
@@ -6096,7 +6105,7 @@ used by: src/util/bake-map-page.ts
 `RepeatNav.reset` src/shared/gamepad-map.ts:155 method
 `RepeatNav.step` src/shared/gamepad-map.ts:132 method
 `RepeatNav` src/shared/gamepad-map.ts:127 class
-`replanNeeded` src/shared/nav/path.ts:234 fn
+`replanNeeded` src/shared/nav/path.ts:333 fn
 `repoRoot` src/server/auth/token-cli.ts:62 fn
 `repoRoot` src/util/bake-map.ts:64 fn
 `report` src/bench-cli.ts:5 const
@@ -6637,6 +6646,8 @@ used by: src/util/bake-map-page.ts
 `WebSocket` src/client/node-stub.ts:17 const
 `WebSocketLike` src/client/net.ts:76 type
 `WebSocketServer` src/client/node-stub.ts:21 const
+`WedgePlan` src/shared/nav/path.ts:32 type
+`WedgeReason` src/shared/nav/path.ts:29 type
 `weigh` src/shared/nav/route.ts:293 fn
 `WELCOME_MS` packages/bot-client/src/connection.ts:127 const
 `WelcomeExtras` src/shared/bot-protocol.ts:168 type
