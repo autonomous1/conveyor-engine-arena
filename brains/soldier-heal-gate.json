@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "extends": "soldier-default.json",
+  "id": "soldier-heal-gate",
+  "policy": {
+    "facts": {
+      "canHeal": {
+        "var": "healthReachable"
+      }
+    },
+    "goals": [
+      {
+        "id": "heal",
+        "want": {
+          "hpHigh": true
+        },
+        "priority": {
+          "if": [
+            {
+              "and": [
+                {
+                  "var": "hpWounded"
+                },
+                {
+                  "!": [
+                    {
+                      "var": "hpPressured"
+                    }
+                  ]
+                },
+                {
+                  "var": "canHeal"
+                }
+              ]
+            },
+            80,
+            0
+          ]
+        }
+      }
+    ]
+  }
+}

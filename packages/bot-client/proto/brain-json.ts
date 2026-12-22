@@ -642,7 +642,7 @@ export const POLICY_OBSERVATIONS = [
   "hp", "sinceHitMs", "threats8", "threats12", "threatVisible", "threatD", "threatGone",
   "targetPresent", "targetLos", "targetDead", "namedPresent", "namedIsThreat",
   "missionAssault", "missionPriority", "missionDead", "missionId", "targetIsThreat",
-  "weapon", "ammo", "healthCrate", "inCover", "routeM",
+  "weapon", "ammo", "healthCrate", "healthReachable", "inCover", "routeM",
 ] as const;
 
 const MAX_DEPTH = 8;
@@ -931,7 +931,7 @@ export function mergePolicy(raw: unknown): BrainPolicy {
 // ---- the observation: the live values the policy expressions read ----------
 
 /** One crate binding: id, place, straight-line distance (the route is per state). */
-export type CrateObs = { id: string; place: string; straight: number };
+export type CrateObs = { id: string; place: string; straight: number; reachable?: boolean };
 
 /** The bindings the grounding code enumerates for one plan build. */
 export type PolicyObservation = {
@@ -1045,6 +1045,46 @@ export function threatWatchKey(session: BotSession, enemies?: ReadonlySet<number
 const lastThreatBySession = new WeakMap<BotSession, number>();
 
 /**
+ * 401: the policy's health-crate observation (top six available, route-ranked).
+ * `reachable` is the same shared route check the seekHealth action's `at`
+ * place uses; the action's binding availability is the healthCrates list.
+ */
+export function healthCrateState(
+  session: BotSession,
+  ctx?: BotCtx,
+): { crates: CrateObs[]; count: number; reachable: boolean } {
+  const crates = crateRowsFor(session, "health", ctx);
+  return { crates, count: crates.length, reachable: crates.some((c) => c.reachable === true) };
+}
+
+function crateRowsFor(session: BotSession, kind: "health" | "ammo", ctx?: BotCtx): CrateObs[] {
+  const self = session.world.self();
+  const graph = session.world.sceneGraph();
+  const available = new Set(session.world.pickups());
+  const at = self ? session.world.placeOf(self)?.id ?? "" : "";
+  const rows: CrateObs[] = session.world.pickupPlacements()
+    .filter((item) => item.kind === kind && available.has(item.id))
+    .map((item) => {
+      const x = (item.minX + item.maxX) / 2;
+      const z = (item.minZ + item.maxZ) / 2;
+      const place = graph ? placeOfPickup(graph, item) : "";
+      const straight = self ? Math.hypot(x - self.x, z - self.z) : 0;
+      let d = straight;
+      let reachable = true;
+      if (self && place && ctx) {
+        const route = ctx.routeCost(at, place, { at } as WorldState);
+        d = Number.isFinite(route) ? route : straight + 10_000;
+        reachable = Number.isFinite(route);
+      }
+      return { id: item.id, place, straight, reachable, d };
+    })
+    .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
+    .slice(0, 6)
+    .map(({ id, place, straight, reachable }) => ({ id, place, straight, reachable }));
+  return rows;
+}
+
+/**
  * Observe one session for the policy: the vars, the crate bindings, and the
  * threat/target/cover/away poses.
  * @post Pure (one WeakMap write for `threatGone`); the crate routes are ranked by
@@ -1063,7 +1103,6 @@ export function observeCombat(
   const hp = health?.hp ?? clock.hp;
   const boxes = session.world.aabbs ?? [];
   const eye = self ? { x: self.x, y: self.y + EYE_HEIGHT, z: self.z } : undefined;
-  const available = new Set(session.world.pickups());
   const graph = session.world.sceneGraph();
   const dag = session.world.spatialDag();
   const dynamic = shutDoorBoxes(session);
@@ -1085,31 +1124,8 @@ export function observeCombat(
   const threats12 = hostileRows.filter((row) => row.d <= 12 && row.los).length;
   const threat = hostileRows.find((row) => row.d <= 30 && row.los)?.pawn;
   const hostileLos = hostileRows.some((row) => row.los);
-  const healthCrates: CrateObs[] = [];
-  const ammoCrates: CrateObs[] = [];
-  const crateRows = (kind: "health" | "ammo"): CrateObs[] => {
-    const me = self;
-    return session.world.pickupPlacements()
-      .filter((item) => item.kind === kind && available.has(item.id))
-      .map((item) => {
-        const x = (item.minX + item.maxX) / 2;
-        const z = (item.minZ + item.maxZ) / 2;
-        const place = graph ? placeOfPickup(graph, item) : "";
-        const straight = me ? Math.hypot(x - me.x, z - me.z) : 0;
-        let d = straight;
-        if (me && place && opts.ctx) {
-          const at = session.world.placeOf(me)?.id ?? "";
-          const route = opts.ctx.routeCost(at, place, { at } as WorldState);
-          d = Number.isFinite(route) ? route : straight + 10_000;
-        }
-        return { id: item.id, place, straight, d };
-      })
-      .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
-      .slice(0, 6)
-      .map(({ id, place, straight }) => ({ id, place, straight }));
-  };
-  healthCrates.push(...crateRows("health"));
-  ammoCrates.push(...crateRows("ammo"));
+  const healthCrates: CrateObs[] = crateRowsFor(session, "health", opts.ctx);
+  const ammoCrates: CrateObs[] = crateRowsFor(session, "ammo", opts.ctx);
   const missionPawn = opts.missionTarget !== undefined
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
@@ -1152,6 +1168,7 @@ export function observeCombat(
       weapon: (session.world.weapon() ?? "").length > 0,
       ammo: session.world.ammo() > 0,
       healthCrate: healthCrates.length > 0,
+      healthReachable: healthCrates.some((c) => c.reachable === true),
       // 312: the cover fact was hardcoded false, so the JSON `cover` goal could
       // never be satisfied. The fact is: a nearby hostile's sight line to the
       // self is broken. (The proto required the self within 0.8 m of the nearest
