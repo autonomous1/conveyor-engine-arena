@@ -785,7 +785,7 @@ export function createNavigator(state: NavState): Navigator {
         }
         case "crossPortal": {
           const arg = target.place === "" ? target.door : `${target.door}:${target.place}`;
-          return navigateCrossPortal(navCtx, `crossPortal:${arg}`, arg, pose);
+          return navigateCrossPortal(navCtx, `crossPortal:${arg}`, arg, pose, state.operatorId);
         }
         case "standAt":
           return beginStand(target.key, pose);

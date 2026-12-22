@@ -30,8 +30,8 @@ import {
   type Pose,
 } from "../../../../src/shared/nav/follow.js";
 import { placeAt } from "../../../../src/shared/scene-graph.js";
-import { portalQueue } from "../portal-queue.js";
-import { collisionBoxes, createDoorThread, doorThreadGeometry, portalGap, standFree } from "./move.js";
+import { portalQueue, type PortalGrant } from "../portal-queue.js";
+import { collisionBoxes, createDoorThread, doorThreadGeometry, doneClaimKey, portalGap, standFree } from "./move.js";
 import type { Step } from "../brain/runtime.js";
 import type { TickStatus, UseState, Walk } from "./types.js";
 import { failureLine, type NavFailureReason } from "./failures.js";
@@ -154,6 +154,7 @@ export function navigateCrossPortal(
   id: string,
   arg: string,
   pose: Pose,
+  operatorId?: number,
 ): Step | undefined {
   const { session, doctrine: D, clock, log, send, walkToPoint } = ctx;
   const cut = arg.indexOf(":");
@@ -232,10 +233,28 @@ export function navigateCrossPortal(
   const thread = createDoorThread(threadGeom);
   const selfId = selfNow.id;
   const team = session.world.teamOf?.(selfId);
-  let ticket = portalQueue.request(doorId, selfId, 0);
-  let waitStart = ticket.granted ? 0 : clock();
+  // 404: the team lead (lowest self id, operator excluded) takes the exit token first.
+  // A follower does not request until the previous rank's done claim exists; the done
+  // marker is written at the crossing. The old host doorClaim stays deleted.
+  const teamIds = team === undefined
+    ? []
+    : [...session.world.playerIds()]
+        .filter((bid) => session.world.teamOf?.(bid) === team && bid !== operatorId)
+        .sort((left, right) => left - right);
+  const teamRank = teamIds.indexOf(selfId);
+  const rank = teamRank >= 0 ? teamRank : 0;
+  const prevId = rank > 0 ? teamIds[rank - 1] : undefined;
+  const prevDoneKey = team !== undefined && rank > 0 ? doneClaimKey(team, doorId, rank - 1) : undefined;
+  const priority = -rank;
+  const gateWaitMs = D.movement.queueHoldMs;
+  const gateReady = (): boolean =>
+    rank === 0 || prevDoneKey === undefined || session.world.claims().get(prevDoneKey) !== undefined;
+  const gateAt = clock();
+  const gate = gateReady();
+  let ticket: PortalGrant = gate ? portalQueue.request(doorId, selfId, priority) : { index: 0, granted: false };
+  let waitStart = gate && !ticket.granted ? clock() : 0;
   let waitS = 0;
-  let phase: "slot" | "align" | "press" | "cross" | "clear" = "slot";
+  let phase: "gate" | "slot" | "align" | "press" | "cross" | "clear" = gate ? "slot" : "gate";
   let follow: BotFollower | undefined;
   let use: UseState | undefined;
   let released = false;
@@ -253,15 +272,26 @@ export function navigateCrossPortal(
     // R3 evidence: the token release path on every exit (completion, failure, abort).
     log(`CROSS seat=${selfId} door=${doorId} phase=release reason=${reason}`);
   };
+  const claimDone = (): void => {
+    if (team === undefined || teamRank < 0) return;
+    const key = doneClaimKey(team, doorId, rank);
+    session.claims.acquire(key, D.team.doneClaimTtlMs);
+    log(`CROSS seat=${selfId} door=${doorId} phase=doneClaim rank=${rank} key=${key}`);
+  };
   const planSlot = (from: Pose): void => {
     const w = walkToPoint(from, slotAt(ticket.index), new Set());
     follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav, ctx.doctrine.movement.walkClearanceM) : undefined;
   };
-  planSlot(pose);
-  log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"}`);
+  if (phase !== "gate") {
+    planSlot(pose);
+    log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"} rank=${rank} priority=${priority}`);
+  } else {
+    phaseLog("gate", ` rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} timeoutMs=${gateWaitMs}`);
+  }
   log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)}`);
 
   let step: Step;
+  let gateTicks = 0;
   let alignTicks = 0;
   let lastAlignStatus: string | undefined;
   let lastAlignFollow: string | undefined;
@@ -326,12 +356,34 @@ export function navigateCrossPortal(
         if (stepTick.status === "arrived") return "arrived";
         return stepTick.status === "stuck" ? "stuck" : "running";
       };
+      if (phase === "gate") {
+        // 404: the follower holds before requesting until the previous rank's done
+        // claim exists; the 12 s cap frees a follower when the lead never crosses.
+        step.moving = false;
+        const ready = gateReady();
+        const timedOut = !ready && now - gateAt >= gateWaitMs;
+        if (!ready && !timedOut) {
+          send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+          gateTicks += 1;
+          if (gateTicks % 10 === 1) {
+            log(`CROSS seat=${selfId} door=${doorId} phase=gate rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
+          }
+          return "running";
+        }
+        ticket = portalQueue.request(doorId, selfId, priority);
+        waitStart = ticket.granted ? 0 : now;
+        const how = timedOut ? "timeout" : "done";
+        log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} rank=${rank} priority=${priority} gate=${how} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
+        planSlot(current);
+        phase = "slot";
+        return "running";
+      }
       if (phase === "slot") {
         // R5 365: the queue slot follows the live head. The ticket was requested once at the
         // step creation; its index went stale as the queue advanced (the 8-bot door's last
         // tickets sat 15+ m behind the align while holding the door's FIFO position). The
         // idempotent request returns the live index; a change re-plans the slot walk closer.
-        const live = portalQueue.request(doorId, selfId, 0);
+        const live = portalQueue.request(doorId, selfId, priority);
         if (live.index !== ticket.index) {
           ticket = live;
           follow = undefined;
@@ -424,6 +476,7 @@ export function navigateCrossPortal(
       step.moving = true;
       const status = walk(clear);
       const crossed = (session.world.placeOf(current)?.id ?? "") !== nearPlace && signed(current.x, current.z) >= 1.5;
+      if (status === "arrived" || crossed) claimDone();
       if (status === "arrived" || crossed || status === "failed" || status === "stuck") {
         release("clear");
         log(`CROSS seat=${selfId} door=${doorId} phase=done wait=${waitS.toFixed(2)}s t=${((now - started) / 1000).toFixed(2)}s`);
