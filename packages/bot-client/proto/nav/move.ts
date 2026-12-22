@@ -17,7 +17,7 @@ import { createBotFollower, type BotFollower, type FollowerBox } from "./follow.
 import type { VelocityBook } from "./velocity.js";
 import { buildGrid, navBoxes, specForPlace, type Grid } from "../../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/shared/nav/legs.js";
-import { planPath } from "../../../../src/shared/nav/path.js";
+import { planPath, planWedge, type WedgePlan } from "../../../../src/shared/nav/path.js";
 import type { BakedRegionsFile } from "../../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
@@ -25,6 +25,91 @@ import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shar
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
 
 const RAISED_EPS = 0.05;
+
+/**
+ * 403: a wedge walk has a body-radius first leg and its own follower clearance.
+ * The `Walk` public shape stays unchanged; the step callers detect `wedge`.
+ */
+type WedgeWalk = Walk & { wedge?: true; clearance?: number };
+
+/** Log one 402 planWedge outcome at the actual pose. */
+/**
+ * 403: the 402 wedge ends at the nearest clear start (sometimes only 0.08 m from
+ * the host face); the follower's ARRIVE_XZ is 0.2 m, so a two-point walk shorter
+ * than that is "arrived" without moving. Extend the follower's goal beyond the
+ * clear start by the arrival radius, still same-place and clear at the follower
+ * clearance, with a body-radius segment; the follower then stops at the clear
+ * start and the original target re-plan runs there.
+ */
+function extendWedgeGoal(
+  session: BotSession,
+  graph: SceneGraph,
+  pose: Pose,
+  wedge: WedgePlan,
+  omit: ReadonlySet<string>,
+  maxM: number,
+  clearance: number,
+): { clear: Triple; goal: Triple } | undefined {
+  if (!wedge.ok) return undefined;
+  const from: Triple = [pose.x, pose.y, pose.z];
+  const clear = wedge.points[wedge.points.length - 1]!;
+  const dx = clear[0] - from[0];
+  const dz = clear[2] - from[2];
+  const len = Math.hypot(dx, dz);
+  if (len <= 1e-6) return { clear, goal: clear };
+  const ux = dx / len;
+  const uz = dz / len;
+  const view = navView(session, omit);
+  const cabs = session.world.cabs?.() ?? [];
+  const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
+  const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
+  const boxes = navBoxes(inflated, graph, shut, cabs);
+  const bodyBoxes = navBoxes(view, graph, shut, cabs);
+  const blocked = (x: number, z: number, bs: typeof boxes, radius: number): boolean =>
+    bs.some((box) => capsuleOverlapsAabb(x, pose.y, z, radius, view.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minY: box.minY ?? -1e9,
+      maxY: box.maxY ?? 1e9,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    }));
+  const startPlace = placeAt(graph, from[0], from[1], from[2]).id;
+  // The follower declares arrival inside 0.2 m; put the goal 0.2 m beyond the
+  // clear start so the body actually reaches it.
+  const arrive = 0.2;
+  for (let distance = len + arrive; distance <= maxM + 1e-9; distance += 0.05) {
+    const gx = from[0] + ux * distance;
+    const gz = from[2] + uz * distance;
+    if (placeAt(graph, gx, pose.y, gz).id !== startPlace) continue;
+    if (blocked(gx, gz, boxes, inflated.pawnRadius)) continue;
+    let clearSeg = true;
+    for (let t = 0.05; t <= distance + 1e-9; t += 0.05) {
+      const sx = from[0] + ux * t;
+      const sz = from[2] + uz * t;
+      if (blocked(sx, sz, bodyBoxes, view.pawnRadius) || placeAt(graph, sx, pose.y, sz).id !== startPlace) {
+        clearSeg = false;
+        break;
+      }
+    }
+    if (clearSeg) return { clear, goal: [gx, pose.y, gz] };
+  }
+  return { clear, goal: clear };
+}
+
+function logWedge(log: (line: string) => void, pose: Pose, wedge: WedgePlan, maxM: number, goal?: Triple): void {
+  if (!wedge.ok) {
+    // The normal clear start is every ordinary walk; only a blocked start is
+    // 403 evidence (a wedge or a no-clear-start).
+    if (wedge.reason !== "already-clear") log(`WEDGE none at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} why=${wedge.reason} maxM=${maxM.toFixed(2)}`);
+    return;
+  }
+  const end = wedge.points[wedge.points.length - 1]!;
+  const extra = goal && (Math.abs(goal[0] - end[0]) > 1e-6 || Math.abs(goal[2] - end[2]) > 1e-6)
+    ? ` goal=${goal[0].toFixed(2)},${goal[2].toFixed(2)}`
+    : "";
+  log(`WEDGE at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} to=${end[0].toFixed(2)},${end[2].toFixed(2)}${extra} place=${wedge.placeId} maxM=${maxM.toFixed(2)} leg=body`);
+}
 
 /**
  * The approach grid cell: the door stand/queue and the point walks. 0.1 m lands
@@ -727,7 +812,28 @@ export function createWalker(state: LowLevelState) {
   const walkToPlace = (place: string, pose: Pose): Walk | undefined => {
     const graph = session.world.sceneGraph();
     if (!graph) return undefined;
-    if (!walkStartClear(pose)) {
+    // 403: no bot pre-plan gate. The 402 planWedge is the caller's escape from
+    // the host face; a clear start falls through to the normal place route.
+    const wedge = planWedge(graph, pose, gate, {
+      view: navView(session, new Set()),
+      cache,
+      regions: bakedRegions(session),
+      clearance: D.movement.walkClearanceM,
+      maxM: D.movement.dewedgeM,
+    });
+    const ext = extendWedgeGoal(session, graph, pose, wedge, new Set(), D.movement.dewedgeM, D.movement.walkClearanceM);
+    logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
+    if (wedge.ok && ext) {
+      const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];
+      const walked: WedgeWalk = {
+        points,
+        grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL, 0),
+        wedge: true,
+        clearance: 0,
+      };
+      return walked;
+    }
+    if (!wedge.ok && wedge.reason === "no-clear-start") {
       log(`no plan: start-blocked at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
       return undefined;
     }
@@ -862,23 +968,28 @@ export function createWalker(state: LowLevelState) {
           }
         }
       }
-      // 320: a blocked start cell gets ONE de-wedge probe — re-plan from 1.2 m in
-      // six directions before declaring it unsatisfiable. (The proto compared the
-      // reason to `unsatisfiable`, which is not a `PathReason` here and never
-      // fired; the walk's own blocked-start reason is `start-blocked`.)
+      // 403: the 402 shared bounded wedge replaces the 320 phantom 1.2 m
+      // alt-start. It starts at the actual host face; the follower moves the
+      // body to the clear start, and the step's re-plan owns the target.
       if (plan.reason === "start-blocked") {
-        for (const [dx, dz] of [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [1.2, 1.2], [-1.2, -1.2]]) {
-          const alt = planPath(graph, { x: pose.x + dx, y: pose.y, z: pose.z + dz }, goal, gate, {
-            view: navView(session, omit),
-            cache,
-            regions: bakedRegions(session),
-            clearance: D.movement.walkClearanceM,
-          });
-          if (alt.ok) {
-            log(`goto retry at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} from=${(pose.x + dx).toFixed(2)},${(pose.z + dz).toFixed(2)} why=${plan.reason}`);
-            const altPoints = alt.points.map(triple);
-            return { points: altPoints, grid: gridFor(session, graph, altPoints, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
-          }
+        const wedge = planWedge(graph, pose, gate, {
+          view: navView(session, omit),
+          cache,
+          regions: bakedRegions(session),
+          clearance: D.movement.walkClearanceM,
+          maxM: D.movement.dewedgeM,
+        });
+        const ext = extendWedgeGoal(session, graph, pose, wedge, omit, D.movement.dewedgeM, D.movement.walkClearanceM);
+        logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
+        if (wedge.ok && ext) {
+          const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];
+          const walked: WedgeWalk = {
+            points,
+            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, 0),
+            wedge: true,
+            clearance: 0,
+          };
+          return walked;
         }
       }
       log(`no plan: ${plan.reason}`);
@@ -909,11 +1020,12 @@ export function createWalker(state: LowLevelState) {
   };
 
   function makeFollow(walked: Walk): BotFollower {
+    const wedge = walked as WedgeWalk;
     return createBotFollower(walked.points, walked.grid, {
       radius: session.world.pawnRadius,
       height: session.world.pawnHeight,
       boxes: collisionBoxes(session),
-      clearance: D.movement.walkClearanceM,
+      clearance: wedge.clearance ?? D.movement.walkClearanceM,
       passages: walked.passages,
       selfId: session.world.self()?.id,
       velocityBook: state.velocityBook,

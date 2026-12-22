@@ -48,6 +48,10 @@ import {
 } from "./move.js";
 import type { Running, TickStatus, UseState, Walk } from "./types.js";
 
+/** 403: a walk returned by the 402 planWedge carries its body-radius first leg. */
+type WedgeWalk = Walk & { wedge?: true; clearance?: number };
+const isWedge = (walked: Walk | undefined): boolean => walked !== undefined && (walked as WedgeWalk).wedge === true;
+
 /** The current goal's stand (the 338 boundary; the R1c-2a stand state). */
 export type NavStand = { key: string; x: number; y: number; z: number; yaw: number };
 
@@ -294,7 +298,9 @@ export function createNavigator(state: NavState): Navigator {
     // back to the mission stand point (the spread is unchanged for a single-bot/no-team run).
     if (!walked && (spread.x !== stand.x || spread.z !== stand.z)) walked = navCtx.walkPoint(pose, stand, new Set());
     if (!walked) return undefined;
+    const wedge0 = isWedge(walked);
     // 223: the walk targets the member's own vertex — never the shared point.
+    // A wedge is only the start escape, not the resolved stand.
     // 228: the ARRIVAL TEST and the STAND fact must be the same reachable point
     // (the 151 invariant above). 223 made the arrival test the spread vertex
     // while `state.resolvedStand` (the fact) stayed the walk's snapped last point; when
@@ -303,7 +309,7 @@ export function createNavigator(state: NavState): Navigator {
     // restarts it (goap-tasks-19: 69 `replan threat` in the 47.63 order, 33-43 s
     // settles; the threat-free 71.31 order settled in 6.7-9.7 s). The seat may
     // stop up to the snap (~1 m) off its vertex; the vertex distinction stands.
-    state.resolveStand?.(walked);
+    if (!wedge0) state.resolveStand?.(walked);
     let goal = state.resolvedStand ?? spread;
     // At the goal's XZ but off its floor: no walk can finish here. Fail the
     // start so the brain's fail streak returns the mission instead of spinning.
@@ -335,7 +341,7 @@ export function createNavigator(state: NavState): Navigator {
           retried = true;
           walked = navCtx.walkPoint(current, spread, new Set());
           if (!walked) return "failed";
-          state.resolveStand?.(walked);
+          if (!isWedge(walked)) state.resolveStand?.(walked);
           // 228: the re-walk may snap elsewhere; the arrival test follows the fact.
           goal = state.resolvedStand ?? goal;
           follow = navCtx.followFor(walked);
@@ -385,15 +391,16 @@ export function createNavigator(state: NavState): Navigator {
     const stand = state.stand;
     if (!stand || stand.key !== key) return undefined;
     const alt = { x: target.x, y: target.y, z: target.z, yaw: target.yaw };
-    const walked = navCtx.walkPoint(pose, alt, new Set());
+    let walked = navCtx.walkPoint(pose, alt, new Set());
     if (!walked) return undefined;
-    state.resolveStand?.(walked);
-    const goal = state.resolvedStand ?? alt;
+    if (!isWedge(walked)) state.resolveStand?.(walked);
+    let goal = state.resolvedStand ?? alt;
     const here0 = session.world.self();
     if (here0 && Math.hypot(here0.x - goal.x, here0.z - goal.z) <= D.movement.standToleranceM &&
         Math.abs(here0.y - goal.y) > D.movement.standGoalY) return undefined;
-    const follow = navCtx.followFor(walked);
+    let follow = navCtx.followFor(walked);
     let stopped = false;
+    let retried = false;
     return {
       id: `standAlt:${key}`,
       kind: "standAlt",
@@ -414,6 +421,16 @@ export function createNavigator(state: NavState): Navigator {
         send(step.input);
         if (step.status === "stuck") return "stuck";
         if (step.status === "arrived") {
+          if (isWedge(walked)) {
+            if (retried) return "failed";
+            retried = true;
+            walked = navCtx.walkPoint(current, alt, new Set());
+            if (!walked) return "failed";
+            if (!isWedge(walked)) state.resolveStand?.(walked);
+            goal = state.resolvedStand ?? goal;
+            follow = navCtx.followFor(walked);
+            return "running";
+          }
           if (!stopped) {
             stopped = true;
             send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
@@ -642,17 +659,19 @@ export function createNavigator(state: NavState): Navigator {
       return undefined;
     }
     log(`pickup: safe stand id=${pickupId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} touch=${stand.touch.toFixed(2)}`);
-    const walked = navCtx.walkPoint(pose, { x: stand.x, y: pose.y, z: stand.z }, omit);
+    let walked = navCtx.walkPoint(pose, { x: stand.x, y: pose.y, z: stand.z }, omit);
     if (!walked) return undefined;
     const last = walked.points[walked.points.length - 1];
     // @why A plan ending below the item's box (or with the feet above its top)
     //      can never take it; fail now instead of pressing under it for 30 s.
-    if (last && (last[1] + session.world.pawnHeight < item.minY || last[1] > item.maxY)) {
+    // A wedge ends at the clear start, not the pickup; the target re-plan checks it.
+    if (!isWedge(walked) && last && (last[1] + session.world.pawnHeight < item.minY || last[1] > item.maxY)) {
       log(`pickup: no floor for ${pickupId} (plan ends y=${last[1].toFixed(2)}, item y=${item.minY.toFixed(2)}..${item.maxY.toFixed(2)})`);
       return undefined;
     }
-    const follow = navCtx.followFor(walked);
+    let follow = navCtx.followFor(walked);
     let waitStart = 0;
+    let retried = false;
     return {
       id: `pickup:${pickupId}`,
       kind: "pickup",
@@ -670,6 +689,15 @@ export function createNavigator(state: NavState): Navigator {
           self.x, self.y, self.z, session.world.pawnRadius, session.world.pawnHeight, item,
         );
         const step = follow.step(current, otherPawns(session), nowTick);
+        if (step.status === "arrived" && isWedge(walked)) {
+          if (retried) return "failed";
+          retried = true;
+          walked = navCtx.walkPoint(current, { x: stand.x, y: pose.y, z: stand.z }, omit);
+          if (!walked) return "failed";
+          follow = navCtx.followFor(walked);
+          waitStart = 0;
+          return "running";
+        }
         if (step.status === "arrived" || touching) {
           if (waitStart === 0) waitStart = now;
           send({ moveX: 0, moveZ: 0, yaw: current.yaw });
@@ -726,6 +754,15 @@ export function createNavigator(state: NavState): Navigator {
         send(step.input);
         if (step.status === "stuck") return "stuck";
         if (step.status === "arrived") {
+          if (isWedge(walked)) {
+            if (retried) return "failed";
+            retried = true;
+            walked = navCtx.walkPoint(current, target, new Set());
+            if (!walked) return "failed";
+            follow = navCtx.followFor(walked);
+            doorId = walked.door?.id;
+            return "running";
+          }
           if (doorId) {
             phase = "press";
             return "running";

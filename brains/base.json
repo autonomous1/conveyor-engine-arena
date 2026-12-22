@@ -29,7 +29,8 @@
       "rideNearM": 0.6,
       "arrivalM": 0.6,
       "teamSpreadM": 1.2,
-      "teamQueueM": 2
+      "teamQueueM": 2,
+      "dewedgeM": 2.0
     },
     "tactics": {
       "minM": 3,
