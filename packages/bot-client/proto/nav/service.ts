@@ -30,12 +30,14 @@ import type { ScenePortal } from "../../../../src/shared/scene-graph.js";
 import { placeAt, stopOf } from "../../../../src/shared/scene-graph.js";
 import type { Stand } from "../../../../src/shared/nav/stand.js";
 import type { Plan, WorldState } from "../../../../src/shared/bots/goap.js";
-import { pickupBoxSource, capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
+import { pickupBoxSource, capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import type { createNavCache } from "../../../../src/shared/nav/legs.js";
+import { navBoxes } from "../../../../src/shared/nav/grid.js";
 import {
   createDoorThread,
   createWalker,
   landingStand,
+  navView,
   shutNearStand,
   standFree,
   cabCentre,
@@ -99,6 +101,55 @@ export type LowLevelNav = NavContext & {
   landingStand: typeof landingStand;
   shutNearStand: typeof shutNearStand;
 };
+
+/**
+ * 400: a safe pickup/retrieve stand. The arm/reload items sit against wall
+ * faces; the item centre can be inside the follower clearance. Search the
+ * item's reach region (capsule radius, no extra clearance), require clearance
+ * at pawnRadius + walkClearanceM against the planner's omitted-item view, and
+ * choose the clear point with the deepest touch (the point nearest the item).
+ * The bot then touches before the follower's 0.2 m arrival tolerance; a point
+ * with no clear touching stand returns undefined (the pickup fails rather than
+ * walking into the wall).
+ */
+function pickupSafeStand(
+  session: BotSession,
+  item: PickupPlacement,
+  pose: Pose,
+  omit: ReadonlySet<string>,
+  clearance: number,
+): { x: number; z: number; touch: number } | undefined {
+  const graph = session.world.sceneGraph();
+  if (!graph) return undefined;
+  const view = navView(session, omit);
+  const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
+  const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
+  const boxes = navBoxes(inflated, graph, shut, session.world.cabs?.() ?? []);
+  const radius = session.world.pawnRadius;
+  const height = session.world.pawnHeight;
+  const blocked = (x: number, z: number): boolean =>
+    boxes.some((box) => capsuleOverlapsAabb(x, pose.y, z, inflated.pawnRadius, inflated.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+      minY: box.minY ?? -1e9,
+      maxY: box.maxY ?? 1e9,
+    }));
+  const step = 0.05;
+  let best: { x: number; z: number; touch: number } | undefined;
+  for (let x = item.minX - radius; x <= item.maxX + radius + 1e-9; x += step) {
+    for (let z = item.minZ - radius; z <= item.maxZ + radius + 1e-9; z += step) {
+      if (!capsuleOverlapsAabb(x, pose.y, z, radius, height, item)) continue;
+      if (blocked(x, z)) continue;
+      const dx = Math.max(item.minX - x, 0, x - item.maxX);
+      const dz = Math.max(item.minZ - z, 0, z - item.maxZ);
+      const touch = radius - Math.hypot(dx, dz);
+      if (best === undefined || touch > best.touch + 1e-9) best = { x, z, touch };
+    }
+  }
+  return best;
+}
 
 /**
  * Build the low-level service for one brain run. `state` is the low-level subset
@@ -584,13 +635,14 @@ export function createNavigator(state: NavState): Navigator {
   const beginPickup = (pickupId: string, pose: Pose): Running | undefined => {
     const item = session.world.pickupPlacements().find((row) => row.id === pickupId);
     if (!item) return undefined;
-    const center = {
-      x: (item.minX + item.maxX) / 2,
-      y: pose.y,
-      z: (item.minZ + item.maxZ) / 2,
-    };
     const omit = new Set([pickupBoxSource(pickupId), pickupId]);
-    const walked = navCtx.walkPoint(pose, center, omit);
+    const stand = pickupSafeStand(session, item, pose, omit, D.movement.walkClearanceM);
+    if (!stand) {
+      log(`pickup: no safe stand for ${pickupId} at=${item.minX.toFixed(2)}..${item.maxX.toFixed(2)},${item.minZ.toFixed(2)}..${item.maxZ.toFixed(2)}`);
+      return undefined;
+    }
+    log(`pickup: safe stand id=${pickupId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} touch=${stand.touch.toFixed(2)}`);
+    const walked = navCtx.walkPoint(pose, { x: stand.x, y: pose.y, z: stand.z }, omit);
     if (!walked) return undefined;
     const last = walked.points[walked.points.length - 1];
     // @why A plan ending below the item's box (or with the feet above its top)
