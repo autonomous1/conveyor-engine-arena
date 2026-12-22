@@ -449,10 +449,17 @@ hypothesis. Then reproduce with the same place/goal/start; record the pose every
    lines** + the runs table + the failure modes + the **migration analysis** (the
    ordered operations, the constants and guards, and the live-loop fix each one
    encodes) + what production must preserve + open questions, addressed to the
-   designer, **plus a task proposal** (the
-   template's slots) and the row in `packages/bot-client/tests/POCS.md`. This is
-   the package the designer turns into the coder task; it must stand without your
-   history.
+   designer, **plus a designer prompt** (the problem, the evidence and the open
+   questions; not the task template's slots) and the row in
+   `packages/bot-client/tests/POCS.md`. This is the package the designer turns
+   into the coder task; it must stand without your history. Only the designer
+   writes the task file.
+
+When the cause of a live defect is unknown, the hand-off is a **deep-dive
+designer prompt** (symptom, reproduction, evidence, failed attempts, open
+questions), not a fix task. If the designer requests telemetry that does not
+exist, implement and collect it, then hand the data back for the designer to
+interpret.
 
 ---
 

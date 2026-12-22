@@ -400,8 +400,16 @@ Write `plan/dsh-tasks/reports/<task>-<slug>.md` with:
 - **Test loop** — the single command, `selected N/<total>`, the elapsed, the
   fixes, and the halt reason (D31);
 - **Fail-first** — the failing and passing output, or the explicit exception;
-- **Not done** — honest gaps and the next task required;
+- **Not done** — honest gaps and the next designer prompt (the problem, the
+  evidence and the open questions; not a task file);
 - **Artifacts** — links under `plan/dsh-tasks/logs/`.
+
+The coder never writes a task file. When a follow-up needs one, put the designer
+prompt in the report; the operator routes it to the designer. When the defect's
+cause is not established, make that prompt a **deep-dive designer prompt**
+(symptom, reproduction, evidence, failed attempts, open questions) instead of a
+fix task. If the designer requests telemetry that does not exist, implement it,
+collect the data and hand it back for the designer to interpret.
 
 If the task exposed a non-obvious architectural fact, add a decision; if it
 changed a layer, update the KB; if it changed the task shape, correct the

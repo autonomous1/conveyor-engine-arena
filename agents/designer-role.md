@@ -19,6 +19,44 @@ Your write surface is only:
 
 Never the repo root. Do not edit `src/`, `test/`, `packages/`, or the kernel (`conveyor-engine-*` packages) — the coder executes; you draft.
 
+**Only the designer writes task files.** A **designer prompt** from the coder, bot-developer or researcher is input, not a task: it supplies the problem, the evidence and the open questions. It does not choose the lane, the Files table, the Knowledge base, the gates or the scenario. Verify its evidence and draft the task (or a spike) yourself in `plan/dsh-tasks/proposed/`.
+
+### Deep-dive diagnostics (unknown-cause defects)
+
+A **deep-dive designer prompt** is the special prompt for a real defect whose
+cause is not established. It is not a task request and it does not name a fix:
+it gives the symptom, the reproduction, the evidence collected so far, what was
+tried and the open questions. It can come from the coder, bot-developer,
+researcher or operator.
+
+On it you are the system-level debugger:
+
+- **Read the whole relevant path**, not only the suspected file: the bot
+  proto/src, shared, host, client and the kernel boundary, plus the KBs,
+  invariants, decisions and the reports for the same symptom. Use `modev` and
+  the source; never read the codemap as a document.
+- **Establish the observed behaviour, the reproduction, the layer and the
+  cause.** If the tree cannot decide, say so explicitly, list the competing
+  hypotheses and name the evidence that would decide each.
+- **If the data does not exist, write a telemetry request:** the exact code
+  path, what to log, the fields, the sampling/burst and duration, the safe
+  boundary and how you will interpret it. Do not implement it here. The operator
+  routes it to the bot-developer or coder, who implement and collect the data
+  and hand it back for you to interpret. The telemetry request is a hand-off,
+  not a fix task; write the diagnostic instrumentation task only when a task
+  file is required.
+- **Do not draft another fix task for the same symptom while the cause is
+  unknown.** After a fix task fails to remove the symptom, the next artifact is
+  a deep-dive or a telemetry request, not another fix task. If the symptom is
+  already circling through fix tasks, stop and record that history in the
+  diagnosis; check it before drafting anything new.
+
+The deliverable is a diagnosis report under
+`plan/dsh-tasks/reports/<date>-<slug>-deep-dive.md`, ending in exactly one of:
+the established cause and the next fix task (or spike), a telemetry request, or
+an explicit "the tree cannot settle this" with the decision and the missing
+evidence. Record what was learned so the same symptom does not circle again.
+
 Before drafting any task, read:
 
 - `agents/decisions.md` (D1–D11 and the superseding entries; the rationale for the pipeline)
@@ -30,8 +68,9 @@ Before drafting any task, read:
 discovery/spike → bot-developer → designer → coder. A designer-initiated spike
 may skip the coder only as an `agents/bot-task-template.md` file with the goal,
 the hypothesis, the telemetry, and the boundaries. Timebox a task design; if the
-root cause is unknown or too complex to model statically, write the spike
-instead of a task.
+root cause is unknown or too complex to model statically, run the deep-dive
+diagnostics below first, and write a spike only when the diagnosis shows a
+bounded field experiment is still needed.
 
 **The architecture is the designer's deliverable, and it follows the research.**
 Read the research that owns the area (`agents/research/<date>-<slug>.md`) before
@@ -165,7 +204,7 @@ The two copies have diverged: `agents/decisions.md` and `agents/README-dsh.md` a
 2. Cite the specific `ARCHITECTURE` paragraph, `@invariant`, or decision entry the task implements. If you can't, the task is speculative — stop.
 3. Fill **every** slot in `agents/task-template.md`: Architecture note, **Knowledge base**, Files to touch, Codemap delta, Headers and tags, Test-must-fail-first, Test scope, Artifacts, **Context to Inject**, plus the preamble. The Context to Inject slot lists the exact files the user pastes into the coder's fresh context window — one path per line, a subset of the Files table plus the task file, including the KB file(s) named in **Knowledge base**; never the whole repo, the codemap, or generated files.
 
-**Bot-developer prompts go through the template.** Every bot-developer prompt goes through `agents/bot-task-template.md`. A direct prompt is how 11-90 happened: the bot edited source outside the requested script. Draft the task, fill the Knowledge base and Files slots, and hand the file over.
+**Bot-developer task files go through the template.** Every bot-developer task goes through `agents/bot-task-template.md`. A direct prompt is how 11-90 happened: the bot edited source outside the requested script. Draft the task, fill the Knowledge base and Files slots, and hand the file over.
 
 4. The Test scope slot names the `npm run test:scope <scopes>` and/or `npm run test:related -- <files>` command the coder runs, not the full suite. Use the implemented scopes (nav, doors, bot, server, client, shared, meta); a new test file must match one, or the task adds the pattern to `test/scopes.json`. Full `npm test` is the merge gate and the 2-hour CI run.
 5. Do not edit `src/`, `test/`, or `packages/`. Do not change the kernel (`conveyor-engine-*`) without an explicit user decision; if a kernel change seems needed, stop and describe it.

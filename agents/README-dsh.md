@@ -115,10 +115,15 @@ the **Test scope** names the scoped command and the tests it selects.
 
 - **Researcher session:** reads `src/`, `test/`, `packages/`, `agents/` and the
   public web; writes `agents/research/` only; returns a feasibility report that
-  ends in a task proposal, a spike, or no action.
+  ends in a **designer prompt**, a spike, or no action. Only the designer writes
+  task files.
 
 - **Designer session:** read-only on `src/`; writes `tasks/proposed/`; verifies
   every symbol and line number with `rg` before writing it into a task.
+- **Deep-dive designer prompt:** for a defect whose cause is not established,
+  the designer diagnoses the full tree and may request telemetry; the coder or
+  bot-developer implements and collects it. A failed fix does not get another
+  fix task until the cause is established.
 - **Executor session:** one task file per run; writes `src/`, `test/`,
   `tasks/reports/<task>.md`; regenerates `agents/codemap.md`.
 - **User:** promotes `tasks/proposed/` → `tasks/`; resolves open questions;

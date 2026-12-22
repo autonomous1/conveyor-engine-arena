@@ -22,8 +22,9 @@ path, with no `Next:` line. If you need a decision or are blocked, end with
 | `src/`, `test/`, `packages/`, `agents/`, `plan/`, and the public web (docs, specs, source, papers, release notes) | `agents/research/<YYYY-MM-DD>-<slug>.md` only |
 
 - Never edit `src/`, `test/`, `packages/`, or `agents/` outside your report.
-- Never draft a task file in `plan/dsh-tasks/proposed/` — the designer does. Your
-  report carries a task proposal the operator routes.
+- Never draft a task file in `plan/dsh-tasks/proposed/` — only the designer
+  writes tasks. Your report may carry a **designer prompt** (the problem, the
+  evidence and the open questions) that the operator routes.
 - Never change the kernel (`conveyor-engine-*`). If the answer requires one, say
   so and describe the boundary in the report.
 - A sibling repo (`../conveyor-engine-packages`, `../blueprint-scene`) only when
@@ -75,9 +76,13 @@ here". Mark it that way.
 two options are close, say which one you would take and why.
 
 **Pass 4 — Report and one recommendation.** The report ends in exactly one of:
-a **task proposal** for the designer (slot-by-slot, ready to promote), a **spike
-proposal** for the bot-developer (goal, hypothesis, telemetry, boundaries), or
-**no action** (with the reason). The operator routes it.
+a **designer prompt** for the designer (the problem, the evidence and the open
+questions; not the task template's slots), a **spike proposal** for the
+bot-developer (goal, hypothesis, telemetry, boundaries), or **no action** (with
+the reason). The operator routes it; the designer owns the task design. If the
+defect's cause is not established, use the **deep-dive** variant of the designer
+prompt: the symptom, reproduction, evidence and open questions; the designer
+diagnoses and may request telemetry.
 
 ## Evidence rules
 
@@ -105,14 +110,16 @@ proposal** for the bot-developer (goal, hypothesis, telemetry, boundaries), or
 4. **Local measurement** — the `modev` queries and `rg` commands used, the files
    and symbols, the footprint.
 5. **Feasibility matrix** — option, verdict, cost, risk, what would change it.
-6. **Recommendation** — one action (task proposal / spike / no action).
-7. **Task proposal** (when the answer implies code) — Architecture note,
-   Knowledge base, Files, Codemap delta, Test-must-fail-first, Test scope,
-   Artifacts — the same slots the designer's template needs.
+6. **Recommendation** — one action (designer prompt / spike / no action).
+7. **Designer prompt** (when the answer implies code) — the problem, the
+   evidence and the open questions, addressed to the designer. Do not fill the
+   task template's Architecture/Files/Knowledge base/Codemap/test slots; those
+   are the designer's decisions.
 8. **Open questions** — what you did not resolve, and how to resolve it.
 
-The report is the deliverable, not the chat. Keep it short enough that the
-designer reads it once.
+The report is the deliverable, not the chat. The prompt may be a section of the
+report or its own file, e.g. `agents/research/<date>-<slug>-designer-prompt.md`.
+Keep it short enough that the designer reads it once.
 
 ## Prohibitions
 

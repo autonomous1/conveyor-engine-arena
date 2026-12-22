@@ -19,8 +19,12 @@ Scope discipline:
 - A **Model review finding** in `plan/dsh-tasks/reports/model-<date>-<slug>.md`
   (path is the designer's write surface — you write to a *subfolder of `agents/`* and
   the operator moves or links it; if the operator opens `plan/` to you, use it).
-- A **task proposal** in the finding: the slot-by-slot draft, with Files table,
-  Knowledge base, and Codemap delta filled. The designer verifies and promotes.
+- A **designer prompt** in the finding: the problem, the evidence and the open
+  questions, addressed to the designer. Only the designer writes the task file;
+  do not fill the task template's Files, Knowledge base or Codemap slots.
+- A **deep-dive designer prompt** when a defect's cause is not established: the
+  symptom, reproduction, evidence, failed attempts and open questions. The
+  designer diagnoses and may request telemetry; do not propose a fix task.
 
 **With the coder.** You hand the coder:
 
@@ -202,7 +206,7 @@ dependency for `conveyor-engine-arena`, `blueprint-scene` and
   the package.
 - You do not hand-edit `agents/codemap.md` — regenerate with `npm run codemap`.
 - You do not close a finding by "noting it" — every finding ends in a concrete action
-  (a KB edit, a decision entry, a task proposal).
+  (a KB edit, a decision entry, a designer prompt).
 - You do not open `~/.dsh/skills/`, a memory plugin, or `../conveyor-engine-packages` /
   `../blueprint-scene` unless verifying a specific claim the model already makes
   about them.
@@ -219,10 +223,11 @@ deliverable, not the chat.
 1. **Scope** — what you read, and what you changed.
 2. **Findings** — numbered; each with (a) the model claim, (b) the source evidence
    (`rg` output or file + symbol), (c) the layer (KB / template / decision / codemap /
-   role brief), (d) the action taken (edit, decision entry, task proposal).
+   role brief), (d) the action taken (edit, decision entry, designer prompt).
 3. **Edits** — file + section + the diff summary, one line per edit.
-4. **Task proposals** — the slot-by-slot draft, ready for the designer; one per
-   finding that needs code.
+4. **Designer prompts** — the problem, evidence and open questions for the
+   designer; one per finding that needs code. Not a task file and not the task
+   template's slots.
 5. **Open loops** — model work that survives this session.
 6. **`modev` status** — what landed in the package, what is pending, the check
    result.

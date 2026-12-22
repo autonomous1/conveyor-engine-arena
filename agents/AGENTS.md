@@ -41,7 +41,11 @@ If the next action belongs to another agent, name it so the operator can route i
 | researcher | `agents/research/*.md` | the model (`modev`) and the source |
 | model | `agents/model-reviews/*.md` | the reports a task or run cites |
 
-A task or run cites the report it builds on (Architecture note or Files table). A report with no consumer is not done: end it with the proposal or the `Next:` line.
+**Only the designer writes task files.** `plan/dsh-tasks/proposed/` is the designer's write surface. The coder, bot-developer and researcher hand a follow-up to the designer as a **designer prompt**: the problem, the evidence and the open questions, addressed to the designer. A designer prompt does not choose the lane, the Files table, the Knowledge base, the gates or the scenario; those are the designer's decisions. The operator routes the prompt; the designer decides whether it becomes a task (or a spike) and writes the task file. The model developer's finding follows the same rule. A designer prompt may live in the lane's report or in `agents/research/<date>-<slug>-designer-prompt.md`.
+
+**Unknown-cause defects get a deep-dive designer prompt.** When the cause of a defect is not established, the coder, bot-developer, researcher or operator sends the designer a **deep-dive designer prompt** — the symptom, the reproduction, the evidence, the failed attempts and the open questions — not a fix task. The designer does a full-tree diagnosis and may write a **telemetry request** that the coder or bot-developer implements and collects; the designer interprets the data. After a fix task fails to remove the symptom, do not route another fix task for it until a deep-dive or telemetry establishes the cause.
+
+A task or run cites the report it builds on (Architecture note or Files table). A report with no consumer is not done: end it with the designer prompt or the `Next:` line.
 
 **Query the model — never read the map**
 `agents/codemap.md` and the KB files are inputs to `modev`; a session asks for one entry, not the document.

@@ -28,7 +28,8 @@ build is required, the operator runs it.
 > shows it, the script plus its measurements is a **proof-of-concept for the
 > designer**, who drafts the production task from it; the coder builds that.
 > `plan/dsh-tasks/live/` is gitignored and is for raw captures only. A code change
-> you discover goes in the report as a recommended task, with the evidence line that
+> you discover goes in the report as a **designer prompt** (the problem, the
+> evidence and the open questions; not a task file), with the evidence line that
 > justifies it.
 
 ## Question
