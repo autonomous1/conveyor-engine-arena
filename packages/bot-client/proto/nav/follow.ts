@@ -669,9 +669,16 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
 
   /** 392: cap the wish speed from the remaining path and the host's stopping law. */
   function terminalScale(pose: Pose): number {
-    const brakeDistance = Math.max(0, remaining(pose) - ARRIVE_XZ);
+    // 408: close the approach on the host's observed state. The allowed speed is the
+    // stopping law for what is actually left, and the host's next tick at the observed
+    // self speed is reserved before braking (the observed input/inertia, not only the
+    // planned remaining).
+    const selfV = book.selfVelocity();
+    const selfMps = Math.hypot(selfV.x, selfV.z) * INPUT_HZ;
     const decel = MOVE_ACCEL / MOVE_DT;
-    const allowed = Math.sqrt(2 * decel * brakeDistance);
+    const brakeDistance = Math.max(0, remaining(pose) - ARRIVE_XZ);
+    const observedBrake = Math.max(0, brakeDistance - selfMps * MOVE_DT);
+    const allowed = Math.sqrt(2 * decel * observedBrake);
     return Math.min(1, allowed / MOVE_SPEED);
   }
 

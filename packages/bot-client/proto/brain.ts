@@ -743,10 +743,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     }
     const state = worldState();
     if (satisfies(state, goal.want)) {
-      exec?.onGoal?.();
-      if (exec) runtime.done(exec);
-      exec = undefined;
-      return 0;
+      if (exec && activePickup) {
+        // 408: the gear fact is necessary but not sufficient; wait for the pickup
+        // step's settled arrival at the safe stand before the mission returns.
+        log(`GOAL fact wait pickup=${activePickup} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+      } else {
+        log(`GOAL fact return 0 at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+        exec?.onGoal?.();
+        if (exec) runtime.done(exec);
+        exec = undefined;
+        return 0;
+      }
     }
 
     // R3c/R3d: the bounded wait after an exhausted action/target. Hold still until the wait ends,

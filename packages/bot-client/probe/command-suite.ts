@@ -1442,6 +1442,8 @@ async function main(): Promise<void> {
       wish: { x: number; z: number; yaw: number };
       /** 392: collision-timing state (last nonzero wish and command/hold boundary). */
       timing: { lastNonzeroAt: number; boundaryAt: number; boundary: string };
+      /** 407: per-seat count of every sendInput wrapper call (the probe's seq). */
+      sendSeq: number;
     };
     const seats = new Map<number, Seat>();
     /** Abort the seat's running command and stop its pawn where it stands. */
@@ -1642,6 +1644,9 @@ async function main(): Promise<void> {
           wish.z = cmd.moveZ;
           wish.yaw = cmd.yaw;
           if (Math.abs(cmd.moveX) + Math.abs(cmd.moveZ) > 1e-6) timing.lastNonzeroAt = Date.now();
+          const traceSeat = seats.get(i);
+          if (traceSeat) traceSeat.sendSeq += 1;
+          recordFile(`SEND seat=${i} self=${me.id} seq=${traceSeat?.sendSeq ?? 1} moveX=${cmd.moveX.toFixed(3)} moveZ=${cmd.moveZ.toFixed(3)} yaw=${cmd.yaw.toFixed(3)} task=${traceSeat?.cmdHost.busy?.name ?? "-"}`);
           sendWish(cmd);
         };
         const joinAt = Date.now();
@@ -1679,7 +1684,7 @@ async function main(): Promise<void> {
             if (plan) seatPlan.set(i, plan[1]!);
           },
         });
-        seats.set(i, { index: i, session, cmdHost, world, name: member?.name ?? `${NAME}-${i}`, closed: false, wish, timing });
+        seats.set(i, { index: i, session, cmdHost, world, name: member?.name ?? `${NAME}-${i}`, closed: false, wish, timing, sendSeq: 0 });
         record(`SHELL seat ${i} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
         if (member !== undefined) {
           const memberTeam = MATCH_TEAMS.length > 0
@@ -1793,6 +1798,52 @@ async function main(): Promise<void> {
       void promise.finally(() => pending.delete(promise));
       return promise;
     };
+    // 407: 10 Hz arm-window trace for the b team (all eight for context), from
+    // the `team b arm` order through 5 s after the arm finish, then 1 Hz until
+    // the team-b reload order or 30 s. The b seats also record other pawns within
+    // 2 m (the host/crowd class check); every sendInput is traced separately by
+    // the seat wrapper above. Telemetry only.
+    let armTraceTimer: NodeJS.Timeout | undefined;
+    let armTraceTicks = 0;
+    const stopArmTrace = (): void => {
+      if (armTraceTimer === undefined) return;
+      clearInterval(armTraceTimer);
+      armTraceTimer = undefined;
+      recordFile("ARMTRACE end");
+    };
+    const startArmTrace = (members: Seat[]): void => {
+      if (armTraceTimer !== undefined) return;
+      const bSeats = new Set(members.map((seat) => seat.index));
+      armTraceTicks = 0;
+      const sample = (phase: string): void => {
+        const rows = [...seats.values()].map((seat) => {
+          const me = seat.world.self();
+          if (!me) return `seat=${seat.index} self=?`;
+          const team = (seat.world as { teamOf?: (id: number) => string | undefined }).teamOf?.(me.id) ?? "-";
+          const others = bSeats.has(seat.index)
+            ? seat.world.others()
+              .filter((row) => Math.hypot(row.x - me.x, row.z - me.z) <= 2)
+              .map((row) => `${row.id}@${row.x.toFixed(2)},${row.z.toFixed(2)}`)
+              .join("|")
+            : "";
+          const follow = followerTraceForId(me.id) ?? "-";
+          return `seat=${seat.index} self=${me.id} team=${team} pos=${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} yaw=${me.yaw.toFixed(2)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} seq=${seat.sendSeq} task=${seat.cmdHost.busy?.name ?? "-"} follow=${follow}${others.length > 0 ? ` others=${others}` : ""}`;
+        });
+        recordFile(`ARMTRACE phase=${phase} ${rows.join(" | ")}`);
+      };
+      sample("10hz");
+      armTraceTimer = setInterval(() => {
+        armTraceTicks += 1;
+        const elapsed = armTraceTicks * 0.1;
+        if (elapsed > 30) {
+          stopArmTrace();
+          return;
+        }
+        if (elapsed <= 16) sample("10hz");
+        else if (armTraceTicks % 10 === 0) sample("1hz");
+      }, 100);
+      armTraceTimer.unref?.();
+    };
     const handle = (raw: string): void => {
       if (done || closing) return;
       const line = raw.trim();
@@ -1846,6 +1897,8 @@ async function main(): Promise<void> {
             record(`SHELL rejected team=${teamId} why=builtin`);
             return;
           }
+          if (teamId === "b" && memberVerb === "arm") startArmTrace(members);
+          if (teamId === "b" && memberVerb === "reload") stopArmTrace();
           // A team order is advisory (D10): each member acquires and acts; no
           // member waits for another member's goal claim.
           const advisory = { claim: "advisory" as const };

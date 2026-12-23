@@ -571,7 +571,10 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   /** 391: a yaw-only stop, so the host cannot retain the last movement wish past a command/mission. */
   const stopMovement = (): void => {
     const me = world.self();
-    if (me) session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
+    if (me) {
+      record(`STOP at=${secs()}s pose=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${me.yaw.toFixed(2)} moveX=0 moveZ=0`);
+      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
+    }
   };
   /** 391: the mission/attack wrappers stop at every internal boundary, not only at dispatch end. */
   const runMission = async (...args: Parameters<typeof runMissionRaw>): Promise<number> => {

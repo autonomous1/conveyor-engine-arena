@@ -683,12 +683,18 @@ export function createNavigator(state: NavState): Navigator {
         state.sticky = `pickup:${pickupId}`;
       },
       tick(current, nowTick, now) {
-        if (pickupTaken(session, item)) return "done";
         const self = session.world.self();
         const touching = !!self && capsuleOverlapsAabb(
           self.x, self.y, self.z, session.world.pawnRadius, session.world.pawnHeight, item,
         );
         const step = follow.step(current, otherPawns(session), nowTick);
+        // 408: the gear fact alone is not the settled arrival; the pickup step is
+        // done only when the follower has settled on the safe stand. The mission
+        // boundary waits for this (brain.ts).
+        if (pickupTaken(session, item) && step.status === "arrived" && !isWedge(walked)) {
+          log(`pickup: settled id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)}`);
+          return "done";
+        }
         if (step.status === "arrived" && isWedge(walked)) {
           if (retried) return "failed";
           retried = true;
