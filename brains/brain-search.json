@@ -165,6 +165,12 @@
       "step": 0.25
     },
     {
+      "path": "doctrine.movement.brakeMarginM",
+      "min": 0,
+      "max": 1.5,
+      "step": 0.1
+    },
+    {
       "path": "doctrine.movement.pickupWaitMs",
       "min": 500,
       "max": 10000,

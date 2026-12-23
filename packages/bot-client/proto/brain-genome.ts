@@ -50,6 +50,7 @@ export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "doctrine.movement.queueArrivalM", min: 0.2, max: 4, step: 0.1 },
   { path: "doctrine.movement.walkClearanceM", min: 0, max: 0.4, step: 0.01 },
   { path: "doctrine.movement.dewedgeM", min: 0.5, max: 4, step: 0.25 },
+  { path: "doctrine.movement.brakeMarginM", min: 0, max: 1.5, step: 0.1 },
   { path: "doctrine.movement.pickupWaitMs", min: 500, max: 10_000, step: 250 },
   { path: "doctrine.movement.graphWaitMs", min: 300, max: 5_000, step: 100 },
   { path: "doctrine.movement.useWaitMs", min: 300, max: 5_000, step: 100 },

@@ -82,6 +82,8 @@ export type BrainDoctrine = {
     walkClearanceM: number;
     /** 403: the bounded same-place start-wedge escape (the 402 planWedge maxM). */
     dewedgeM: number;
+    /** 409: the observed-braking margin (m) at the host-feedback approach. */
+    brakeMarginM: number;
     queueHoldMs: number;
     queueArrivalM: number;
     teamSpreadA: number;
@@ -177,6 +179,7 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     teamQueueM: 2,
     walkClearanceM: 0.06,
     dewedgeM: 2.0,
+    brakeMarginM: 0.5,
     queueHoldMs: 12_000,
     queueArrivalM: 1,
     teamSpreadA: 0,
@@ -281,7 +284,7 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   const attack = section(doc.attack, "doctrine.attack");
   only(attack, ["fireMinM", "fireMaxM", "coverReachM", "retreatHp", "retreatThreats", "retreatThreatM", "retreatEscapeM", "retreatMaxMs", "standoffProbeM", "straightProbeM", "slideOffsetsRad", "faceRad", "faceSettleMs"], "doctrine.attack");
   const movement = section(doc.movement, "doctrine.movement");
-  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM", "walkClearanceM", "dewedgeM", "queueHoldMs", "queueArrivalM", "teamSpreadA", "pickupWaitMs", "graphWaitMs", "useWaitMs", "rideSummonMs", "rideWaitMs"], "doctrine.movement");
+  only(movement, ["standToleranceM", "standGoalY", "doorReachM", "rideNearM", "arrivalM", "teamSpreadM", "teamQueueM", "walkClearanceM", "dewedgeM", "brakeMarginM", "queueHoldMs", "queueArrivalM", "teamSpreadA", "pickupWaitMs", "graphWaitMs", "useWaitMs", "rideSummonMs", "rideWaitMs"], "doctrine.movement");
   const tactics = section(doc.tactics, "doctrine.tactics");
   only(tactics, ["minM", "maxM", "suppressSeconds", "overwatchLosM", "sectorCount", "formationSpacingM", "flankWeight", "spreadWeight", "moveWeight", "nextFireMs", "hurtWindowMs", "standoffLogMs", "coverM"], "doctrine.tactics");
   const teamDoc = section(doc.team, "doctrine.team");
@@ -349,6 +352,7 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       teamQueueM: num(movement, "teamQueueM", "doctrine.movement", D.movement.teamQueueM),
       walkClearanceM: num(movement, "walkClearanceM", "doctrine.movement", D.movement.walkClearanceM),
       dewedgeM: num(movement, "dewedgeM", "doctrine.movement", D.movement.dewedgeM),
+      brakeMarginM: num(movement, "brakeMarginM", "doctrine.movement", D.movement.brakeMarginM),
       queueHoldMs: num(movement, "queueHoldMs", "doctrine.movement", D.movement.queueHoldMs),
       queueArrivalM: num(movement, "queueArrivalM", "doctrine.movement", D.movement.queueArrivalM),
       teamSpreadA: num(movement, "teamSpreadA", "doctrine.movement", D.movement.teamSpreadA),

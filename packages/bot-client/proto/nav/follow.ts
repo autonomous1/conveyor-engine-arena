@@ -80,6 +80,8 @@ export type BotFollowerOptions = {
   stuckTicks?: number;
   /** The bounded ORCA/velocity summary; the brain log captures it. */
   log?: (line: string) => void;
+  /** 409: the named observed-braking margin (m); the doctrine movement.brakeMarginM. */
+  brakeMarginM?: number;
 };
 
 /** The follower's one step entry point: the ORCA-advised input for the current fixed tick. */
@@ -370,6 +372,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   const portalZone = opts.portalZoneM ?? PORTAL_ZONE_M;
   const portalSpeedScale = opts.portalSpeedScale ?? PORTAL_SPEED_SCALE;
   const stuckTicks = opts.stuckTicks ?? STUCK_TICKS;
+  const brakeMarginM = opts.brakeMarginM !== undefined && opts.brakeMarginM >= 0 ? opts.brakeMarginM : 0.5;
   const selfId = opts.selfId;
   const log = opts.log;
   /** +1 passes on the right (the shared R1 safety); held until the pawn is behind. */
@@ -677,7 +680,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const selfMps = Math.hypot(selfV.x, selfV.z) * INPUT_HZ;
     const decel = MOVE_ACCEL / MOVE_DT;
     const brakeDistance = Math.max(0, remaining(pose) - ARRIVE_XZ);
-    const observedBrake = Math.max(0, brakeDistance - selfMps * MOVE_DT);
+    const observedBrake = Math.max(0, brakeDistance - selfMps * MOVE_DT - brakeMarginM);
     const allowed = Math.sqrt(2 * decel * observedBrake);
     return Math.min(1, allowed / MOVE_SPEED);
   }

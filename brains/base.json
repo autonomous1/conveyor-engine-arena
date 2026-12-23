@@ -30,7 +30,8 @@
       "arrivalM": 0.6,
       "teamSpreadM": 1.2,
       "teamQueueM": 2,
-      "dewedgeM": 2.0
+      "dewedgeM": 2.0,
+      "brakeMarginM": 0.5
     },
     "tactics": {
       "minM": 3,

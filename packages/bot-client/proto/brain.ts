@@ -694,16 +694,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const activePickup = exec && (exec.kind === "pickup" || exec.kind === "seekHealth" || exec.kind === "reload")
       ? exec.arg
       : undefined;
-    if (exec && activePickup && pickupGone(session, activePickup)) {
-      const item = session.world.pickupPlacements().find((row) => row.id === activePickup);
-      if (item && pickupTaken(session, item)) {
-        exec.onDone?.();
-        finish(exec);
-        pending = `${exec.id} finished`;
-        exec = undefined;
-        plan = undefined;
-      }
-    }
     const pose = missionSense.poseNow(lastCmd);
     if (!pose) {
       await sleepRest(loopStart);
