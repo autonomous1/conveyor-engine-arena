@@ -254,6 +254,8 @@ export function navigateCrossPortal(
   let ticket: PortalGrant = gate ? portalQueue.request(doorId, selfId, priority) : { index: 0, granted: false };
   let waitStart = gate && !ticket.granted ? clock() : 0;
   let waitS = 0;
+  let traversalStart: number | undefined = ticket.granted ? clock() : undefined;
+  let doneClaimed = false;
   let phase: "gate" | "slot" | "align" | "press" | "cross" | "clear" = gate ? "slot" : "gate";
   let follow: BotFollower | undefined;
   let use: UseState | undefined;
@@ -272,11 +274,12 @@ export function navigateCrossPortal(
     // R3 evidence: the token release path on every exit (completion, failure, abort).
     log(`CROSS seat=${selfId} door=${doorId} phase=release reason=${reason}`);
   };
-  const claimDone = (): void => {
-    if (team === undefined || teamRank < 0) return;
+  const claimDone = (observedPhase: string, at: Pose): void => {
+    if (doneClaimed || team === undefined || teamRank < 0) return;
+    doneClaimed = true;
     const key = doneClaimKey(team, doorId, rank);
     session.claims.acquire(key, D.team.doneClaimTtlMs);
-    log(`CROSS seat=${selfId} door=${doorId} phase=doneClaim rank=${rank} key=${key}`);
+    log(`CROSS seat=${selfId} door=${doorId} phase=doneClaim rank=${rank} key=${key} place=${farSide} observed=${observedPhase} at=${at.x.toFixed(2)},${at.z.toFixed(2)}`);
   };
   const planSlot = (from: Pose): void => {
     const w = walkToPoint(from, slotAt(ticket.index), new Set());
@@ -284,7 +287,7 @@ export function navigateCrossPortal(
   };
   if (phase !== "gate") {
     planSlot(pose);
-    log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"} rank=${rank} priority=${priority}`);
+    log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} team=${team ?? "-"} rank=${rank} priority=${priority} gate=${rank === 0 ? "rank0" : "done"} granted=${ticket.granted ? 1 : 0}`);
   } else {
     phaseLog("gate", ` rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} timeoutMs=${gateWaitMs}`);
   }
@@ -316,6 +319,13 @@ export function navigateCrossPortal(
     committed: true,
     onGoal: () => {
       if (released) return;
+      const cur = session.world.self();
+      const curPlace = cur ? session.world.placeOf(cur)?.id : undefined;
+      const atClear = cur !== undefined && curPlace !== undefined && curPlace !== nearPlace && signed(cur.x, cur.z) >= 1.5;
+      if (!atClear) {
+        log(`CROSS seat=${selfId} door=${doorId} phase=goal-hold reason=not-clear place=${curPlace ?? "-"}`);
+        return;
+      }
       release("goal");
       log(`CROSS seat=${selfId} door=${doorId} phase=done reason=goal wait=${waitS.toFixed(2)}s t=${((clock() - started) / 1000).toFixed(2)}s`);
     },
@@ -325,11 +335,18 @@ export function navigateCrossPortal(
       log(`CROSS seat=${selfId} door=${doorId} phase=aborted reason=mission-end wait=${waitS.toFixed(2)}s t=${((clock() - started) / 1000).toFixed(2)}s`);
     },
     tick(current, tickNo, now) {
-      if (now - started > 30_000) {
-        return fail(portalQueue.granted(doorId, selfId) ? "timeout" : "token-timeout", "timeout");
-      }
+      // 405: the crossing marker is the far-side place change at any phase.
+      if (!doneClaimed && (session.world.placeOf(current)?.id ?? "") === farSide) claimDone(phase, current);
       portalQueue.expire(now, D.team.doorClaimTtlMs);
-      if (portalQueue.granted(doorId, selfId)) portalQueue.touch(doorId, selfId, now);
+      const grantedNow = portalQueue.granted(doorId, selfId);
+      if (grantedNow) portalQueue.touch(doorId, selfId, now);
+      if (grantedNow && traversalStart === undefined) {
+        traversalStart = now;
+        log(`CROSS seat=${selfId} door=${doorId} phase=traversal at=${((now - started) / 1000).toFixed(2)}s stepStart=${started.toFixed(0)} grantAt=${now.toFixed(0)}`);
+      }
+      if (traversalStart !== undefined && now - traversalStart > 30_000) {
+        return fail("timeout", `traversal=${((now - traversalStart) / 1000).toFixed(2)}s`);
+      }
       /** Walk to `target`; "arrived" is the arrival, the caller changes phase. */
       const walk = (target: { x: number; y: number; z: number }): TickStatus | "arrived" => {
         if (!follow) {
@@ -357,23 +374,25 @@ export function navigateCrossPortal(
         return stepTick.status === "stuck" ? "stuck" : "running";
       };
       if (phase === "gate") {
-        // 404: the follower holds before requesting until the previous rank's done
-        // claim exists; the 12 s cap frees a follower when the lead never crosses.
+        // 405: a strict rank gate. The previous rank's done is required; the
+        // queueHoldMs expiry fails the step with token-timeout and never requests
+        // the team token out of rank. The runtime's one retry may re-create the step.
         step.moving = false;
         const ready = gateReady();
-        const timedOut = !ready && now - gateAt >= gateWaitMs;
-        if (!ready && !timedOut) {
-          send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-          gateTicks += 1;
-          if (gateTicks % 10 === 1) {
-            log(`CROSS seat=${selfId} door=${doorId} phase=gate rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
+        if (!ready) {
+          if (now - gateAt < gateWaitMs) {
+            send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+            gateTicks += 1;
+            if (gateTicks % 10 === 1) {
+              log(`CROSS seat=${selfId} door=${doorId} phase=gate rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
+            }
+            return "running";
           }
-          return "running";
+          return fail("token-timeout", "gate");
         }
         ticket = portalQueue.request(doorId, selfId, priority);
         waitStart = ticket.granted ? 0 : now;
-        const how = timedOut ? "timeout" : "done";
-        log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} rank=${rank} priority=${priority} gate=${how} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
+        log(`CROSS seat=${selfId} door=${doorId} phase=request index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} rank=${rank} priority=${priority} gate=done granted=${ticket.granted ? 1 : 0} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
         planSlot(current);
         phase = "slot";
         return "running";
@@ -476,7 +495,6 @@ export function navigateCrossPortal(
       step.moving = true;
       const status = walk(clear);
       const crossed = (session.world.placeOf(current)?.id ?? "") !== nearPlace && signed(current.x, current.z) >= 1.5;
-      if (status === "arrived" || crossed) claimDone();
       if (status === "arrived" || crossed || status === "failed" || status === "stuck") {
         release("clear");
         log(`CROSS seat=${selfId} door=${doorId} phase=done wait=${waitS.toFixed(2)}s t=${((now - started) / 1000).toFixed(2)}s`);
