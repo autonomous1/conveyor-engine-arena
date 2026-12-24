@@ -75,6 +75,10 @@ export type GapPlanOptions = {
   speedMps?: number;
   selfVx?: number;
   selfVz?: number;
+  /** 416: the route is `start-blocked` — use the shared planWedge escape now,
+   * even when the gap set still has a `go` (the 415's seat 1 route start-blocked
+   * fell through to the gap `go` and hit the wall before the wedge fired). */
+  escapeNow?: boolean;
 };
 
 type Vec = { x: number; z: number };
@@ -362,6 +366,12 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
         const escape = opts.escape?.(pose);
         return escape?.ok && escape.target ? wedgeCommand(escape) : undefined;
       };
+      // 416: the route start-blocked is a wedge even if the local gap set has a
+      // `go`; escape to the clear start before scoring gaps.
+      if (planOpts.escapeNow === true) {
+        const escapedNow = tryEscape();
+        if (escapedNow) return escapedNow;
+      }
       const gaps = scan.free.filter((g) => g.widthM >= minGapM);
       let chosen: { gap?: DagGap; target: number; targetRel: number; width: number } | undefined;
       let finalApproach = false;

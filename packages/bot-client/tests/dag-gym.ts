@@ -280,6 +280,9 @@ function planEscape(world: BotSession["world"], pose: { x: number; y: number; z:
 type RouteState = {
   points: Array<[number, number, number]>;
   subgoal: { x: number; z: number };
+  /** 416: the plan's last (clear) point — the arrival target; the scenario goal
+   * may be blocked (the south seat 1 goal -37,39 is 0.11 m from the wall/prop). */
+  final: { x: number; z: number };
   remainingM: number;
   key: string;
   ok: boolean;
@@ -300,7 +303,7 @@ function planRouteFor(
   const graph = world.sceneGraph();
   const remainingDirect = Math.hypot(goal.x - pose.x, goal.z - pose.z);
   if (!graph) {
-    return { points: [], subgoal: direct, remainingM: remainingDirect, key, ok: false, reason: "no-graph", direct, plannedAt: Date.now(), cache };
+    return { points: [], subgoal: direct, final: direct, remainingM: remainingDirect, key, ok: false, reason: "no-graph", direct, plannedAt: Date.now(), cache };
   }
   const plan = planPath(graph, pose, { x: goal.x, y: pose.y, z: goal.z }, gateFor(world), {
     view: navViewOf(world),
@@ -310,25 +313,59 @@ function planRouteFor(
     clearance: NAV_CLEARANCE,
   });
   if (!plan.ok) {
-    return { points: [], subgoal: direct, remainingM: remainingDirect, key, ok: false, reason: plan.reason, direct, plannedAt: Date.now(), cache };
+    return { points: [], subgoal: direct, final: direct, remainingM: remainingDirect, key, ok: false, reason: plan.reason, direct, plannedAt: Date.now(), cache };
   }
   const points = plan.points as Array<[number, number, number]>;
-  // The local subgoal is the first route point >= 0.8 m ahead (the look-ahead);
-  // the final goal is the last point. The remaining is the path length from the
-  // pose through the subgoal and the rest (the stuck/local-minima progress).
+  // 416: the local subgoal is the first route point >= 0.8 m ahead from the
+  // pose (the 415's backwards loop always picked the last point, so the look-
+  // ahead collapsed to the goal); the final is the plan's last (clear) point.
+  // The remaining is the path length from the pose through the subgoal/rest.
   let index = points.length - 1;
-  for (let i = points.length - 1; i >= 0; i -= 1) {
+  for (let i = 1; i < points.length; i += 1) {
     if (Math.hypot(points[i]![0] - pose.x, points[i]![2] - pose.z) >= 0.8) {
       index = i;
       break;
     }
   }
   const subgoal = { x: points[index]![0], z: points[index]![2] };
+  const final = { x: points[points.length - 1]![0], z: points[points.length - 1]![2] };
   let remainingM = Math.hypot(subgoal.x - pose.x, subgoal.z - pose.z);
   for (let i = index + 1; i < points.length; i += 1) {
     remainingM += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![2] - points[i - 1]![2]);
   }
-  return { points, subgoal, remainingM, key, ok: true, reason: "ok", direct, plannedAt: Date.now(), cache };
+  return { points, subgoal, final, remainingM, key, ok: true, reason: "ok", direct, plannedAt: Date.now(), cache };
+}
+
+// 416: the door input-admission telemetry. The socket wrapper counts the bot's
+// own input frames (seq) without editing connection.ts/input.ts (read-only);
+// the host's admitted seq is session.net.processedInput() (the snapshot's
+// lastProcessedInput). The HOST line logs both + the received frames/snapshots.
+type InputStats = { seq: number; frames: number; use: number; fire: number; grenade: number };
+const inputStats: InputStats[] = Array.from({ length: BOTS }, () => ({ seq: 0, frames: 0, use: 0, fire: 0, grenade: 0 }));
+function openWrappedSocket(stats: InputStats) {
+  return (url: string) => {
+    const socket = openNodeSocket(url);
+    const orig = socket.send.bind(socket);
+    socket.send = (text: string): boolean => {
+      try {
+        const m = JSON.parse(text) as { type?: string; seq?: number };
+        if (m.type === "input" && typeof m.seq === "number") {
+          stats.seq = m.seq;
+          stats.frames += 1;
+        } else if (m.type === "use") {
+          stats.use += 1;
+        } else if (m.type === "fire") {
+          stats.fire += 1;
+        } else if (m.type === "grenade") {
+          stats.grenade += 1;
+        }
+      } catch {
+        /* a non-JSON frame; forward it anyway */
+      }
+      return orig(text);
+    };
+    return socket;
+  };
 }
 
 const sessions: BotSession[] = [];
@@ -367,7 +404,7 @@ try {
       token,
       name: `${LABEL}-${i}-${STAMP.slice(11, 19)}`,
       role: "qa",
-      openSocket: openNodeSocket,
+      openSocket: openWrappedSocket(inputStats[i - 1]!),
       onLog: (l) => {
         record(`[conn] seat=${i} ${l}`);
         if (/close code=|socket:closed/i.test(l)) {
@@ -567,6 +604,7 @@ try {
   let lastCmd: Array<GapCommand | undefined> = traces.map(() => undefined);
   let tick = 0;
   let lastPeerLog = 0;
+  let lastDoorLog = 0;
   const doorLatched = traces.map(() => ({ requested: false, granted: false, released: false, pressed: false }));
 
   const endAt = Date.now() + TIMEOUT_S * 1000;
@@ -635,6 +673,14 @@ try {
         const prevKey = rank > 0 ? doneClaimKey(door.team, door.id, rank - 1) : undefined;
         const gateReady = rank === 0 || (prevKey !== undefined && world.claims().get(prevKey) !== undefined);
         const inRequest = dNear <= 3.0;
+        // 416: the door telemetry (the 405 rank-0 request chain): both seats, the
+        // dNear/align/rank/inRequest/gate/token/leaf/alignGoal once a second.
+        if (t() - lastDoorLog >= 1) {
+          lastDoorLog = t();
+          record(
+            `DOOR t=${t().toFixed(2)}s seat=${i + 1} door=${door.id} dNear=${dNear.toFixed(2)} align=${alignDist.toFixed(2)} rank=${rank} inRequest=${inRequest ? 1 : 0} gate=${gateReady ? "ready" : "wait"} token=${tr.tokenHeld ? 1 : 0} leaf=${doorOpenNow ? "open" : "shut"} outside=${outsideNow ? 1 : 0} alignGoal=${alignGoal !== undefined ? 1 : 0}`,
+          );
+        }
         if (inRequest && !latch.released) {
           if (ds.requestS === null) {
             record(`GATE seat=${i + 1} door=${door.id} team=${door.team} rank=${rank} prev=${prevKey ?? "-"} key=${prevKey ?? "-"} gate=${gateReady ? "ready" : "wait"} dNear=${dNear.toFixed(2)}`);
@@ -734,8 +780,17 @@ try {
           progressAt[i] = t();
         }
         record(
-          `ROUTE t=${t().toFixed(2)}s seat=${tr.seat} direct=${tr.goal.x.toFixed(2)},${tr.goal.z.toFixed(2)} ok=${route.ok ? 1 : 0} reason=${route.reason} subgoal=${route.subgoal.x.toFixed(2)},${route.subgoal.z.toFixed(2)} points=${route.points.length} remaining=${route.remainingM.toFixed(2)} place=${world.placeOf(me)?.id ?? "-"}${door ? ` doorOpen=${world.door(door.id)?.open ? 1 : 0}` : ""}`,
+          `ROUTE t=${t().toFixed(2)}s seat=${tr.seat} direct=${tr.goal.x.toFixed(2)},${tr.goal.z.toFixed(2)} ok=${route.ok ? 1 : 0} reason=${route.reason} subgoal=${route.subgoal.x.toFixed(2)},${route.subgoal.z.toFixed(2)} final=${route.final.x.toFixed(2)},${route.final.z.toFixed(2)} points=${route.points.length} remaining=${route.remainingM.toFixed(2)} place=${world.placeOf(me)?.id ?? "-"}${door ? ` doorOpen=${world.door(door.id)?.open ? 1 : 0}` : ""}`,
         );
+      }
+      // 416: the arrival target is the plan's last (clear) point, not a blocked
+      // scenario goal (the south seat 1's -37,39 is 0.11 m from the wall/prop;
+      // the plan's last point is the clear -36.78,38.91).
+      if (route.ok) {
+        const final = route.final;
+        if (Math.hypot(final.x - tr.goal.x, final.z - tr.goal.z) > 0.05) {
+          tr.goal = { x: final.x, z: final.z };
+        }
       }
       // --- sensor + gap planner ---
       // The 405 aperture subgoal (when the token is held, the bot is on the near
@@ -775,6 +830,9 @@ try {
         speedMps,
         selfVx: selfVel.x,
         selfVz: selfVel.z,
+        // 416: the route's start-blocked forces the shared planWedge even when
+        // the local gap set still has a `go` (the 415's seat 1 fell through).
+        escapeNow: route?.ok === false && route.reason === "start-blocked",
       });
       lastCmd[i] = cmd;
 
@@ -885,7 +943,7 @@ try {
         if (tick - lastPeerLog >= 20) {
           lastPeerLog = tick;
           record(
-            `HOST t=${t().toFixed(2)}s seat=${tr.seat} self=${me.id} processed=${session.net.processedInput()} snap=${session.net.snapshots()} stale=${session.net.stale()} frames=${session.net.frames()} peerNear=${nearestPeer.toFixed(2)} wall=${wallContact ? 1 : 0} peer=${peerContact ? 1 : 0}`,
+            `HOST t=${t().toFixed(2)}s seat=${tr.seat} self=${me.id} processed=${session.net.processedInput()} snap=${session.net.snapshots()} stale=${session.net.stale()} frames=${session.net.frames()} inSeq=${inputStats[i]!.seq} inFrames=${inputStats[i]!.frames} inRate=${(inputStats[i]!.frames / Math.max(0.001, t())).toFixed(1)} lag=${inputStats[i]!.seq - session.net.processedInput()} use=${inputStats[i]!.use} fire=${inputStats[i]!.fire} peerNear=${nearestPeer.toFixed(2)} wall=${wallContact ? 1 : 0} peer=${peerContact ? 1 : 0}`,
           );
         }
       }
