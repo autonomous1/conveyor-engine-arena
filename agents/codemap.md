@@ -83,7 +83,7 @@ src/client/ (36 files, 10735 lines)
   solo-main.ts 5L
   solo.ts 112L 1x
   viewmodel.ts 101L 3x
-src/server/ (31 files, 9243 lines)
+src/server/ (31 files, 9249 lines)
   arena-host.ts 933L 8x
   audit.ts 22L 1x
   bot-brain.ts 978L 8x — Host brain for the unowned wander bots.
@@ -114,12 +114,12 @@ src/server/ (31 files, 9243 lines)
   tick-metrics.ts 129L 5x
   wander-debug-node.ts 26L 1x
   wander-debug.ts 105L 4x
-  world-loader.ts 158L 3x
+  world-loader.ts 164L 3x
 src/server/auth/ (3 files, 715 lines)
   gate.ts 120L 7x
   token-cli.ts 324L
   tokens.ts 271L 18x
-src/shared/ (26 files, 7702 lines)
+src/shared/ (26 files, 7671 lines)
   anim-speed.ts 139L 13x — Clip playback rate from ground speed, so walk and run feet do not skate.
   arena-view.ts 386L 12x — What the server derived from the game manifest and serves to the client.
   asset-base.ts 13L 1x
@@ -142,7 +142,7 @@ src/shared/ (26 files, 7702 lines)
   pickups.ts 370L 23x — Arena pickups.
   scene-graph.ts 743L 20x — Scene graph loaded from `scene.sceneGraph`.
   shadows.ts 44L 5x
-  spatial-dag.ts 220L 10x
+  spatial-dag.ts 189L 9x
   spawn-frame.ts 31L 3x
   svg-bounds.ts 144L 5x — Map extents from the `bounds` layer of an Inkscape design SVG.
   wire.ts 39L 2x — Snapshot revival shared by the browser client and a Node or Worker bot.
@@ -2515,15 +2515,16 @@ used by: src/server/game.ts, src/server/wander-debug-node.ts
 - `writeWanderStallDump` fn :102 `(dump: WanderStall, dir?: string): string | undefined` — Write one dump through the Node writer installed by `wander-debug-node.ts`.
   `@post` Undefined when no writer is installed or the directory is not writable.
 
-### src/server/world-loader.ts (158)
+### src/server/world-loader.ts (164)
 imports: src/server/game-files-node.ts, src/server/game-files.ts, src/server/load-game.ts, src/shared/arena-view.ts, src/shared/movements.ts, src/shared/nav/regions.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
 pkgs: conveyor-engine-world
 used by: src/client/solo.ts, src/server/arena-host.ts, src/server/bot-brain.ts, src/server/bot-sense.ts, src/server/game.ts, src/server/main.ts
-- `WanderAgent` type :18 `= { id: number; heading: number; gait: string; nextTurn: number; speeds: Record<string, number>; role?: "player"; team?: string; goal?: { x: number; y: number;…` — Wander Agent type.
-- `LoadedArena` type :53 `= { world: AuthoritativeWorld; agents: WanderAgent[]; view: ArenaView; playerSpawns: ReadonlyArray<{ id: string; x: number; y: number; z: number; yaw: number; …` — Loaded Arena type.
-- `loadArena` fn :70 `(files?: GameFiles, env?: Record<string, string | undefined>): LoadedArena` — Loads Arena.
-  calls: `loadInstalledGame`, `loadSpatialDAG`, `nodeGameFiles`, `spawnAgent`, `withDagAabbs`
-- `spawnAgent` fn (local) :126 `(world: AuthoritativeWorld, game: ReturnType<typeof loadInstalledGame>, spawn: { x: number; y: number; z: number }, assetKey: string, index: number, gait: Move…`
+- `WanderAgent` type :22 `= { id: number; heading: number; gait: string; nextTurn: number; speeds: Record<string, number>; role?: "player"; team?: string; goal?: { x: number; y: number;…` — Wander Agent type.
+- `LoadedArena` type :57 `= { world: AuthoritativeWorld; agents: WanderAgent[]; view: ArenaView; playerSpawns: ReadonlyArray<{ id: string; x: number; y: number; z: number; yaw: number; …` — Loaded Arena type.
+- `loadArena` fn :77 `(files?: GameFiles, env?: Record<string, string | undefined>): LoadedArena` — Loads Arena.
+  `@invariant` The loaded `spatialDag`/`view.spatialDag` is the raw exact bake, not an AABB replacement; the view AABBs remain the collision set (test: exact_dag_is_the_raw_bake).
+  calls: `loadInstalledGame`, `loadSpatialDAG`, `nodeGameFiles`, `spawnAgent`
+- `spawnAgent` fn (local) :132 `(world: AuthoritativeWorld, game: ReturnType<typeof loadInstalledGame>, spawn: { x: number; y: number; z: number }, assetKey: string, index: number, gait: Move…`
 
 ### src/server/auth/gate.ts (120)
 imports: src/server/auth/tokens.ts
@@ -3479,30 +3480,28 @@ used by: src/client/arena-scene.ts, src/server/game-manifest.ts, src/shared/aren
 - `SETTINGS` const (local) :31 `: Record<ShadowQuality, ShadowSettings>`
 - `shadowSettings` fn :42 `(quality: ShadowQuality): ShadowSettings` — shadow Settings.
 
-### src/shared/spatial-dag.ts (220)
+### src/shared/spatial-dag.ts (189)
 pkgs: three, three-mesh-bvh
 used by: packages/bot-client/src/world.ts, src/server/bot-brain.ts, src/server/bot-sense.ts, src/server/fire.ts, src/server/game.ts, src/server/grenade.ts, src/server/world-loader.ts, src/shared/bots/cover.ts, src/shared/grenade.ts, src/shared/hitscan.ts, src/shared/nav/path.ts
-- `SpatialNode` type :12 `= { id: string; kind: string; bounds: Box3; parentId?: string; childIds: string[]; adjacency: string[]; }` — One hierarchy node: a building or a place.
+- `SpatialNode` type :15 `= { id: string; kind: string; bounds: Box3; parentId?: string; childIds: string[]; adjacency: string[]; }` — One hierarchy node: a building or a place.
   `@invariant` Static-only: a node has no door/pawn kind. (test: dag_nodes_are_places_not_dynamic_objects)
-- `StaticChunk` type :22 `= { id: string; nodeId: string; place: string; geometry: BufferGeometry; bvh: MeshBVH; bounds: Box3; }` — One merged static geometry chunk and its BVH.
-- `SpatialDAG` type :35 `= { hash: string; nodes: SpatialNode[]; chunks: StaticChunk[]; byId: ReadonlyMap<string, SpatialNode>; }` — The loaded static DAG: hierarchy plus queryable chunks.
-  `@post` `hash` covers the chunk geometry actually loaded, not the bake file.
-- `SpatialHit` type :43 `= { chunkId: string; nodeId: string; distance: number; point: Vector3; normal: Vector3; }` — A ray hit on a static chunk.
-- `Encoded` type (local) :51 `= { __type: string; data: number[] }`
-- `revive` fn (local) :53 `(value: unknown): unknown`
-- `box` fn (local) :68 `(min: readonly number[], max: readonly number[]): Box3`
-- `loadSpatialDAG` fn :77 `(file: unknown): SpatialDAG | undefined` — Load a serialized DAG from the bake.
+- `StaticChunk` type :25 `= { id: string; nodeId: string; place: string; geometry: BufferGeometry; bvh: MeshBVH; bounds: Box3; }` — One static geometry chunk from the bake and its BVH.
+- `SpatialDAG` type :39 `= { hash: string; nodes: SpatialNode[]; chunks: StaticChunk[]; byId: ReadonlyMap<string, SpatialNode>; }` — The loaded static DAG: hierarchy plus queryable chunks.
+  `@post` `hash` is the raw bake's hash and covers the exact chunk geometry loaded; the AABB collision set is separate.
+- `SpatialHit` type :47 `= { chunkId: string; nodeId: string; distance: number; point: Vector3; normal: Vector3; }` — A ray hit on a static chunk.
+- `Encoded` type (local) :55 `= { __type: string; data: number[] }`
+- `revive` fn (local) :57 `(value: unknown): unknown`
+- `box` fn (local) :72 `(min: readonly number[], max: readonly number[]): Box3`
+- `loadSpatialDAG` fn :81 `(file: unknown): SpatialDAG | undefined` — Load a serialized DAG from the bake.
   `@post` Returns undefined for a malformed file; a rejected file never has partially built BVHs.
   calls: `box`, `revive`
-- `withDagAabbs` fn :123 `(file: unknown, aabbs: readonly { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }[]): unknown` — Replace the serialized chunk geometry with the full static AABB set.
-  `@post` The hash is kept from the bake; the returned file is still static-only.
-- `raycastFirst` fn :158 `(dag: SpatialDAG, from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDist = Infinity): SpatialHit | undefined` — First static triangle hit by a ray.
+- `raycastFirst` fn :127 `(dag: SpatialDAG, from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDist = Infinity): SpatialHit | undefined` — First static triangle hit by a ray.
   `@post` `maxDist` bounds the hit; dynamic objects are never tested.
-- `shapecast` fn :175 `(dag: SpatialDAG, center: Vector3, radius: number, cb?: (chunk: StaticChunk) => boolean): StaticChunk[]` — Chunks whose triangles intersect a sphere; the callback may stop the scan.
+- `shapecast` fn :144 `(dag: SpatialDAG, center: Vector3, radius: number, cb?: (chunk: StaticChunk) => boolean): StaticChunk[]` — Chunks whose triangles intersect a sphere; the callback may stop the scan.
   `@post` The callback sees only static chunk triangles.
-- `closestPointToPoint` fn :197 `(dag: SpatialDAG, point: Vector3): { chunkId: string; point: Vector3; distance: number } | undefined` — Closest static point to `point`, with its chunk.
+- `closestPointToPoint` fn :166 `(dag: SpatialDAG, point: Vector3): { chunkId: string; point: Vector3; distance: number } | undefined` — Closest static point to `point`, with its chunk.
   `@post` The returned point lies on a static triangle; no dynamic object competes.
-- `nodeAt` fn :212 `(dag: SpatialDAG, point: { x: number; y: number; z: number }): SpatialNode | undefined` — Smallest node whose bounds contain the point.
+- `nodeAt` fn :181 `(dag: SpatialDAG, point: { x: number; y: number; z: number }): SpatialNode | undefined` — Smallest node whose bounds contain the point.
   `@post` A point outside every node is undefined.
 
 ### src/shared/spawn-frame.ts (31)
@@ -4555,7 +4554,7 @@ used by: src/util/bake-map-page.ts
 `boundsOverlap` src/shared/nav/grid.ts:669 fn
 `Box` src/server/wander-debug.ts:27 type
 `Box` src/shared/nav/regions.ts:118 type
-`box` src/shared/spatial-dag.ts:68 fn
+`box` src/shared/spatial-dag.ts:72 fn
 `boxFloorTop` src/shared/movements.ts:451 fn
 `BoxIndex` src/shared/nav/grid.ts:74 type
 `BRAIN_KEYS` packages/bot-client/src/team-json.ts:58 const
@@ -4681,7 +4680,7 @@ used by: src/util/bake-map-page.ts
 `closeInfo` src/client/net.ts:119 fn
 `closeLine` src/server/arena-host.ts:78 fn
 `closerFloorHit` src/shared/grenade.ts:403 fn
-`closestPointToPoint` src/shared/spatial-dag.ts:197 fn
+`closestPointToPoint` src/shared/spatial-dag.ts:166 fn
 `collect` src/shared/nav/grid.ts:386 fn
 `collectInfoCandidates` src/shared/info-probe.ts:264 fn
 `collectInstanceSamples` src/client/scene-map.ts:236 fn
@@ -4970,7 +4969,7 @@ used by: src/util/bake-map-page.ts
 `EMPTY_VIEW` src/shared/nav/path.ts:36 const
 `EMPTY` src/server/tick-metrics.ts:51 const
 `emptyAudit` src/shared/audit.ts:41 fn
-`Encoded` src/shared/spatial-dag.ts:51 type
+`Encoded` src/shared/spatial-dag.ts:55 type
 `encodeMoveButtons` src/shared/movements.ts:598 fn
 `enqueueNoclipMove` src/shared/movements.ts:562 fn
 `enqueueOwnedMove` src/shared/movements.ts:696 fn
@@ -5437,11 +5436,11 @@ used by: src/util/bake-map-page.ts
 `LiveBox` src/server/elevators.ts:37 type
 `LiveLink` src/client/net.ts:90 type
 `LiveStatus` src/client/net.ts:30 type
-`loadArena` src/server/world-loader.ts:70 fn
+`loadArena` src/server/world-loader.ts:77 fn
 `loadArenaVisuals` src/client/arena-scene.ts:835 async fn
 `loadBotLabels` src/client/options.ts:237 fn
 `loadBrain` packages/bot-client/src/brain-json.ts:574 fn
-`LoadedArena` src/server/world-loader.ts:53 type
+`LoadedArena` src/server/world-loader.ts:57 type
 `loadFireDebug` src/client/options.ts:141 fn
 `loadGamepadProfile` src/shared/look.ts:280 fn
 `loadInstalledGame` src/server/load-game.ts:31 fn
@@ -5457,7 +5456,7 @@ used by: src/util/bake-map-page.ts
 `loadShowCollision` src/client/options.ts:117 fn
 `loadShowSceneMap` src/client/options.ts:165 fn
 `loadSigner` src/server/auth/tokens.ts:109 async fn
-`loadSpatialDAG` src/shared/spatial-dag.ts:77 fn
+`loadSpatialDAG` src/shared/spatial-dag.ts:81 fn
 `loadTeam` packages/bot-client/src/team-json.ts:91 fn
 `loadTexture` src/util/bake-scene.ts:67 async fn
 `loadVerifier` src/server/auth/tokens.ts:116 async fn
@@ -5631,7 +5630,7 @@ used by: src/util/bake-map-page.ts
 `NOCLIP_RADIUS` src/shared/movements.ts:630 const
 `NOCLIP_STORAGE_KEY` src/client/options.ts:34 const
 `Node` src/shared/bots/goap.ts:36 type
-`nodeAt` src/shared/spatial-dag.ts:212 fn
+`nodeAt` src/shared/spatial-dag.ts:181 fn
 `nodeGameFiles` src/client/game-files-node-stub.ts:24 fn
 `nodeGameFiles` src/server/game-files-node.ts:84 fn
 `nodeHostEnv` src/client/game-files-node-stub.ts:17 fn
@@ -6040,7 +6039,7 @@ used by: src/util/bake-map-page.ts
 `RateWindow` src/client/rates.ts:27 interface
 `rayAabb` src/shared/hitscan.ts:623 fn
 `rayCapsule` src/shared/hitscan.ts:654 fn
-`raycastFirst` src/shared/spatial-dag.ts:158 fn
+`raycastFirst` src/shared/spatial-dag.ts:127 fn
 `rayEnter` src/shared/info-probe.ts:545 fn
 `raySphere` src/shared/hitscan.ts:899 fn
 `reach` src/shared/bots/goals.ts:27 fn
@@ -6134,7 +6133,7 @@ used by: src/util/bake-map-page.ts
 `respawnPawn` src/server/game.ts:1134 fn
 `restoreMaterials` src/client/presentation.ts:91 fn
 `retrieve` src/shared/bots/goals.ts:16 fn
-`revive` src/shared/spatial-dag.ts:53 fn
+`revive` src/shared/spatial-dag.ts:57 fn
 `revive` src/shared/wire.ts:13 fn
 `REVOCATION_RELOAD_MS` src/server/auth/tokens.ts:63 const
 `RevocationList` src/server/auth/tokens.ts:175 type
@@ -6296,7 +6295,7 @@ used by: src/util/bake-map-page.ts
 `shadowSettings` src/shared/shadows.ts:42 fn
 `shaftBlocks` src/shared/nav/grid.ts:123 fn
 `shaftStopArea` src/shared/nav/grid.ts:647 fn
-`shapecast` src/shared/spatial-dag.ts:175 fn
+`shapecast` src/shared/spatial-dag.ts:144 fn
 `SHARED_NETS` src/shared/nav/route.ts:134 const
 `sharedNet` src/shared/nav/route.ts:136 fn
 `shortPadId` src/client/hud.ts:6 fn
@@ -6358,11 +6357,11 @@ used by: src/util/bake-map-page.ts
 `SourceLike` src/client/audio.ts:53 type
 `spacingOk` packages/bot-client/src/tactics.ts:229 fn
 `span` src/shared/nav/funnel.ts:148 fn
-`SpatialDAG` src/shared/spatial-dag.ts:35 type
-`SpatialHit` src/shared/spatial-dag.ts:43 type
-`SpatialNode` src/shared/spatial-dag.ts:12 type
+`SpatialDAG` src/shared/spatial-dag.ts:39 type
+`SpatialHit` src/shared/spatial-dag.ts:47 type
+`SpatialNode` src/shared/spatial-dag.ts:15 type
 `SPAWN_HIT_M` src/client/scene-map.ts:188 const
-`spawnAgent` src/server/world-loader.ts:126 fn
+`spawnAgent` src/server/world-loader.ts:132 fn
 `spawnBlocked` src/shared/health.ts:278 fn
 `SpawnBlockers` src/shared/health.ts:258 type
 `SpawnFrame` src/shared/spawn-frame.ts:10 type
@@ -6393,7 +6392,7 @@ used by: src/util/bake-map-page.ts
 `startSolo` src/client/solo.ts:14 async fn
 `startWanderLoop` src/server/game.ts:979 fn
 `State` src/client/character-fx.ts:42 type
-`StaticChunk` src/shared/spatial-dag.ts:22 type
+`StaticChunk` src/shared/spatial-dag.ts:25 type
 `staticMeshes` src/client/arena-scene.ts:776 fn
 `stats` src/server/tick-metrics.ts:56 fn
 `STATUS_INDENT` packages/bot-client/src/mailbox.ts:30 const
@@ -6625,7 +6624,7 @@ used by: src/util/bake-map-page.ts
 `WANDER_PRIORITY` src/shared/bots/arbiter.ts:46 const
 `WANDER_RETRY_TICKS` src/server/game.ts:209 const
 `WANDER_SAMPLE_TRIES` src/server/game.ts:213 const
-`WanderAgent` src/server/world-loader.ts:18 type
+`WanderAgent` src/server/world-loader.ts:22 type
 `WanderDumpWriter` src/server/wander-debug.ts:95 type
 `wanderFollower` src/server/game.ts:307 fn
 `WanderNav` src/server/game.ts:221 type
@@ -6659,7 +6658,6 @@ used by: src/util/bake-map-page.ts
 `wishPlanar` src/shared/movements.ts:138 fn
 `wishTo` src/shared/nav/follow.ts:170 fn
 `withAuthRequired` src/server/main.ts:169 fn
-`withDagAabbs` src/shared/spatial-dag.ts:123 fn
 `withoutPositionTracks` src/client/pawn-feet.ts:106 fn
 `withoutRootMotionY` src/client/pawn-feet.ts:119 fn
 `WorldAabb` packages/bot-client/src/world.ts:44 type

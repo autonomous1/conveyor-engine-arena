@@ -18,21 +18,30 @@ test("dag_loads_and_has_a_hash", () => {
   assert.equal(loadSpatialDAG({ nope: true }), undefined);
 });
 
-test("dag_rays_and_points_agree_with_the_static_boxes", () => {
+test("exact_dag_rays_and_points_agree_with_the_raw_mesh", () => {
+  const rawDag = loadSpatialDAG(raw);
+  assert.ok(rawDag);
+  const rawChunk = rawDag.chunks[0]!;
+  const positions = rawChunk.geometry.getAttribute("position");
+  const index = rawChunk.geometry.getIndex()!;
+  const v0 = new Vector3().fromBufferAttribute(positions, index.getX(0));
+  const v1 = new Vector3().fromBufferAttribute(positions, index.getX(1));
+  const v2 = new Vector3().fromBufferAttribute(positions, index.getX(2));
+  const centroid = v0.clone().add(v1).add(v2).multiplyScalar(1 / 3);
+  const normal = v1.clone().sub(v0).cross(v2.clone().sub(v0)).normalize();
+  const origin = centroid.clone().addScaledVector(normal, 2);
+
   const loaded = loadArena();
   const dag = loaded.spatialDag;
   assert.ok(dag);
-  const box = loaded.view.aabbs.find((item) => item.maxY !== undefined && item.maxY > 1);
-  assert.ok(box);
-  const origin = new Vector3((box.minX + box.maxX) / 2, (box.minY ?? 0) + 1, (box.minZ + box.maxZ) / 2);
-  const hit = raycastFirst(dag, origin, new Vector3(1, 0, 0), (box.maxX - box.minX) + 2);
+  const hit = raycastFirst(dag, origin, normal.clone().negate(), 4);
   assert.ok(hit);
-  assert.ok(hit.point.x >= box.minX - 0.01 && hit.point.x <= box.maxX + 0.01);
+  assert.ok(hit.point.distanceTo(centroid) < 0.05);
 
   const near = closestPointToPoint(dag, origin);
   assert.ok(near);
-  assert.ok(near.distance < 5);
-  const sphereHits = shapecast(dag, new Vector3(origin.x, origin.y - 1, origin.z), 0.5);
+  assert.ok(near.distance < 2.2);
+  const sphereHits = shapecast(dag, centroid.clone().addScaledVector(normal, 0.25), 0.5);
   assert.ok(sphereHits.length > 0);
 });
 
@@ -80,13 +89,18 @@ test("dag_los_agrees_with_the_flat_boxes_and_keeps_dynamic", () => {
   assert.equal(hasLineOfSight(openFrom, openTo, dynamic), false);
 });;
 
-test("runtime_hash_covers_the_merged_geometry", () => {
+test("exact_dag_is_the_raw_bake", () => {
   const loaded = loadArena();
   assert.ok(loaded.spatialDag);
-  assert.equal(loaded.spatialDag.hash, loaded.view.spatialDagHash);
-  assert.notEqual(loaded.spatialDag.hash, raw.hash);
+  assert.equal(loaded.spatialDag.hash, raw.hash);
+  assert.equal(loaded.view.spatialDagHash, raw.hash);
+  assert.equal((loaded.view.spatialDag as { hash?: string } | undefined)?.hash, raw.hash);
+  const triangles = loaded.spatialDag.chunks.reduce((sum, chunk) => sum + chunk.geometry.index.count / 3, 0);
+  assert.equal(triangles, 7080);
+  assert.equal(loaded.view.aabbs.length, 1654);
   const bot = createBotWorld({ aabbs: [], spatialDag: loaded.view.spatialDag, spatialDagHash: loaded.view.spatialDagHash });
-  assert.equal(bot.spatialDagHash(), loaded.spatialDag.hash);
+  assert.equal(bot.spatialDagHash(), raw.hash);
+  assert.equal(bot.spatialDag()?.hash, raw.hash);
 });
 
 import { createArenaDoors } from "../src/server/doors.ts";
