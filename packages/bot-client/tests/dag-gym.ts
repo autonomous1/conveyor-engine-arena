@@ -15,9 +15,13 @@ import { join } from "node:path";
 import { connectBot, type BotSession } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
 import { createDagRangeSensor, type DagSensorMode, type DagScan } from "../proto/nav/dag-sensor.ts";
-import { createGapPlanner, type GapCommand, type GapPeer } from "../proto/nav/gap.ts";
+import { createGapPlanner, type GapCommand, type GapPeer, type GapWedge } from "../proto/nav/gap.ts";
 import { portalQueue } from "../proto/portal-queue.ts";
 import { doneClaimKey } from "../proto/nav/move.ts";
+import { planPath, planWedge } from "../../../src/shared/nav/path.ts";
+import { createNavCache } from "../../../src/shared/nav/legs.ts";
+import type { Gate } from "../../../src/shared/nav/route.ts";
+import type { ScenePortal } from "../../../src/shared/scene-graph.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
 import { doorLeafBox } from "../../../src/shared/doors.ts";
 
@@ -28,7 +32,9 @@ for (let i = 0; i < argv.length; i += 1) if (argv[i]!.startsWith("--")) args.set
 const ATTACH = args.get("attach") ?? "ws://127.0.0.1:4173";
 const BOTS = Math.max(1, Math.min(8, Number(args.get("bots") ?? 2)));
 const SCENARIO = (args.get("scenario") ?? "hall") as ScenarioName;
-const SENSOR = (args.get("sensor") ?? "full") as DagSensorMode;
+// `--sensor` is the 412 flag; the 414 task's appendix uses `--mode` for the same
+// full/sliding/attention mode (the mode is the sensor mode).
+const SENSOR = (args.get("sensor") ?? args.get("mode") ?? "full") as DagSensorMode;
 const CACHE = (args.get("cache") ?? "per-bot") as "per-bot" | "shared";
 const TIMEOUT_S = Number(args.get("timeout") ?? 20);
 const SEED = Number(args.get("seed") ?? 412);
@@ -195,11 +201,144 @@ function velOf(tracker: Tracker, id: number | undefined): Vel {
   return (id !== undefined && tracker.vel.get(id)) || { x: 0, z: 0 };
 }
 
+// 415: the existing place/portal global route (planPath = planRoute + planLegs +
+// the grid legs) and the shared 402/403 planWedge start-escape. The 412 gym
+// bypassed both (it drove the final goal directly); the 415 gym uses the route's
+// next subgoal and the shared wedge only as the start/wedge escape.
+const NAV_CLEARANCE = 0.06;
+const DEWEDGE_M = 2.0;
+
+function navViewOf(world: BotSession["world"]) {
+  const doors = [];
+  for (const state of world.doors()) {
+    const body = world.doorBody(state.id);
+    if (!body) continue;
+    doors.push({ ...body, open: state.open, locked: state.locked });
+  }
+  return { aabbs: [...world.aabbs], doors, pawnRadius: world.pawnRadius, pawnHeight: world.pawnHeight };
+}
+
+function gateFor(world: BotSession["world"]): (portal: ScenePortal) => Gate {
+  return (portal) => {
+    if (!portal.door) return "open";
+    const state = world.door(portal.door);
+    const body = world.doorBody(portal.door);
+    if (!state || !body) return "unusable";
+    if (state.open) return "open";
+    if (state.locked) return "locked"; // the gym holds no keys
+    return "closed-unlocked";
+  };
+}
+
+/** The shared 402/403 planWedge at the actual pose, plus the 403 0.2 m goal extension. */
+function planEscape(world: BotSession["world"], pose: { x: number; y: number; z: number }, cache: ReturnType<typeof createNavCache>): GapWedge {
+  const graph = world.sceneGraph();
+  if (!graph) return { ok: false, reason: "no-graph", maxM: DEWEDGE_M };
+  const view = navViewOf(world);
+  const wedge = planWedge(graph, pose, gateFor(world), {
+    view,
+    cabs: world.cabs(),
+    regions: world.regions(),
+    cache,
+    clearance: NAV_CLEARANCE,
+    maxM: DEWEDGE_M,
+  });
+  if (!wedge.ok) return { ok: false, reason: wedge.reason, maxM: DEWEDGE_M };
+  const points = wedge.points;
+  const clear = points[points.length - 1]!;
+  const prev = points[points.length - 2] ?? pose;
+  let target = { x: clear[0], z: clear[2] };
+  const dx = clear[0] - prev[0];
+  const dz = clear[2] - prev[2];
+  const len = Math.hypot(dx, dz);
+  if (len > 1e-6) {
+    const ext = { x: clear[0] + (dx / len) * 0.2, z: clear[2] + (dz / len) * 0.2 };
+    let blocked = world.placeOf({ x: ext.x, y: pose.y, z: ext.z })?.id !== wedge.placeId;
+    if (!blocked) {
+      for (const box of world.aabbs) {
+        if (capsuleOverlapsAabb(ext.x, pose.y, ext.z, world.pawnRadius + NAV_CLEARANCE, world.pawnHeight, box)) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) {
+      for (const state of world.doors()) {
+        if (state.open) continue;
+        const body = world.doorBody(state.id);
+        if (body && capsuleOverlapsAabb(ext.x, pose.y, ext.z, world.pawnRadius + NAV_CLEARANCE, world.pawnHeight, doorLeafBox(body))) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) target = ext;
+  }
+  return { ok: true, points, clear: { x: clear[0], z: clear[2] }, target, placeId: wedge.placeId, maxM: DEWEDGE_M };
+}
+
+type RouteState = {
+  points: Array<[number, number, number]>;
+  subgoal: { x: number; z: number };
+  remainingM: number;
+  key: string;
+  ok: boolean;
+  reason: string;
+  direct: { x: number; z: number };
+  plannedAt: number;
+  cache: ReturnType<typeof createNavCache>;
+};
+
+function planRouteFor(
+  world: BotSession["world"],
+  pose: { x: number; y: number; z: number },
+  goal: { x: number; z: number },
+  key: string,
+  cache: ReturnType<typeof createNavCache>,
+): RouteState {
+  const direct = { x: goal.x, z: goal.z };
+  const graph = world.sceneGraph();
+  const remainingDirect = Math.hypot(goal.x - pose.x, goal.z - pose.z);
+  if (!graph) {
+    return { points: [], subgoal: direct, remainingM: remainingDirect, key, ok: false, reason: "no-graph", direct, plannedAt: Date.now(), cache };
+  }
+  const plan = planPath(graph, pose, { x: goal.x, y: pose.y, z: goal.z }, gateFor(world), {
+    view: navViewOf(world),
+    cabs: world.cabs(),
+    regions: world.regions(),
+    cache,
+    clearance: NAV_CLEARANCE,
+  });
+  if (!plan.ok) {
+    return { points: [], subgoal: direct, remainingM: remainingDirect, key, ok: false, reason: plan.reason, direct, plannedAt: Date.now(), cache };
+  }
+  const points = plan.points as Array<[number, number, number]>;
+  // The local subgoal is the first route point >= 0.8 m ahead (the look-ahead);
+  // the final goal is the last point. The remaining is the path length from the
+  // pose through the subgoal and the rest (the stuck/local-minima progress).
+  let index = points.length - 1;
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    if (Math.hypot(points[i]![0] - pose.x, points[i]![2] - pose.z) >= 0.8) {
+      index = i;
+      break;
+    }
+  }
+  const subgoal = { x: points[index]![0], z: points[index]![2] };
+  let remainingM = Math.hypot(subgoal.x - pose.x, subgoal.z - pose.z);
+  for (let i = index + 1; i < points.length; i += 1) {
+    remainingM += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![2] - points[i - 1]![2]);
+  }
+  return { points, subgoal, remainingM, key, ok: true, reason: "ok", direct, plannedAt: Date.now(), cache };
+}
+
 const sessions: BotSession[] = [];
 const traces: BotTrace[] = [];
 let aborted = false;
 let abortReason = "";
 const teams: Record<"a" | "b", number[]> = { a: [], b: [] };
+// 414: the exact-DAG identity in every summary (the 412 logged it only in the
+// GYM dag line): hash, triangles, nodes, chunks, and the AABB collision count.
+let dagIdentity = { hash: "?", tris: 0, nodes: 0, chunks: 0, aabbs: 0 };
 const doorOfSeat = new Map<
   number,
   {
@@ -212,7 +351,10 @@ const doorOfSeat = new Map<
     team: "a" | "b";
   }
 >();
-const doorState = new Map<number, { requestS: number | null; grantS: number | null; openS: number | null; crossS: number | null; doneS: number | null; pressAt: number }>();
+const doorState = new Map<
+  number,
+  { requestS: number | null; grantS: number | null; alignS: number | null; openS: number | null; crossS: number | null; doneS: number | null; pressAt: number }
+>();
 
 record(
   `GYM start label=${LABEL} scenario=${SCENARIO} mode=${SENSOR} cache=${CACHE} bots=${BOTS} timeout=${TIMEOUT_S}s seed=${SEED} attach=${ATTACH}`,
@@ -330,7 +472,7 @@ try {
       const placeB = portal?.b ?? "outside";
       doorOfSeat.set(i, { id: doorId, atA, atB, placeA, placeB, hinge: { x: body.position[0], z: body.position[2] }, team });
       trace.doorTag = doorId;
-      doorState.set(i, { requestS: null, grantS: null, openS: null, crossS: null, doneS: null, pressAt: 0 });
+      doorState.set(i, { requestS: null, grantS: null, alignS: null, openS: null, crossS: null, doneS: null, pressAt: 0 });
     }
     record(
       `GYM seat=${i} self=${me.id} team=${team} slot=${slot} start=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${(me.yaw * 180 / Math.PI).toFixed(0)} goal=${goal.x},${goal.z} place=${world.placeOf(me)?.id ?? "?"}`,
@@ -361,8 +503,9 @@ try {
   const dag = sessions[0]!.world.spatialDag();
   const hash = sessions[0]!.world.spatialDagHash() ?? "?";
   const tris = dag ? dag.chunks.reduce((n, c) => n + (c.geometry.getIndex()?.count ?? 0) / 3, 0) : 0;
+  dagIdentity = { hash, tris, nodes: dag?.nodes.length ?? 0, chunks: dag?.chunks.length ?? 0, aabbs: sessions[0]!.world.aabbs.length };
   record(
-    `GYM dag hash=${hash} tris=${tris} nodes=${dag?.nodes.length ?? 0} aabbs=${sessions[0]!.world.aabbs.length} pawnRadius=${sessions[0]!.world.pawnRadius} pawnHeight=${sessions[0]!.world.pawnHeight}`,
+    `GYM dag hash=${hash} tris=${tris} nodes=${dag?.nodes.length ?? 0} aabbs=${sessions[0]!.world.aabbs.length} chunks=${dag?.chunks.length ?? 0} pawnRadius=${sessions[0]!.world.pawnRadius} pawnHeight=${sessions[0]!.world.pawnHeight}`,
   );
 
   const sensors = sessions.map((session) =>
@@ -390,7 +533,9 @@ try {
     }),
   );
   const radius = sessions[0]!.world.pawnRadius;
-  const planners = sessions.map(() =>
+  const routeCaches = sessions.map(() => createNavCache());
+  let routes: Array<RouteState | undefined> = sessions.map(() => undefined);
+  const planners = sessions.map((session, index) =>
     createGapPlanner({
       radius,
       minGapM: radius * 2 + 0.05,
@@ -399,6 +544,16 @@ try {
       brakeMarginM: 0.1,
       peerM: 3,
       timeHorizonS: 2,
+      escape: (pose) => {
+        const wedge = planEscape(session.world, pose, routeCaches[index]!);
+        record(
+          `WEDGE t=${t().toFixed(2)}s seat=${index + 1} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} ok=${wedge.ok ? 1 : 0} reason=${wedge.reason ?? "ok"}` +
+            (wedge.ok
+              ? ` points=${wedge.points?.length ?? 0} clear=${wedge.clear!.x.toFixed(2)},${wedge.clear!.z.toFixed(2)} to=${wedge.target!.x.toFixed(2)},${wedge.target!.z.toFixed(2)} place=${wedge.placeId ?? "-"} maxM=${wedge.maxM?.toFixed(2) ?? "-"}`
+              : ` maxM=${wedge.maxM?.toFixed(2) ?? "-"}`),
+        );
+        return wedge;
+      },
     }),
   );
   const tracker: Tracker = { samples: new Map(), vel: new Map() };
@@ -464,6 +619,16 @@ try {
         };
         const alignDist = Math.hypot(me.x - align.x, me.z - align.z);
         const ds = doorState.get(i + 1)!;
+        // 415: the aperture subgoal applies whenever the bot is on the near side
+        // and not yet at the aperture, regardless of the token or the leaf state
+        // (the 412 adapter aligned only while the leaf was shut after a grant;
+        // the approach to the request radius never got there). The 405 gate/token
+        // still owns the crossing; the align is only the local subgoal.
+        if (!outsideNow && alignDist > 0.45) alignGoal = align;
+        if (ds.alignS === null && !outsideNow && alignDist <= 0.9) {
+          ds.alignS = t();
+          record(`CROSS seat=${i + 1} door=${door.id} phase=align rank=${Math.max(0, teams[door.team].indexOf(me.id))} dAlign=${alignDist.toFixed(2)} src=gym412`);
+        }
         const latch = doorLatched[i]!;
         const teamIds = teams[door.team];
         const rank = Math.max(0, teamIds.indexOf(me.id));
@@ -491,7 +656,6 @@ try {
               }
               tr.tokenHeld = true;
               if (!doorOpenNow) {
-                alignGoal = align;
                 if (alignDist <= 0.45) {
                   // Stop on the aperture align point and press until the host opens
                   // the leaf; the use volume is the opening, not "within 2 m of the
@@ -555,10 +719,30 @@ try {
         continue;
       }
 
+      // --- 415: the existing place/portal global route supplies the local subgoal ---
+      // (planPath = planRoute + planLegs + the grid legs; the 412 gym drove the
+      // final goal directly and was blocked by the north-hall wall). Re-plan at
+      // the door/place change or every second.
+      const routeKey = `${tr.goal.x},${tr.goal.z}|${door ? `${door.id}:${world.door(door.id)?.open ? 1 : 0}` : "-"}|${world.placeOf(me)?.id ?? "-"}`;
+      let route = routes[i];
+      const routeChanged = !route || route.key !== routeKey;
+      if (routeChanged || Date.now() - route.plannedAt > 1000) {
+        route = planRouteFor(world, me, tr.goal, routeKey, routeCaches[i]!);
+        routes[i] = route;
+        if (routeChanged) {
+          bestProgress[i] = route.remainingM;
+          progressAt[i] = t();
+        }
+        record(
+          `ROUTE t=${t().toFixed(2)}s seat=${tr.seat} direct=${tr.goal.x.toFixed(2)},${tr.goal.z.toFixed(2)} ok=${route.ok ? 1 : 0} reason=${route.reason} subgoal=${route.subgoal.x.toFixed(2)},${route.subgoal.z.toFixed(2)} points=${route.points.length} remaining=${route.remainingM.toFixed(2)} place=${world.placeOf(me)?.id ?? "-"}${door ? ` doorOpen=${world.door(door.id)?.open ? 1 : 0}` : ""}`,
+        );
+      }
       // --- sensor + gap planner ---
-      // While the door token is held and the leaf is shut, the subgoal is the
-      // aperture align point (not the far goal); the door opens before the cross.
-      const planGoal = alignGoal ?? tr.goal;
+      // The 405 aperture subgoal (when the token is held, the bot is on the near
+      // side and not yet at the aperture) overrides the route; otherwise the
+      // route's next subgoal (or the final goal when the route failed).
+      const routeGoal = route?.ok ? route.subgoal : tr.goal;
+      const planGoal = alignGoal ?? routeGoal;
       const scan: DagScan = sensors[i]!.scan(me, planGoal, {
         speedMps,
         plannedHeading: lastCmd[i]?.targetHeading,
@@ -663,7 +847,10 @@ try {
       const travelled = Math.hypot(me.x - lastPos[i]!.x, me.z - lastPos[i]!.z);
       tr.travelM += travelled;
       lastPos[i] = { x: me.x, z: me.z };
-      const progress = dist;
+      // 415: the stuck/local-minima progress is the route remaining (the route
+      // detour around the wall is progress, not a stall); the final dist is the
+      // arrival/goal.
+      const progress = routes[i]?.ok ? routes[i]!.remainingM : dist;
       if (progress < bestProgress[i]! - 0.05) {
         bestProgress[i] = progress;
         progressAt[i] = t();
@@ -791,6 +978,7 @@ const summary = {
   timeoutS: TIMEOUT_S,
   seed: SEED,
   tree: process.env.BOT_CLIENT_TREE ?? "src",
+  dag: dagIdentity,
   aborted,
   abortReason,
   elapsedS: t(),
@@ -833,7 +1021,7 @@ const summary = {
   traces,
 };
 record(
-  `GYM summary scenario=${SCENARIO} mode=${SENSOR} cache=${CACHE} bots=${BOTS} reached=${totals.reached}/${traces.length} wallEpisodes=${totals.wallEpisodes} peerEpisodes=${totals.peerEpisodes} collisions/100m=${summary.collisionsPer100m ?? "inf"} stuckEpisodes=${totals.stuckEpisodes} minima=${totals.localMinima} planFailures=${summary.planFailures} rays/tick=${summary.raysPerTick} scanAvg=${summary.scanAvgMs}ms falseFree=${totals.falseFreeBins} cacheHit=${summary.cacheHitRate} doorCrossed=${doorCrossed} doorThroughput=${summary.doorThroughput ?? "-"} aborted=${aborted ? 1 : 0}`,
+  `GYM summary scenario=${SCENARIO} mode=${SENSOR} cache=${CACHE} bots=${BOTS} dag=${dagIdentity.hash} tris=${dagIdentity.tris} reached=${totals.reached}/${traces.length} wallEpisodes=${totals.wallEpisodes} peerEpisodes=${totals.peerEpisodes} collisions/100m=${summary.collisionsPer100m ?? "inf"} stuckEpisodes=${totals.stuckEpisodes} minima=${totals.localMinima} planFailures=${summary.planFailures} rays/tick=${summary.raysPerTick} scanAvg=${summary.scanAvgMs}ms falseFree=${totals.falseFreeBins} cacheHit=${summary.cacheHitRate} doorCrossed=${doorCrossed} doorThroughput=${summary.doorThroughput ?? "-"} aborted=${aborted ? 1 : 0}`,
 );
 record(`GYM log=${LOG} json=${JSON_OUT}${OUT ? ` out=${OUT}` : ""}`);
 writeFileSync(LOG, lines.join("\n") + "\n");

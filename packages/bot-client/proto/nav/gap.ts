@@ -26,7 +26,23 @@ export type GapCommand = {
   terminalScale?: number;
   brakeDistanceM?: number;
   orca?: GapOrcaStats;
+  /** 415: the 402/403 planWedge start-escape that produced this command. */
+  wedge?: GapWedge;
 };
+/** 415: the shared 402/403 `planWedge` result the gym supplies (the gap planner
+ * does not re-derive the wedge; the gym calls the shared helper on the actual
+ * host pose). `target` is the clear start (extended 0.2 m per the 403 caller
+ * when the extension is clear); `points` is the shared plan's polyline. */
+export type GapWedge = {
+  ok: boolean;
+  reason?: string;
+  points?: ReadonlyArray<readonly [number, number, number]>;
+  clear?: { x: number; z: number };
+  target?: { x: number; z: number };
+  placeId?: string;
+  maxM?: number;
+};
+export type GapEscape = (pose: Pose) => GapWedge | undefined;
 export type GapPlannerOptions = {
   commitTicks?: number;
   narrowM?: number;
@@ -48,6 +64,9 @@ export type GapPlannerOptions = {
   finalSpeedCap?: number;
   /** The ORCA combined-radius margin over the physical pawn radius. */
   orcaMarginM?: number;
+  /** 415: the shared 402/403 planWedge escape (the gym's `planWedge` call at
+   * the actual host pose; maxM = the 402/403 movement.dewedgeM 2.0). */
+  escape?: GapEscape;
 };
 export type GapPeer = { x: number; z: number; id?: number; vx?: number; vz?: number; radius?: number };
 export type GapGoal = { x: number; z: number };
@@ -300,6 +319,49 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
       } else {
         terminal = near;
       }
+      // 415: the shared 402/403 planWedge start-escape (the gym supplies the
+      // shared helper; the gap planner does not re-derive a wedge). The escape
+      // command is a slow body-radius move to the clear start; the next scan
+      // re-plans the route/subgoal.
+      const wedgeCommand = (escape: GapWedge): GapCommand => {
+        const target = escape.target!;
+        const targetHeading = Math.atan2(target.x - pose.x, target.z - pose.z);
+        const speedScale = 0.25;
+        const preferred = vec(Math.sin(targetHeading) * maxSpeedMps * speedScale, Math.cos(targetHeading) * maxSpeedMps * speedScale);
+        const escapeOrca = computeOrca(
+          pose,
+          vec(planOpts.selfVx ?? 0, planOpts.selfVz ?? 0),
+          peers,
+          preferred,
+          orcaRadius,
+          maxSpeedMps * Math.max(speedScale, creep),
+          peerM,
+          timeHorizonS,
+          MOVE_DT,
+        );
+        const speed = Math.hypot(escapeOrca.velocity.x, escapeOrca.velocity.z);
+        return {
+          status: "go",
+          speedScale,
+          moveX: escapeOrca.velocity.x / maxSpeedMps,
+          moveZ: escapeOrca.velocity.z / maxSpeedMps,
+          yaw: speed > 0.05 ? Math.atan2(escapeOrca.velocity.x, escapeOrca.velocity.z) : targetHeading,
+          reason: `wedge ok to=${target.x.toFixed(2)},${target.z.toFixed(2)} place=${escape.placeId ?? "-"} maxM=${escape.maxM?.toFixed(2) ?? "-"}`,
+          targetHeading,
+          terminalScale: terminal,
+          brakeDistanceM,
+          orca: {
+            constraints: escapeOrca.constraints,
+            contacts: escapeOrca.contacts,
+            adjusted: Math.hypot(escapeOrca.velocity.x - preferred.x, escapeOrca.velocity.z - preferred.z) > 0.05,
+          },
+          wedge: escape,
+        };
+      };
+      const tryEscape = (): GapCommand | undefined => {
+        const escape = opts.escape?.(pose);
+        return escape?.ok && escape.target ? wedgeCommand(escape) : undefined;
+      };
       const gaps = scan.free.filter((g) => g.widthM >= minGapM);
       let chosen: { gap?: DagGap; target: number; targetRel: number; width: number } | undefined;
       let finalApproach = false;
@@ -311,6 +373,8 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
           finalApproach = true;
           lastTarget = yawToGoal;
         } else {
+          const escaped = tryEscape();
+          if (escaped) return escaped;
           const widest = scan.free.reduce((m, g) => Math.max(m, g.widthM), 0);
           return {
             status: "no-gap",
@@ -396,6 +460,8 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
       const velocityHeading = speed > 0.05 ? Math.atan2(orca.velocity.x, orca.velocity.z) : chosen.target;
       const blockedByPeers = speed < creep * maxSpeedMps * 0.5 && orca.constraints > 0;
       if (blockedByPeers) {
+        const escaped = tryEscape();
+        if (escaped) return escaped;
         return {
           status: "blocked",
           gap: chosen.gap,
