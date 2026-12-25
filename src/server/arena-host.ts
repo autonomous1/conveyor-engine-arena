@@ -534,7 +534,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     botSense.update(bodies);
     botBrain?.update();
     botLabels.update();
-  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry, seed);
+  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry, seed, (id) => blockedByFor(loaded.world, loaded.view, id));
   const propClips = startPropAnimation(loaded.view.props);
   const arenaJson = JSON.stringify({ ...loaded.view, propClips });
 

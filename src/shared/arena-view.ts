@@ -334,6 +334,15 @@ export type BlockedBy = {
 };
 
 /**
+ * The live per-tick blocker carried by the host's snapshot envelope (the 435).
+ * The welcome's connect-time `blockedBy` (the 431) stays separate; this field
+ * is the owned pawn's live blocker in that tick and is absent when free.
+ */
+export type SnapshotBlockedBy = {
+  blockedBy?: BlockedBy;
+};
+
+/**
  * One animated sprite sheet: frames left to right, rows top to bottom.
  */
 export type ArenaExplosionSheet = {

@@ -8,10 +8,11 @@
 // Invariants: One branch per agent per tick — a rider, a timed-out pawn, a dead
 //   pawn, an owned pawn, an unowned bot are mutually exclusive.
 import type { AuthoritativeWorld } from "conveyor-engine-world";
+import type { SnapshotEnvelope } from "conveyor-engine-replication";
 import { Vector3 } from "three";
 import type { EngineWsServer } from "conveyor-engine-transport-ws";
 import type { Audit } from "../shared/audit.js";
-import type { ArenaView, BlockedBy } from "../shared/arena-view.js";
+import type { ArenaView, BlockedBy, SnapshotBlockedBy } from "../shared/arena-view.js";
 import { propClipName, type Prop } from "../shared/arena-view.js";
 import { doorLeafBox } from "../shared/doors.js";
 import { pawnHitsBox, pickRespawnSpawn, type BlockPawn, type PawnHealth, type SpawnPick } from "../shared/health.js";
@@ -192,6 +193,31 @@ export function blockedByFor(world: AuthoritativeWorld, view: ArenaView, id: num
     return { ...blocker, kind: "door", ...(door !== undefined ? { source: door } : {}) };
   }
   return { ...blocker, kind: "aabb" };
+}
+
+/**
+ * One unowned wander or hostile step. `agent.heading` is the wished heading
+ * and may jump. The body turns toward it by at most one `PAWN_YAW_STEP`.
+ * The velocity wish uses that capped yaw, then eases. The clip follows planar
+ * speed and carries no position. Player input does not call this.
+ */
+/**
+ * Attach the live per-tick blocker of the owned pawn to a snapshot envelope.
+ * The welcome's connect-time `blockedBy` (the 431) stays separate; this is the
+ * host's live query in the per-tick snapshot (the 435). No blocker leaves the
+ * field absent so the bot (the 436) can clear its live blocker.
+ * @invariant The world/1,654 AABBs/collision are unchanged; the live field
+ *            names the 431's `blockedByFor` result. (test:
+ *            live_blockedby_names_the_elevator_in_the_snapshot)
+ */
+export function liveBlockedBy(
+  envelope: SnapshotEnvelope & SnapshotBlockedBy,
+  owned: number | undefined,
+  blockedBy: (id: number) => BlockedBy | undefined,
+): void {
+  if (owned === undefined) return;
+  const blocker = blockedBy(owned);
+  if (blocker) envelope.blockedBy = blocker;
 }
 
 /**
@@ -1032,6 +1058,8 @@ export function startWanderLoop(
   telemetry?: MatchTelemetry,
   /** The wander rng seed (the GA's per-match seed); the live host's fixed constant by default. */
   wanderSeed = 20_260_917,
+  /** The live per-tick blocker lookup (the 431's `blockedByFor`); the 435 snapshot field. */
+  blockedBy?: (id: number) => BlockedBy | undefined,
 ): () => void {
   const rng = splitMix(wanderSeed);
   const navCache = createNavCache();
@@ -1139,6 +1167,7 @@ export function startWanderLoop(
     for (const clientId of server.connected) {
       const env = envelopes.get(clientId);
       if (!env) continue;
+      if (blockedBy) liveBlockedBy(env, server.gateway.get(clientId)?.ownedEntity, blockedBy);
       dispatchHostFrame(snaps, { type: "snap", clientId, envelope: env }, { to: `client:${clientId}`, kind: "snap" });
       snapped.push(clientId);
     }
