@@ -637,7 +637,12 @@ try {
   let lastPeerLog = 0;
   // 417: per-seat DOOR timer (the 416's one shared timer suppressed seat 2).
   const lastDoorLog = traces.map(() => 0);
-  const doorLatched = traces.map(() => ({ requested: false, granted: false, released: false, pressed: false }));
+  // 426: latch the crossing's far place (the start side's opposite) at the bot's
+  // start/near side. The per-tick `farPlace` flips with the current side
+  // (`outsideNow`), so `hereNow === farPlace` was impossible and the 412
+  // `CROSS cross`/`doneClaim` never fired; the latched far is the place the bot
+  // crosses to, so the cross/doneClaim/clear can record.
+  const doorLatched = traces.map(() => ({ requested: false, granted: false, released: false, pressed: false, farPlace: "" }));
 
   const endAt = Date.now() + TIMEOUT_S * 1000;
   while (Date.now() < endAt && !aborted) {
@@ -723,6 +728,8 @@ try {
         };
         const ds = doorState.get(i + 1)!;
         const latch = doorLatched[i]!;
+        // 426: the crossing's far place, fixed at the bot's start/near side.
+        if (latch.farPlace === "") latch.farPlace = farPlace;
         const teamIds = teams[door.team];
         const rank = Math.max(0, teamIds.indexOf(me.id));
         const prevKey = rank > 0 ? doneClaimKey(door.team, door.id, rank - 1) : undefined;
@@ -806,20 +813,21 @@ try {
             }
           }
         }
-        // Cross at the far side; done claim at the place change (the 405 rule), then clear.
-        if (ds.crossS === null && hereNow === farPlace) {
+        // Cross at the crossing's far side (the latched far); done claim at the
+        // place change (the 405 rule), then clear.
+        if (ds.crossS === null && hereNow === latch.farPlace) {
           ds.crossS = t();
           tr.doorCrossS = ds.crossS;
-          record(`CROSS seat=${i + 1} door=${door.id} phase=cross rank=${rank} at=${me.x.toFixed(2)},${me.z.toFixed(2)} place=${farPlace} src=gym412`);
+          record(`CROSS seat=${i + 1} door=${door.id} phase=cross rank=${rank} at=${me.x.toFixed(2)},${me.z.toFixed(2)} place=${latch.farPlace} src=gym412`);
         }
-        if (!tr.doneClaimed && hereNow === farPlace) {
+        if (!tr.doneClaimed && hereNow === latch.farPlace) {
           const key = doneClaimKey(door.team, door.id, rank);
           session.claims.acquire(key, 60_000);
           tr.doneClaimed = true;
           ds.doneS = t();
-          record(`CROSS seat=${i + 1} door=${door.id} phase=doneClaim rank=${rank} key=${key} place=${farPlace} at=${me.x.toFixed(2)},${me.z.toFixed(2)} src=gym412`);
+          record(`CROSS seat=${i + 1} door=${door.id} phase=doneClaim rank=${rank} key=${key} place=${latch.farPlace} at=${me.x.toFixed(2)},${me.z.toFixed(2)} src=gym412`);
         }
-        if (!latch.released && ((hereNow === farPlace && dFar > 2.5) || tr.reached)) {
+        if (!latch.released && ((hereNow === latch.farPlace && dFar > 2.5) || tr.reached)) {
           portalQueue.release(door.id, me.id);
           latch.released = true;
           tr.tokenHeld = false;
