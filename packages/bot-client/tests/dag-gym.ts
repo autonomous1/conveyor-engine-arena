@@ -35,6 +35,14 @@ const SCENARIO = (args.get("scenario") ?? "hall") as ScenarioName;
 // `--sensor` is the 412 flag; the 414 task's appendix uses `--mode` for the same
 // full/sliding/attention mode (the mode is the sensor mode).
 const SENSOR = (args.get("sensor") ?? args.get("mode") ?? "full") as DagSensorMode;
+// 419: the 415 look-ahead is rejected (the 417 reverse: 1/2, 34 wall, the seat 1
+// west wall loop). The default is the 416 forward first point >= 0.8 m with the
+// 416 clear arrival target; `--lookahead 415` remains for the rejected baseline.
+const LOOKAHEAD = (args.get("lookahead") ?? "416") as "415" | "416";
+// 419: the 2-bot reverse ordering option. `seat2-first` holds the seat 1 at the
+// route subgoal until the seat 2 has reached (the 416's seat 1 4.14 clear arrival
+// blocked the seat 2; the 415's seat 2 passed first). `off` is the 416 baseline.
+const ORDER = (args.get("order") ?? "seat2-first") as "seat2-first" | "off";
 const CACHE = (args.get("cache") ?? "per-bot") as "per-bot" | "shared";
 const TIMEOUT_S = Number(args.get("timeout") ?? 20);
 const SEED = Number(args.get("seed") ?? 412);
@@ -298,6 +306,7 @@ function planRouteFor(
   goal: { x: number; z: number },
   key: string,
   cache: ReturnType<typeof createNavCache>,
+  lookahead: "415" | "416" = "415",
 ): RouteState {
   const direct = { x: goal.x, z: goal.z };
   const graph = world.sceneGraph();
@@ -316,15 +325,24 @@ function planRouteFor(
     return { points: [], subgoal: direct, final: direct, remainingM: remainingDirect, key, ok: false, reason: plan.reason, direct, plannedAt: Date.now(), cache };
   }
   const points = plan.points as Array<[number, number, number]>;
-  // 416: the local subgoal is the first route point >= 0.8 m ahead from the
-  // pose (the 415's backwards loop always picked the last point, so the look-
-  // ahead collapsed to the goal); the final is the plan's last (clear) point.
-  // The remaining is the path length from the pose through the subgoal/rest.
+  // 417: the look-ahead is selectable. `415` = the backwards loop (the last
+  // point >= 0.8 m; the 415 ordering); `416` = the forward first point >= 0.8 m
+  // (the 416 ordering). The final is the plan's last (clear) point in both; the
+  // remaining is the path length from the pose through the subgoal/rest.
   let index = points.length - 1;
-  for (let i = 1; i < points.length; i += 1) {
-    if (Math.hypot(points[i]![0] - pose.x, points[i]![2] - pose.z) >= 0.8) {
-      index = i;
-      break;
+  if (lookahead === "416") {
+    for (let i = 1; i < points.length; i += 1) {
+      if (Math.hypot(points[i]![0] - pose.x, points[i]![2] - pose.z) >= 0.8) {
+        index = i;
+        break;
+      }
+    }
+  } else {
+    for (let i = points.length - 1; i >= 0; i -= 1) {
+      if (Math.hypot(points[i]![0] - pose.x, points[i]![2] - pose.z) >= 0.8) {
+        index = i;
+        break;
+      }
     }
   }
   const subgoal = { x: points[index]![0], z: points[index]![2] };
@@ -390,11 +408,11 @@ const doorOfSeat = new Map<
 >();
 const doorState = new Map<
   number,
-  { requestS: number | null; grantS: number | null; alignS: number | null; openS: number | null; crossS: number | null; doneS: number | null; pressAt: number }
+  { requestS: number | null; grantS: number | null; slotS: number | null; alignS: number | null; openS: number | null; crossS: number | null; doneS: number | null; pressAt: number }
 >();
 
 record(
-  `GYM start label=${LABEL} scenario=${SCENARIO} mode=${SENSOR} cache=${CACHE} bots=${BOTS} timeout=${TIMEOUT_S}s seed=${SEED} attach=${ATTACH}`,
+  `GYM start label=${LABEL} scenario=${SCENARIO} mode=${SENSOR} cache=${CACHE} bots=${BOTS} timeout=${TIMEOUT_S}s seed=${SEED} lookahead=${LOOKAHEAD} order=${ORDER} attach=${ATTACH}`,
 );
 
 try {
@@ -509,7 +527,7 @@ try {
       const placeB = portal?.b ?? "outside";
       doorOfSeat.set(i, { id: doorId, atA, atB, placeA, placeB, hinge: { x: body.position[0], z: body.position[2] }, team });
       trace.doorTag = doorId;
-      doorState.set(i, { requestS: null, grantS: null, alignS: null, openS: null, crossS: null, doneS: null, pressAt: 0 });
+      doorState.set(i, { requestS: null, grantS: null, slotS: null, alignS: null, openS: null, crossS: null, doneS: null, pressAt: 0 });
     }
     record(
       `GYM seat=${i} self=${me.id} team=${team} slot=${slot} start=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${(me.yaw * 180 / Math.PI).toFixed(0)} goal=${goal.x},${goal.z} place=${world.placeOf(me)?.id ?? "?"}`,
@@ -583,6 +601,10 @@ try {
       timeHorizonS: 2,
       escape: (pose) => {
         const wedge = planEscape(session.world, pose, routeCaches[index]!);
+        // 417: the normal clear start (`already-clear`) is not a wedge and no
+        // longer logs; the 415/416's every-no-gap WEDGE already-clear noise is
+        // suppressed (telemetry-only; the command/plan is unchanged).
+        if (!wedge.ok && wedge.reason === "already-clear") return wedge;
         record(
           `WEDGE t=${t().toFixed(2)}s seat=${index + 1} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} ok=${wedge.ok ? 1 : 0} reason=${wedge.reason ?? "ok"}` +
             (wedge.ok
@@ -604,7 +626,8 @@ try {
   let lastCmd: Array<GapCommand | undefined> = traces.map(() => undefined);
   let tick = 0;
   let lastPeerLog = 0;
-  let lastDoorLog = 0;
+  // 417: per-seat DOOR timer (the 416's one shared timer suppressed seat 2).
+  const lastDoorLog = traces.map(() => 0);
   const doorLatched = traces.map(() => ({ requested: false, granted: false, released: false, pressed: false }));
 
   const endAt = Date.now() + TIMEOUT_S * 1000;
@@ -631,6 +654,7 @@ try {
       let tokenWait = false;
       let doorOpenNow = true;
       let alignGoal: { x: number; z: number } | undefined;
+      let slotGoal: { x: number; z: number } | undefined;
       const door = doorOfSeat.get(i + 1);
       if (door) {
         const st = world.door(door.id);
@@ -646,59 +670,98 @@ try {
         const dNear = Math.hypot(me.x - near.x, me.z - near.z);
         const dFar = Math.hypot(me.x - far.x, me.z - far.z);
         const dHinge = Math.hypot(me.x - door.hinge.x, me.z - door.hinge.z);
-        // The 405 align target: 1.2 m from the near portal point toward the leaf,
-        // i.e. inside the door's use volume / the aperture centre. The production
-        // crossPortal macro aligns to the aperture before pressing; a press from
-        // beside the leaf (the wall) never picks the door.
+        // 417: the production 405 align (navigate.ts `signed`/`at`/the stand-free
+        // loop at -0.5..-1.5 m from the near leaf; the 415/416's near+1.2 was a
+        // gym approximation) and the production `slotAt` (the back 1.2+2.0*index,
+        // the keep-right 0.5 of the approach direction).
         const nlen = Math.hypot(far.x - near.x, far.z - near.z) || 1;
-        const align = {
-          x: near.x + ((far.x - near.x) / nlen) * 1.2,
-          z: near.z + ((far.z - near.z) / nlen) * 1.2,
+        const u = { x: (far.x - near.x) / nlen, z: (far.z - near.z) / nlen };
+        const signed = (x: number, z: number): number => (x - door.hinge.x) * u.x + (z - door.hinge.z) * u.z;
+        const sA = signed(near.x, near.z);
+        const at = (s: number) => ({ x: near.x + u.x * (s - sA), y: me.y, z: near.z + u.z * (s - sA) });
+        const standFree = (p: { x: number; y: number; z: number }): boolean => {
+          if (world.placeOf(p)?.id !== hereNow) return false;
+          for (const box of world.aabbs) {
+            if (capsuleOverlapsAabb(p.x, p.y, p.z, world.pawnRadius + NAV_CLEARANCE, world.pawnHeight, box)) return false;
+          }
+          for (const state of world.doors()) {
+            if (state.open) continue;
+            const body = world.doorBody(state.id);
+            if (body && capsuleOverlapsAabb(p.x, p.y, p.z, world.pawnRadius + NAV_CLEARANCE, world.pawnHeight, doorLeafBox(body))) return false;
+          }
+          return true;
         };
+        const align = (() => {
+          for (let s = -0.5; s >= -1.5; s -= 0.1) {
+            const p = at(s);
+            if (standFree(p)) return p;
+          }
+          return at(-1.45);
+        })();
         const alignDist = Math.hypot(me.x - align.x, me.z - align.z);
+        const right = { x: u.z, z: -u.x };
+        const slotAt = (index: number): { x: number; z: number } => {
+          const back = 1.2 + 2.0 * index;
+          return { x: align.x - u.x * back + right.x * 0.5, z: align.z - u.z * back + right.z * 0.5 };
+        };
         const ds = doorState.get(i + 1)!;
-        // 415: the aperture subgoal applies whenever the bot is on the near side
-        // and not yet at the aperture, regardless of the token or the leaf state
-        // (the 412 adapter aligned only while the leaf was shut after a grant;
-        // the approach to the request radius never got there). The 405 gate/token
-        // still owns the crossing; the align is only the local subgoal.
-        if (!outsideNow && alignDist > 0.45) alignGoal = align;
-        if (ds.alignS === null && !outsideNow && alignDist <= 0.9) {
-          ds.alignS = t();
-          record(`CROSS seat=${i + 1} door=${door.id} phase=align rank=${Math.max(0, teams[door.team].indexOf(me.id))} dAlign=${alignDist.toFixed(2)} src=gym412`);
-        }
         const latch = doorLatched[i]!;
         const teamIds = teams[door.team];
         const rank = Math.max(0, teamIds.indexOf(me.id));
         const prevKey = rank > 0 ? doneClaimKey(door.team, door.id, rank - 1) : undefined;
         const gateReady = rank === 0 || (prevKey !== undefined && world.claims().get(prevKey) !== undefined);
-        const inRequest = dNear <= 3.0;
-        // 416: the door telemetry (the 405 rank-0 request chain): both seats, the
-        // dNear/align/rank/inRequest/gate/token/leaf/alignGoal once a second.
-        if (t() - lastDoorLog >= 1) {
-          lastDoorLog = t();
+        // 419: align the gym to the production 405 gate/queue contract (the 418
+        // audit): no rank-1 early request; the rank 1 waits at its rank gate slot
+        // (slotAt(rank), the keep-right line behind the rank-0's slotAt(0)); it
+        // requests only after the rank-0 done, re-reads the live queue index, and
+        // uses the post-gate live head (`slotAt(live.index)`), not a fixed
+        // slotAt(1). The align subgoal is only the rank 0 / token / queue head.
+        const head = rank === 0 || gateReady;
+        const preGateSlot = slotAt(rank);
+        const preGateSlotDist = Math.hypot(me.x - preGateSlot.x, me.z - preGateSlot.z);
+        const gateTicket = gateReady ? portalQueue.request(door.id, me.id, -rank) : undefined;
+        const liveIndex = gateTicket?.index ?? rank;
+        const gateSlot = gateReady ? slotAt(liveIndex) : preGateSlot;
+        const gateSlotDist = gateReady ? Math.hypot(me.x - gateSlot.x, me.z - gateSlot.z) : preGateSlotDist;
+        if (!outsideNow && (rank === 0 || tr.tokenHeld) && alignDist > 0.45) alignGoal = align;
+        if (!outsideNow && rank > 0 && !tr.tokenHeld && gateSlotDist > 0.5) slotGoal = gateSlot;
+        if (ds.alignS === null && !outsideNow && (rank === 0 || tr.tokenHeld) && alignDist <= 0.9) {
+          ds.alignS = t();
+          record(`CROSS seat=${i + 1} door=${door.id} phase=align rank=${rank} dAlign=${alignDist.toFixed(2)} src=gym419`);
+        }
+        if (ds.slotS === null && !outsideNow && rank > 0 && !tr.tokenHeld && gateSlotDist <= 0.5) {
+          ds.slotS = t();
+          record(`CROSS seat=${i + 1} door=${door.id} phase=slot rank=${rank} index=${liveIndex} slot=${gateSlot.x.toFixed(2)},${gateSlot.z.toFixed(2)} src=gym419`);
+        }
+        const inRequest = dNear <= 3.0 || gateSlotDist <= 0.6;
+        // 419: the door telemetry — both seats, the rank-1 gate/queue timing, the
+        // live queue index, the rank-1 pre-gate rank slot / post-gate live head.
+        if (t() - lastDoorLog[i]! >= 1) {
+          lastDoorLog[i] = t();
           record(
-            `DOOR t=${t().toFixed(2)}s seat=${i + 1} door=${door.id} dNear=${dNear.toFixed(2)} align=${alignDist.toFixed(2)} rank=${rank} inRequest=${inRequest ? 1 : 0} gate=${gateReady ? "ready" : "wait"} token=${tr.tokenHeld ? 1 : 0} leaf=${doorOpenNow ? "open" : "shut"} outside=${outsideNow ? 1 : 0} alignGoal=${alignGoal !== undefined ? 1 : 0}`,
+            `DOOR t=${t().toFixed(2)}s seat=${i + 1} door=${door.id} dNear=${dNear.toFixed(2)} align=${alignDist.toFixed(2)} rank=${rank} inRequest=${inRequest ? 1 : 0} gate=${gateReady ? "ready" : "wait"} head=${head ? 1 : 0} token=${tr.tokenHeld ? 1 : 0} leaf=${doorOpenNow ? "open" : "shut"} outside=${outsideNow ? 1 : 0} slot=${gateSlot.x.toFixed(2)},${gateSlot.z.toFixed(2)} slotDist=${gateSlotDist.toFixed(2)} live=${liveIndex} alignGoal=${alignGoal !== undefined ? 1 : 0} slotGoal=${slotGoal !== undefined ? 1 : 0}`,
           );
         }
         if (inRequest && !latch.released) {
           if (ds.requestS === null) {
-            record(`GATE seat=${i + 1} door=${door.id} team=${door.team} rank=${rank} prev=${prevKey ?? "-"} key=${prevKey ?? "-"} gate=${gateReady ? "ready" : "wait"} dNear=${dNear.toFixed(2)}`);
+            record(`GATE seat=${i + 1} door=${door.id} team=${door.team} rank=${rank} prev=${prevKey ?? "-"} key=${prevKey ?? "-"} gate=${gateReady ? "ready" : "wait"} head=${head ? 1 : 0} slot=${gateSlot.x.toFixed(2)},${gateSlot.z.toFixed(2)} slotDist=${gateSlotDist.toFixed(2)} live=${liveIndex} dNear=${dNear.toFixed(2)}`);
           }
           if (!gateReady) {
-            tokenWait = true;
+            // The rank 1 waits at its rank gate slot (the 419 production gate-
+            // phase slot walk), not at the door/aperture; the slotGoal moves it.
+            tokenWait = gateSlotDist <= 0.5;
           } else {
             const ticket = portalQueue.request(door.id, me.id, -rank);
             if (ds.requestS === null) {
               ds.requestS = t();
               latch.requested = true;
-              record(`CROSS seat=${i + 1} door=${door.id} phase=request rank=${rank} priority=${-rank} index=${ticket.index} granted=${ticket.granted ? 1 : 0} src=gym412`);
+              record(`CROSS seat=${i + 1} door=${door.id} phase=request rank=${rank} priority=${-rank} index=${ticket.index} slot=${slotAt(ticket.index).x.toFixed(2)},${slotAt(ticket.index).z.toFixed(2)} head=${head ? 1 : 0} granted=${ticket.granted ? 1 : 0} src=gym419`);
             }
             if (ticket.granted) {
               if (ds.grantS === null) {
                 ds.grantS = t();
                 latch.granted = true;
-                record(`CROSS seat=${i + 1} door=${door.id} phase=granted rank=${rank} wait=${((ds.grantS - ds.requestS) || 0).toFixed(2)}s src=gym412`);
+                record(`CROSS seat=${i + 1} door=${door.id} phase=granted rank=${rank} wait=${((ds.grantS - (ds.requestS ?? ds.grantS)) || 0).toFixed(2)}s src=gym419`);
               }
               tr.tokenHeld = true;
               if (!doorOpenNow) {
@@ -710,18 +773,18 @@ try {
                   if (Date.now() - ds.pressAt > 500) {
                     ds.pressAt = Date.now();
                     session.input.use();
-                    record(`CROSS seat=${i + 1} door=${door.id} phase=press rank=${rank} dHinge=${dHinge.toFixed(2)} align=${alignDist.toFixed(2)} src=gym412`);
+                    record(`CROSS seat=${i + 1} door=${door.id} phase=press rank=${rank} dHinge=${dHinge.toFixed(2)} align=${alignDist.toFixed(2)} src=gym419`);
                   }
                 }
               } else {
                 tokenWait = false;
                 if (ds.openS === null) {
                   ds.openS = t();
-                  record(`CROSS seat=${i + 1} door=${door.id} phase=open rank=${rank} src=gym412`);
+                  record(`CROSS seat=${i + 1} door=${door.id} phase=open rank=${rank} src=gym419`);
                 }
               }
             } else {
-              tokenWait = true;
+              tokenWait = gateSlotDist <= 0.5;
             }
           }
         }
@@ -773,7 +836,7 @@ try {
       let route = routes[i];
       const routeChanged = !route || route.key !== routeKey;
       if (routeChanged || Date.now() - route.plannedAt > 1000) {
-        route = planRouteFor(world, me, tr.goal, routeKey, routeCaches[i]!);
+        route = planRouteFor(world, me, tr.goal, routeKey, routeCaches[i]!, LOOKAHEAD);
         routes[i] = route;
         if (routeChanged) {
           bestProgress[i] = route.remainingM;
@@ -796,8 +859,16 @@ try {
       // The 405 aperture subgoal (when the token is held, the bot is on the near
       // side and not yet at the aperture) overrides the route; otherwise the
       // route's next subgoal (or the final goal when the route failed).
-      const routeGoal = route?.ok ? route.subgoal : tr.goal;
-      const planGoal = alignGoal ?? routeGoal;
+      // 419: `seat2-first` holds the seat 1 at the route subgoal until the seat 2
+      // has reached (the 416's seat 1 4.14 s clear arrival blocked the seat 2; the
+      // 415's seat 2 passed first). The seat 1 then takes the clear arrival target
+      // (route.final); the seat 2 keeps the 416 look-ahead subgoal. `off` = the
+      // 416 baseline.
+      const peerReached = traces.some((other) => other.seat !== tr.seat && other.reached);
+      const holdSeat1 = ORDER === "seat2-first" && tr.seat === 1 && !peerReached && !tr.reached;
+      const seat1Rear = ORDER === "seat2-first" && tr.seat === 1;
+      const routeGoal = route?.ok ? (holdSeat1 ? route.subgoal : seat1Rear ? route.final : route.subgoal) : tr.goal;
+      const planGoal = alignGoal ?? slotGoal ?? routeGoal;
       const scan: DagScan = sensors[i]!.scan(me, planGoal, {
         speedMps,
         plannedHeading: lastCmd[i]?.targetHeading,

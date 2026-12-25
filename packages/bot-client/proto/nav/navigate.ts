@@ -281,8 +281,8 @@ export function navigateCrossPortal(
     session.claims.acquire(key, D.team.doneClaimTtlMs);
     log(`CROSS seat=${selfId} door=${doorId} phase=doneClaim rank=${rank} key=${key} place=${farSide} observed=${observedPhase} at=${at.x.toFixed(2)},${at.z.toFixed(2)}`);
   };
-  const planSlot = (from: Pose): void => {
-    const w = walkToPoint(from, slotAt(ticket.index), new Set());
+  const planSlot = (from: Pose, index = ticket.index): void => {
+    const w = walkToPoint(from, slotAt(index), new Set());
     follow = w ? makeFollow(session, w, ctx.velocityBook, ctx.log, ctx.doctrine.nav, ctx.doctrine.movement.walkClearanceM) : undefined;
   };
   if (phase !== "gate") {
@@ -377,14 +377,21 @@ export function navigateCrossPortal(
         // 405: a strict rank gate. The previous rank's done is required; the
         // queueHoldMs expiry fails the step with token-timeout and never requests
         // the team token out of rank. The runtime's one retry may re-create the step.
-        step.moving = false;
+        // 419: the rank-1 gate wait is at the rank queue slot/keep-right
+        // (slotAt(rank), the rank slot behind the rank-0's slotAt(0)), not at the
+        // door/aperture; the rank-0's align stays clear. The 405 team gate/token/
+        // done and the no-early-request rule are preserved.
         const ready = gateReady();
         if (!ready) {
           if (now - gateAt < gateWaitMs) {
-            send({ moveX: 0, moveZ: 0, yaw: current.yaw });
+            if (!follow) planSlot(current, rank);
+            const status = walk(slotAt(rank));
+            if (status === "stuck") follow = undefined;
+            if (status === "failed") return fail("busy", "gate-slot");
+            step.moving = false;
             gateTicks += 1;
             if (gateTicks % 10 === 1) {
-              log(`CROSS seat=${selfId} door=${doorId} phase=gate rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
+              log(`CROSS seat=${selfId} door=${doorId} phase=gate rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} slot=${slotAt(rank).x.toFixed(2)},${slotAt(rank).z.toFixed(2)} wait=${((now - gateAt) / 1000).toFixed(2)}s`);
             }
             return "running";
           }
