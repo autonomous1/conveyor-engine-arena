@@ -34,6 +34,7 @@ import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/go
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { placeOfPickup } from "../../../src/shared/bots/actions.js";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.js";
+import { doorLeafBox } from "../../../src/shared/doors.js";
 import { AT, HAS_AMMO, HAS_WEAPON, availFact } from "../../../src/shared/bots/state.js";
 import { hasLineOfSight, hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT } from "../../../src/shared/look.js";
@@ -970,9 +971,10 @@ export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: 
     if (door.open) continue;
     const body = session.world.doorBody(door.id);
     if (!body) continue;
-    const [x, , z] = body.position;
-    const [sx, sy, sz] = body.size;
-    boxes.push({ minX: x - sx / 2, maxX: x + sx / 2, minY: 0, maxY: sy, minZ: z - sz / 2, maxZ: z + sz / 2 });
+    // 422: the host collision leaf (the 421 shared doorLeafBox: yaw/hinge/sill y),
+    // not the naive axis-aligned box (minY=0, no yaw/hinge). The doorSignature
+    // cache above still invalidates on open/close.
+    boxes.push(doorLeafBox(body));
   }
   shutDoorBoxCache.set(session, { key, boxes });
   return boxes;
