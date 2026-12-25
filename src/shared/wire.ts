@@ -25,7 +25,7 @@ export function revive(value: unknown): unknown {
 /**
  * as Snapshot.
  */
-export function asSnapshot(envelope: Record<string, unknown>): IncomingSnapshot {
+export function asSnapshot(envelope: Record<string, unknown>): IncomingSnapshot & { blockedBy?: unknown } {
   const tick = envelope.tick;
   return {
     kind: envelope.kind === "full" ? "full" : "delta",
@@ -35,5 +35,7 @@ export function asSnapshot(envelope: Record<string, unknown>): IncomingSnapshot 
     spawns: (envelope.spawns as IncomingSnapshot["spawns"]) ?? [],
     updates: (envelope.updates as IncomingSnapshot["updates"]) ?? [],
     despawns: (envelope.despawns as IncomingSnapshot["despawns"]) ?? [],
+    // 436: the live per-tick blocker (the 435 snapshot envelope field); absent when free.
+    blockedBy: envelope.blockedBy,
   };
 }

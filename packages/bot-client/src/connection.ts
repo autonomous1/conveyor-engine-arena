@@ -115,8 +115,10 @@ export type BotSession = {
    * arena text), so "nothing arrives" and "frames arrive but are dropped" differ.
    */
   net: { processedInput(): number; snapshots(): number; stale(): number; frames(): number };
-  /** The host's named collision blocker for the owned pawn from the latest welcome (the 431 blocker). */
+  /** The host's live per-tick collision blocker for the owned pawn (the 435 snapshot field). */
   blockedBy?: BlockedBy;
+  /** The connect-time welcome blocker (the 431/432 field), kept distinct from the live field. */
+  welcomeBlockedBy?: BlockedBy;
   close(): void;
 };
 
@@ -161,6 +163,7 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
   let reconnectToken: string | undefined;
   let ownedId: number | undefined;
   let blockedBy: BlockedBy | undefined;
+  let welcomeBlockedBy: BlockedBy | undefined;
   let current: SocketLike | undefined;
   let stopped = false;
   let ready = false;
@@ -214,7 +217,7 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
     const extras = parseWelcomeExtras(msg);
     if (extras) world.applyWelcome(extras);
     const blocker = msg.blockedBy;
-    if (blocker && typeof blocker === "object" && !Array.isArray(blocker)) blockedBy = blocker as BlockedBy;
+    if (blocker && typeof blocker === "object" && !Array.isArray(blocker)) welcomeBlockedBy = blocker as BlockedBy;
     const owned = Number(msg.ownedEntityId);
     const clientId = Number(msg.clientId) || 1;
     if (ownedId === undefined && Number.isFinite(owned)) {
@@ -325,6 +328,9 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
           ws.send(JSON.stringify({ v: 1, type: "resync" }));
         }
         lastSeq = Number.isFinite(snap.seq) ? snap.seq : lastSeq;
+        // 436: the live per-tick blocker (the 435 snapshot envelope field); absent when free.
+        const liveBlocked = (snap as { blockedBy?: BlockedBy }).blockedBy;
+        blockedBy = liveBlocked && typeof liveBlocked === "object" ? liveBlocked : undefined;
         client.applySnapshot(snap);
         world.applySnapshot(snap);
         queueAck(Number.isFinite(snap.seq) ? snap.seq : lastSeq);
@@ -398,6 +404,7 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
       frames: () => frames,
     },
     blockedBy,
+    welcomeBlockedBy,
     close() {
       stopped = true;
       cancelSleep?.();
