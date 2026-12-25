@@ -664,6 +664,14 @@ try {
       let doorOpenNow = true;
       let alignGoal: { x: number; z: number } | undefined;
       let slotGoal: { x: number; z: number } | undefined;
+      // 425: the open-door cross subgoal (the 405 aperture/far side). The 416
+      // look-ahead's route subgoal is the near/door stand; once the leaf is open
+      // and the token is held, that near point sits BEHIND the rank-0 at the
+      // align (-25.18,27.16 behind -23.82,27.06 in the 422), so the 416 route
+      // turns it back into the A-hall instead of across. When the leaf is open
+      // and the token is held on the near side, the far side overrides the route;
+      // the reverse/hall (no door/token/leaf) keep the 416 look-ahead/order.
+      let crossGoal: { x: number; z: number } | undefined;
       const door = doorOfSeat.get(i + 1);
       if (door) {
         const st = world.door(door.id);
@@ -732,6 +740,7 @@ try {
         const liveIndex = gateTicket?.index ?? rank;
         const gateSlot = gateReady ? slotAt(liveIndex) : preGateSlot;
         const gateSlotDist = gateReady ? Math.hypot(me.x - gateSlot.x, me.z - gateSlot.z) : preGateSlotDist;
+        if (!outsideNow && tr.tokenHeld && doorOpenNow) crossGoal = { x: far.x, z: far.z };
         if (!outsideNow && (rank === 0 || tr.tokenHeld) && alignDist > 0.45) alignGoal = align;
         if (!outsideNow && rank > 0 && !tr.tokenHeld && gateSlotDist > 0.5) slotGoal = gateSlot;
         if (ds.alignS === null && !outsideNow && (rank === 0 || tr.tokenHeld) && alignDist <= 0.9) {
@@ -876,7 +885,7 @@ try {
       const peerReached = traces.some((other) => other.seat !== tr.seat && other.reached);
       const holdSeat1 = ORDER === "seat2-first" && tr.seat === 1 && !peerReached && !tr.reached;
       const seat1Rear = ORDER === "seat2-first" && tr.seat === 1;
-      const routeGoal = route?.ok ? (holdSeat1 ? route.subgoal : seat1Rear ? route.final : route.subgoal) : tr.goal;
+      const routeGoal = crossGoal ?? (route?.ok ? (holdSeat1 ? route.subgoal : seat1Rear ? route.final : route.subgoal) : tr.goal);
       const planGoal = alignGoal ?? slotGoal ?? routeGoal;
       const scan: DagScan = sensors[i]!.scan(me, planGoal, {
         speedMps,
