@@ -23,6 +23,8 @@ import {
 } from "../packages/bot-client/src/nav/move.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
 import { loadArena } from "../src/server/world-loader.ts";
+import { createBotWorld } from "../packages/bot-client/src/world.ts";
+import { capsuleOverlapsAabb } from "../src/shared/pickups.ts";
 import { placeAt } from "../src/shared/scene-graph.ts";
 import { resolveStand, type Stand } from "../src/shared/nav/stand.ts";
 import type { Walk } from "../packages/bot-client/src/nav/types.ts";
@@ -211,4 +213,42 @@ test("r5_beginStand_single_bot_uses_the_stand", () => {
   const nav = createNavigator(r5State(r5Session([1])));
   const run = nav.navigate({ kind: "standAt", key: r5Stand.key }, R5_POSE);
   assert.ok(run, "the single-bot stand walk must still work");
+});
+
+test("host_bot_collision_radius_contract_at_the_a_hall_corner", () => {
+  const loaded = loadArena();
+  const pose = { x: -34.71, y: 0, z: 28.01 };
+  // The loaded (unowned) host agents carry the static 0.4 radius; the 421/419
+  // owned player is the 0.45 host collision exception.
+  assert.deepEqual(
+    loaded.agents.slice(0, 4).map((agent) => loaded.world.store.view(agent.id)?.radius),
+    [0.4, 0.4, 0.4, 0.4],
+  );
+  assert.equal(loaded.view.pawnRadius, 0.4);
+  const world = createBotWorld({
+    aabbs: loaded.view.aabbs,
+    doors: loaded.view.doors,
+    pawnRadius: loaded.view.pawnRadius,
+    spatialDag: loaded.view.spatialDag,
+    spatialDagHash: loaded.view.spatialDagHash,
+  });
+  assert.equal(world.pawnRadius, 0.4);
+  world.noteOwned(1);
+  world.applySnapshot({
+    spawns: [{
+      entity: 1,
+      view: {
+        position: { x: pose.x, y: pose.y, z: pose.z },
+        rotation: { y: 0, w: 1 },
+        render: { type: "player" },
+        radius: 0.45,
+      },
+    }],
+  });
+  // The self's snapshot view.radius is the host's effective collision radius.
+  assert.equal(world.self()?.radius, 0.45);
+  assert.equal(world.pawnRadius, 0.45);
+  const overlaps = (radius: number) => loaded.view.aabbs.filter((box) => capsuleOverlapsAabb(pose.x, pose.y, pose.z, radius, 1.8, box)).length;
+  assert.equal(overlaps(0.4), 0);
+  assert.equal(overlaps(0.45), 2);
 });

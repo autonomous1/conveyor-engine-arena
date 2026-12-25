@@ -20,8 +20,9 @@
 //   the attack clock is the passed `now` and the tick is the fixed INPUT_HZ
 //   (test: tactics_attack_clock_and_tunables); a step's kind/arg are set by its binder,
 //   never re-parsed from the id; the step adapters choose no stand/door/route (the shared
-//   standAlt is the only alternative action); no Math.random/Date.now additions (the brain's
-//   clock is passed in).
+//   standAlt is the only alternative action); the src shutDoorBoxes is the shared
+//   host doorLeafBox shape (test: srcShutDoorBoxes_matches_the_shared_doorLeafBox);
+//   no Math.random/Date.now additions (the brain's clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
 import { DEFAULT_DOCTRINE, type BrainDoctrine } from "../brain-json.js";
@@ -36,7 +37,7 @@ import { planPath } from "../../../../src/shared/nav/path.js";
 import type { Grid } from "../../../../src/shared/nav/grid.js";
 import { capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
 import { hasLineOfSightDag } from "../../../../src/shared/hitscan.js";
-import { nearestCover } from "../../../../src/shared/bots/cover.js";
+import { nearestCover, shutDoorBoxes as sharedShutDoorBoxes } from "../../../../src/shared/bots/cover.js";
 import {
   APPROACH_GRID_CELL,
   bakedRegions,
@@ -148,18 +149,42 @@ export function playerOnSegment(
   return Math.hypot(x - player.x, z - player.z) <= radius + 0.05;
 }
 
-/** The closed doors' world AABBs (the attack's wall/probe geometry). */
+/**
+ * The closed doors' world AABBs (the attack's wall/probe geometry): the shared
+ * host `doorLeafBox` shape from the live door state.
+ * @invariant The src boxes equal the shared host doorLeafBox for every shut
+ *            leaf; this src duplicate has no doorSignature cache (the proto
+ *            copy's cache is the 422).
+ *            (test: srcShutDoorBoxes_matches_the_shared_doorLeafBox)
+ * @post Every box has minY = position[1] and the yaw/hinge footprint.
+ */
 export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
-  const boxes = [];
+  const doors: Array<{
+    open: boolean;
+    position: [number, number, number];
+    yaw: number;
+    hinge: "left" | "right";
+    size: [number, number, number];
+  }> = [];
   for (const door of session.world.doors()) {
-    if (door.open) continue;
     const body = session.world.doorBody(door.id);
     if (!body) continue;
-    const [x, , z] = body.position;
-    const [sx, sy, sz] = body.size;
-    boxes.push({ minX: x - sx / 2, maxX: x + sx / 2, minY: 0, maxY: sy, minZ: z - sz / 2, maxZ: z + sz / 2 });
+    doors.push({
+      open: door.open,
+      position: body.position,
+      yaw: body.yaw,
+      hinge: body.hinge,
+      size: body.size,
+    });
   }
-  return boxes;
+  return sharedShutDoorBoxes(doors).map((box) => ({
+    minX: box.minX,
+    maxX: box.maxX,
+    minY: box.minY ?? 0,
+    maxY: box.maxY ?? 0,
+    minZ: box.minZ,
+    maxZ: box.maxZ,
+  }));
 }
 
 

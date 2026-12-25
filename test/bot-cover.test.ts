@@ -4,6 +4,7 @@ import { loadArena } from "../src/server/world-loader.ts";
 import { evaluateCover, findCoverPoints, nearestCover, shutDoorBoxes } from "../src/shared/bots/cover.ts";
 import { hasLineOfSightDag } from "../src/shared/hitscan.ts";
 import { doorLeafBox } from "../src/shared/doors.ts";
+import { shutDoorBoxes as srcShutDoorBoxes } from "../packages/bot-client/src/brain/steps.ts";
 import { createHostBotSense } from "../src/server/bot-sense.ts";
 import { createPawnHealth } from "../src/shared/health.ts";
 import { createMind, judge } from "../src/shared/bots/arbiter.ts";
@@ -100,6 +101,39 @@ test("shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor", () => {
       }
     }
   }
+});
+
+test("srcShutDoorBoxes_matches_the_shared_doorLeafBox", () => {
+  const doors = [];
+  for (const yaw of [0, 90, 180, 270]) {
+    for (const hinge of ["left", "right"] as const) {
+      for (const y of [0, 6]) {
+        doors.push({
+          id: `door-${yaw}-${hinge}-${y}`,
+          open: false,
+          position: [1, y, 2] as [number, number, number],
+          size: [1, 2, 0.2] as [number, number, number],
+          yaw,
+          hinge,
+        });
+      }
+    }
+  }
+  const sessionFor = (states: readonly boolean[]) => ({
+    world: {
+      doors: () => doors.map((door, i) => ({ id: door.id, open: states[i] ?? door.open, locked: false })),
+      doorBody: (id: string) => {
+        const door = doors.find((row) => row.id === id);
+        return door
+          ? { id: door.id, model: "door", position: door.position, yaw: door.yaw, hinge: door.hinge, size: door.size }
+          : undefined;
+      },
+    },
+  } as never);
+  const closed = srcShutDoorBoxes(sessionFor(doors.map(() => false)));
+  assert.deepEqual(closed, doors.map((door) => doorLeafBox(door)));
+  const mixed = srcShutDoorBoxes(sessionFor(doors.map((_, i) => i % 2 === 1)));
+  assert.deepEqual(mixed, doors.filter((_, i) => i % 2 === 0).map((door) => doorLeafBox(door)));
 });
 
 test("host_sense_exposes_a_cover_candidate", () => {

@@ -5,7 +5,7 @@
 // ARCHITECTURE: The bot's arena model: pawns, doors, elevators, grenade poses, pickups, claims, messages, scene graph, regions, the last players frame's teams and the T0 laser ring (the incoming fact).
 // Wiring: connection.ts builds it from welcome/frames (including `t: "grenade"`, `t: "laser"` and the players frame's `teams`); the brain reads it.
 // Order: A `players` frame replaces the id set and the team map together; `applyWelcome` seeds only the id set; the laser ring keeps the newest 32 poses.
-// Invariants: `teamOf` is undefined for an id off the last players frame (and for a pawn with no team); `incoming()` excludes the self and teammates and reads only bolts near the self within the 1.5 s window.
+// Invariants: `teamOf` is undefined for an id off the last players frame (and for a pawn with no team); `incoming()` excludes the self and teammates and reads only bolts near the self within the 1.5 s window; the self pawn's host collision radius is its snapshot view.radius (test: host_bot_collision_radius_contract_at_the_a_hall_corner); the static view.pawnRadius is only the pre-self fallback.
 import type { ArenaView } from "../../../src/shared/arena-view.js";
 import type { ClaimRow, MsgRow } from "../../../src/shared/bot-protocol.js";
 import type { GrenadePose } from "../../../src/shared/grenade.js";
@@ -17,7 +17,8 @@ import { placeAt, parseSceneGraph, type CabState, type SceneGraph } from "../../
 import { loadSpatialDAG, type SpatialDAG } from "../../../src/shared/spatial-dag.js";
 
 /**
- * One replicated pawn: feet, yaw, id, and the kernel entity kind.
+ * One replicated pawn: feet, yaw, id, and the kernel entity kind, plus the host
+ * pawn view's effective collision radius when the snapshot carries it.
  */
 export type PawnPose = {
   id: number;
@@ -26,6 +27,7 @@ export type PawnPose = {
   z: number;
   yaw: number;
   kind: string;
+  radius?: number;
 };
 
 /**
@@ -75,6 +77,7 @@ export type WorldView = {
   doors?: ArenaView["doors"];
   pickups?: readonly WorldPickup[];
   playerSpawns?: readonly { id: string; x: number; z: number; yaw: number }[];
+  /** The static arena radius; the self pawn's snapshot view.radius is the host collision radius. */
   pawnRadius?: number;
   pawnHeight?: number;
   spatialDag?: unknown;
@@ -141,6 +144,7 @@ export type BotWorld = {
    */
   readonly aabbs: readonly WorldAabb[];
   readonly playerSpawns: readonly { id: string; x: number; z: number; yaw: number }[];
+  /** The self pawn's host collision radius (its snapshot view.radius), else the static view.pawnRadius. */
   readonly pawnRadius: number;
   readonly pawnHeight: number;
   self(): PawnPose | undefined;
@@ -245,6 +249,11 @@ function segmentNear(px: number, pz: number, ax: number, az: number, bx: number,
 
 /**
  * Create an empty world from arena.json; welcome and frames fill it.
+ * @invariant The self pawn's host collision radius is its snapshot view.radius;
+ *            the static view.pawnRadius is only the pre-self fallback.
+ *            (test: host_bot_collision_radius_contract_at_the_a_hall_corner)
+ * @post The world's pawnRadius getter follows the self's view.radius once the
+ *       self pose arrives.
  */
 export function createBotWorld(view: WorldView): BotWorld {
   let regions: BakedRegionsFile | undefined;
@@ -265,7 +274,7 @@ export function createBotWorld(view: WorldView): BotWorld {
     });
   }
   const placements = placementsFrom(view.pickups ?? []);
-  const pawnRadius = view.pawnRadius !== undefined && view.pawnRadius > 0 ? view.pawnRadius : 0.5;
+  const basePawnRadius = view.pawnRadius !== undefined && view.pawnRadius > 0 ? view.pawnRadius : 0.5;
   const pawnHeight = view.pawnHeight !== undefined && view.pawnHeight > 0 ? view.pawnHeight : 1.8;
   const pawns = new Map<number, PawnPose>();
   const doorMap = new Map<string, DoorState>();
@@ -311,13 +320,17 @@ export function createBotWorld(view: WorldView): BotWorld {
   };
 
   const self = (): PawnPose | undefined => (ownedId === undefined ? undefined : pawns.get(ownedId));
+  /** The self pawn's host collision radius, else the static arena fallback. */
+  const currentPawnRadius = (): number => self()?.radius ?? basePawnRadius;
 
   return {
     get aabbs() {
       return liveAabbs();
     },
     playerSpawns,
-    pawnRadius,
+    get pawnRadius() {
+      return currentPawnRadius();
+    },
     pawnHeight,
     self,
     others() {
@@ -363,7 +376,7 @@ export function createBotWorld(view: WorldView): BotWorld {
       const selfPawn = self();
       if (!selfPawn) return undefined;
       const selfTeam = this.teamOf(selfPawn.id);
-      const near = pawnRadius + 0.5;
+      const near = currentPawnRadius() + 0.5;
       let best: Incoming | undefined;
       for (const laser of laserPoses) {
         if (laser.shooter === selfPawn.id) continue;
@@ -598,6 +611,7 @@ function readPose(entity: unknown, view: unknown): PawnPose | undefined {
     position?: { x?: unknown; y?: unknown; z?: unknown };
     rotation?: { y?: unknown; w?: unknown };
     render?: { type?: unknown };
+    radius?: unknown;
   };
   const position = rec.position;
   if (!position || typeof position.x !== "number" || typeof position.y !== "number" || typeof position.z !== "number") {
@@ -608,6 +622,7 @@ function readPose(entity: unknown, view: unknown): PawnPose | undefined {
     ? yawFromQuat({ y: rotation.y, w: rotation.w })
     : 0;
   const renderType = rec.render && typeof rec.render.type === "string" ? rec.render.type : "";
+  const radius = typeof rec.radius === "number" && rec.radius > 0 ? rec.radius : undefined;
   return {
     id,
     x: position.x,
@@ -615,5 +630,6 @@ function readPose(entity: unknown, view: unknown): PawnPose | undefined {
     z: position.z,
     yaw,
     kind: renderType.length > 0 ? renderType : "pawn",
+    ...(radius !== undefined ? { radius } : {}),
   };
 }

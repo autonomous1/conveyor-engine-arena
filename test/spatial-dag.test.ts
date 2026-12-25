@@ -105,6 +105,7 @@ test("exact_dag_is_the_raw_bake", () => {
 
 import { createArenaDoors } from "../src/server/doors.ts";
 import { shutDoorBoxes } from "../src/shared/bots/cover.ts";
+import { shutDoorBoxes as srcShutDoorBoxes } from "../packages/bot-client/src/brain/steps.ts";
 import { doorLeafBox, doorYawRadians, type DoorRuntime } from "../src/shared/doors.ts";
 
 function doorLeafRay(door: DoorRuntime) {
@@ -174,4 +175,25 @@ test("closed_rotated_raised_door_blocks_dag_queries_and_open_passes", () => {
   assert.equal(openShot.distance < ray.span, false, "the open leaf lets the trace through");
   assert.ok(sweepDag(ray.from, ray.to, dag, closed), "the closed leaf blocks the sweep");
   assert.equal(sweepDag(ray.from, ray.to, dag, open), undefined, "the open leaf lets the sweep through");
+
+  const srcSession = (isOpen: boolean) => ({
+    world: {
+      doors: () => [{ id: door.id, open: isOpen, locked: false }],
+      doorBody: (id: string) => id === door.id
+        ? { id: door.id, model: "door", position: door.position, yaw: door.yaw, hinge: door.hinge, size: door.size }
+        : undefined,
+    },
+  } as never);
+  const srcClosed = srcShutDoorBoxes(srcSession(false));
+  const srcOpen = srcShutDoorBoxes(srcSession(true));
+  assert.deepEqual(srcClosed, closed);
+  assert.deepEqual(srcOpen, open);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, srcClosed), false);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, srcOpen), true);
+  const srcClosedShot = traceHitscanDag(ray.from, ray.dir, dag, srcClosed, [], ray.span);
+  assert.ok(srcClosedShot.distance < ray.span, "the src duplicate's closed leaf is the first hit");
+  const srcOpenShot = traceHitscanDag(ray.from, ray.dir, dag, srcOpen, [], ray.span);
+  assert.equal(srcOpenShot.distance < ray.span, false, "the src duplicate's open leaf lets the trace through");
+  assert.ok(sweepDag(ray.from, ray.to, dag, srcClosed), "the src duplicate's closed leaf blocks the sweep");
+  assert.equal(sweepDag(ray.from, ray.to, dag, srcOpen), undefined, "the src duplicate's open leaf lets the sweep through");
 });
