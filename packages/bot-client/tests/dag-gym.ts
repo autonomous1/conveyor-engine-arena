@@ -555,6 +555,15 @@ try {
     }
   }
 
+  // 424: the 423 world.pawnRadius is the self's host view.radius (the 421/423
+  // contract, ~0.45 for the owned player), not the static 0.4 ArenaView radius.
+  // Wait for the self view before the GYM dag/planners so the gym's wall/gap
+  // test and the gap planner use the host's effective collision radius (the
+  // 421 stall probe: 0.4 overlaps 0 / 0.45 overlaps 2 at the A-hall corner).
+  const selfWaitStart = Date.now();
+  while (Date.now() - selfWaitStart < 3000 && sessions[0]!.world.pawnRadius <= 0.4) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   const dag = sessions[0]!.world.spatialDag();
   const hash = sessions[0]!.world.spatialDagHash() ?? "?";
   const tris = dag ? dag.chunks.reduce((n, c) => n + (c.geometry.getIndex()?.count ?? 0) / 3, 0) : 0;
