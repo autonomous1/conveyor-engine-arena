@@ -27,7 +27,7 @@ import { createArenaDoors, createDoorBlockers } from "./doors.js";
 import { createArenaElevators } from "./elevators.js";
 import { createArenaFire } from "./fire.js";
 import { createMatchTelemetry, type MatchTelemetry } from "./telemetry.js";
-import { applyPawnModel, blockedByFor, claimClearSpawn, createHeldInputs, placePawn, startPropAnimation, startWanderLoop, teleportBlockReason } from "./game.js";
+import { applyPawnModel, blockedByFor, claimClearSpawn, createHeldInputs, ownedForClient, placePawn, startPropAnimation, startWanderLoop, teleportBlockReason } from "./game.js";
 import type { BlockedBy } from "../shared/arena-view.js";
 import { playerRoster, playerTeams } from "./players.js";
 import { createArenaClaims } from "./claims.js";
@@ -340,7 +340,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       }
     },
     ownedPawn(clientId) {
-      return engine.replicator.get(clientId)?.ownedEntity;
+      return ownedForClient(engine, clientId);
     },
     sessionId(clientId) {
       return engine.session(clientId)?.sessionId;
@@ -373,7 +373,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     world: loaded.world,
     pawns: () => pawnBodies(loaded.world, health),
     ownedPawn(clientId) {
-      return engine.replicator.get(clientId)?.ownedEntity;
+      return ownedForClient(engine, clientId);
     },
     alive(pawnId) {
       return !health.isDead(pawnId);
@@ -696,7 +696,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
         const clientId = clientIdFor(engine, socket);
         if (clientId !== undefined) {
           const record = engine.gateway.get(clientId);
-          const pawnId = engine.replicator.get(clientId)?.ownedEntity ?? engine.gateway.get(clientId)?.ownedEntity;
+          const pawnId = ownedForClient(engine, clientId);
           if (pawnId !== undefined) {
             despawnSeat(loaded.world, pawnId);
             held.drop(pawnId);

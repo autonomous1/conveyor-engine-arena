@@ -202,6 +202,21 @@ export function blockedByFor(world: AuthoritativeWorld, view: ArenaView, id: num
  * speed and carries no position. Player input does not call this.
  */
 /**
+ * The owned pawn for a client: the replicator's seat is authoritative for the
+ * QA/bot (the 437); the gateway is the fallback. The 435 live field used only
+ * the gateway, which left the QA seat's snapshot field absent.
+ * @invariant The host's 1,654 AABBs/collision are unchanged; the QA seat
+ *            9/10 resolves through the replicator to its live blocker.
+ *            (test: live_blockedby_qa_seat_resolves_through_the_replicator)
+ */
+export function ownedForClient(
+  server: Pick<EngineWsServer, "gateway" | "replicator">,
+  clientId: number,
+): number | undefined {
+  return server.replicator.get(clientId)?.ownedEntity ?? server.gateway.get(clientId)?.ownedEntity;
+}
+
+/**
  * Attach the live per-tick blocker of the owned pawn to a snapshot envelope.
  * The welcome's connect-time `blockedBy` (the 431) stays separate; this is the
  * host's live query in the per-tick snapshot (the 435). No blocker leaves the
@@ -1167,7 +1182,7 @@ export function startWanderLoop(
     for (const clientId of server.connected) {
       const env = envelopes.get(clientId);
       if (!env) continue;
-      if (blockedBy) liveBlockedBy(env, server.gateway.get(clientId)?.ownedEntity, blockedBy);
+      if (blockedBy) liveBlockedBy(env, ownedForClient(server, clientId), blockedBy);
       dispatchHostFrame(snaps, { type: "snap", clientId, envelope: env }, { to: `client:${clientId}`, kind: "snap" });
       snapped.push(clientId);
     }
