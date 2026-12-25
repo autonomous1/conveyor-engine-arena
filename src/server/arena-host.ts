@@ -27,7 +27,8 @@ import { createArenaDoors, createDoorBlockers } from "./doors.js";
 import { createArenaElevators } from "./elevators.js";
 import { createArenaFire } from "./fire.js";
 import { createMatchTelemetry, type MatchTelemetry } from "./telemetry.js";
-import { applyPawnModel, claimClearSpawn, createHeldInputs, placePawn, startPropAnimation, startWanderLoop, teleportBlockReason } from "./game.js";
+import { applyPawnModel, blockedByFor, claimClearSpawn, createHeldInputs, placePawn, startPropAnimation, startWanderLoop, teleportBlockReason } from "./game.js";
+import type { BlockedBy } from "../shared/arena-view.js";
 import { playerRoster, playerTeams } from "./players.js";
 import { createArenaClaims } from "./claims.js";
 import { createArenaMessages } from "./messages.js";
@@ -110,6 +111,8 @@ export type ArenaHostOptions = {
  */
 export type ArenaSession = {
   arenaJson: string;
+  /** The named collision blocker for a pawn in the latest commit, or undefined. */
+  blockedBy(id: number): BlockedBy | undefined;
   /** Canonical scene-graph JSON. Absent when the manifest has no graph. */
   sceneGraphJson?: string;
   /** Hex SHA-256 of {@link sceneGraphJson}. Set when {@link sceneGraphReady} resolves. */
@@ -213,6 +216,8 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       if (weapon) welcome.weapon = weapon;
       if (ammo > 0) welcome.ammo = ammo;
       welcome.keys = pickupHost.getHeldItems(owned);
+      const blocked = blockedByFor(loaded.world, loaded.view, owned);
+      if (blocked) welcome.blockedBy = blocked;
     }
     if (claims) {
       welcome.role = claims.role;
@@ -553,6 +558,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
 
   return {
     arenaJson,
+    blockedBy: (id: number) => blockedByFor(loaded.world, loaded.view, id),
     sceneGraphJson,
     get sceneGraphHash() {
       return sceneGraphHash;

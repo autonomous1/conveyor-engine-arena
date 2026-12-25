@@ -11,7 +11,7 @@ import type { AuthoritativeWorld } from "conveyor-engine-world";
 import { Vector3 } from "three";
 import type { EngineWsServer } from "conveyor-engine-transport-ws";
 import type { Audit } from "../shared/audit.js";
-import type { ArenaView } from "../shared/arena-view.js";
+import type { ArenaView, BlockedBy } from "../shared/arena-view.js";
 import { propClipName, type Prop } from "../shared/arena-view.js";
 import { doorLeafBox } from "../shared/doors.js";
 import { pawnHitsBox, pickRespawnSpawn, type BlockPawn, type PawnHealth, type SpawnPick } from "../shared/health.js";
@@ -156,6 +156,42 @@ export function startPropAnimation(props: readonly Prop[]): PropClip[] {
     clips.push({ id: prop.id, clip });
   }
   return clips;
+}
+
+/**
+ * Map the world's last collision blocker to the host's named blocker (the
+ * kernel obstacle id -> the ArenaView AABB source/kind, or the door/pawn/bounds
+ * component). Reads only; the collision resolution and the AABBs are unchanged.
+ * @invariant The static DAG stays static; the host's 1,654 AABBs and the
+ *            collision stay; the QA at the elevator names the `lift:` source.
+ *            (test: collision_telemetry_names_the_elevator_blocker)
+ */
+export function blockedByFor(world: AuthoritativeWorld, view: ArenaView, id: number): BlockedBy | undefined {
+  const blocker = world.lastBlocker(id);
+  if (!blocker) return undefined;
+  if (blocker.component === "pawn") return { ...blocker, kind: "pawn" };
+  if (blocker.component === "bounds") return { ...blocker, kind: "bounds" };
+  const box = view.aabbs.find((aabb) => aabb.id === blocker.id);
+  if (box) {
+    const source = box.source;
+    const pickups = view.pickups ?? [];
+    const pickup = source !== undefined && pickups.some((item) => `${item.id}-box` === source);
+    const kind: BlockedBy["kind"] = source?.startsWith("lift:") === true
+      ? "elevator"
+      : pickup
+        ? "pickup"
+        : box.mesh === true
+          ? "prop"
+          : "aabb";
+    return { ...blocker, ...(source !== undefined ? { source } : {}), kind };
+  }
+  if (blocker.id !== undefined) {
+    const extra = world.listObstacles().filter((obstacle) => !view.aabbs.some((box) => box.id === obstacle.id));
+    const index = extra.findIndex((obstacle) => obstacle.id === blocker.id);
+    const door = index >= 0 ? (view.doors?.[index]?.id) : undefined;
+    return { ...blocker, kind: "door", ...(door !== undefined ? { source: door } : {}) };
+  }
+  return { ...blocker, kind: "aabb" };
 }
 
 /**

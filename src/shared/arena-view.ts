@@ -222,8 +222,10 @@ export type ArenaView = {
    * `minY` / `maxY` are present when the obstacle has a vertical span.
    * `mesh` is set for a prop obstacle (`<id>-box`). The host min/max stay the
    * mesh bounds. The debug wireframe draws that box slightly larger.
-   * `source` is that obstacle's placement id, such as `cover-crate-2-9-box`.
-   * It is not part of the collision hash. A taken pickup removes its box.
+   * `source` is that obstacle's placement id, such as `cover-crate-2-9-box`,
+   * or the elevator's dynamic label (`lift:<id>`). It is not part of the
+   * collision hash. A taken pickup removes its box. The host's `blockedBy`
+   * maps the kernel obstacle id to this source.
    */
   aabbs: Array<{ id: number; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number; mesh?: boolean; source?: string }>;
   /** Raw baked spatial DAG. The flat `aabbs` stay until tasks 60/61. */
@@ -254,7 +256,9 @@ export type ArenaView = {
    * Not part of either content hash.
    */
   elevators?: ArenaElevator[];
-  /** Thrown grenade mesh. Absent when the manifest has no `grenade` model. */
+  /**
+   * Thrown grenade mesh. Absent when the manifest has no `grenade` model.
+   */
   grenade?: string;
   /**
    * First-contact mode for the bound grenade launcher, from the `grenade` model's
@@ -308,6 +312,25 @@ export type ArenaView = {
    * The page asks for a key before opening the socket. Not part of either content hash.
    */
   authRequired?: boolean;
+};
+
+/**
+ * The host's named collision blocker for a pawn in the latest tick. `kind`
+ * names the blocker (the elevator, door, pickup, prop, pawn, bounds, or a plain
+ * AABB); `component` is the world component that pushed. `push` is the signed
+ * displacement along `axis`.
+ */
+export type BlockedBy = {
+  kind: "elevator" | "door" | "pickup" | "prop" | "pawn" | "bounds" | "aabb";
+  component: "aabb" | "pawn" | "bounds";
+  id?: number;
+  source?: string;
+  axis: "x" | "z";
+  push: number;
+  moved: boolean;
+  x: number;
+  y: number;
+  z: number;
 };
 
 /**
