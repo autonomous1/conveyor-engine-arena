@@ -1,13 +1,17 @@
 // ARCHITECTURE: Candidate cover points scored by the static DAG ray and the
-//   current dynamic door boxes; the caller consumes one, this never moves.
+//   current dynamic door boxes (the host `doorLeafBox` shape); the caller
+//   consumes one, this never moves.
 // Wiring: bot client runAttack and host bot sense/arbiter read the sorted list;
-//   it composes spatial-dag and scene-graph only.
+//   it composes spatial-dag, scene-graph and doors only.
 // Order: generate candidates, evaluate each, sort and dedupe.
-// Invariants: `block` is exactly the raycast result; a shut door must be a
-//   dynamic box or it does not block. (test: cover_evaluation_matches_the_raycast)
+// Invariants: `block` is exactly the raycast result; a shut door's dynamic box
+//   is the host `doorLeafBox` (yaw/hinge/sill) or it does not block.
+//   (test: cover_evaluation_matches_the_raycast,
+//   shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor)
 import { placeAt, type SceneGraph } from "../scene-graph.js";
 import { nodeAt, type SpatialDAG } from "../spatial-dag.js";
 import { hasLineOfSightDag, type TraceAabb } from "../hitscan.js";
+import { doorLeafBox, type DoorRuntime } from "../doors.js";
 
 /**
  * One scored candidate. `block` means a static/dynamic face cuts the candidate
@@ -35,16 +39,21 @@ export type CoverOptions = {
 };
 
 /**
- * AABB for every shut leaf. The DAG is static; these boxes are the dynamic
+ * The dynamic boxes for every shut leaf: the host's `doorLeafBox` shape
+ * (yaw, hinge, sill y). The DAG is static; these boxes are the dynamic
  * blockers the caller adds to `CoverOptions.dynamic`.
+ * @invariant A shut door's dynamic box is the host collision leaf; otherwise
+ *            the DAG LOS/cover sees an open gap. (test:
+ *            shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor)
+ * @post Every returned box has minY = position[1] and the yaw/hinge footprint.
  */
-export function shutDoorBoxes(doors: readonly { open: boolean; position: [number, number, number]; size: [number, number, number] }[]): TraceAabb[] {
+export function shutDoorBoxes(
+  doors: readonly Pick<DoorRuntime, "open" | "position" | "yaw" | "hinge" | "size">[],
+): TraceAabb[] {
   const boxes: TraceAabb[] = [];
   for (const door of doors) {
     if (door.open) continue;
-    const [x, , z] = door.position;
-    const [sx, sy, sz] = door.size;
-    boxes.push({ minX: x - sx / 2, maxX: x + sx / 2, minY: 0, maxY: sy, minZ: z - sz / 2, maxZ: z + sz / 2 });
+    boxes.push(doorLeafBox(door));
   }
   return boxes;
 }

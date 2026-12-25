@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { loadArena } from "../src/server/world-loader.ts";
 import { evaluateCover, findCoverPoints, nearestCover, shutDoorBoxes } from "../src/shared/bots/cover.ts";
 import { hasLineOfSightDag } from "../src/shared/hitscan.ts";
+import { doorLeafBox } from "../src/shared/doors.ts";
 import { createHostBotSense } from "../src/server/bot-sense.ts";
 import { createPawnHealth } from "../src/shared/health.ts";
 import { createMind, judge } from "../src/shared/bots/arbiter.ts";
@@ -73,13 +74,32 @@ test("nearestCover_uses_polygon_and_node_candidates", () => {
 });
 
 test("shutDoorBoxes_only_includes_closed_leaves", () => {
-  const boxes = shutDoorBoxes([
-    { open: false, position: [1, 0, 2], size: [1, 2, 0.2] },
-    { open: true, position: [5, 0, 6], size: [1, 2, 0.2] },
-  ]);
+  const left = { open: false, position: [1, 0, 2] as [number, number, number], size: [1, 2, 0.2] as [number, number, number], yaw: 0, hinge: "left" as const };
+  const open = { ...left, open: true, position: [5, 0, 6] as [number, number, number] };
+  const boxes = shutDoorBoxes([left, open]);
   assert.equal(boxes.length, 1);
-  assert.equal(boxes[0]!.minX, 0.5);
-  assert.equal(boxes[0]!.maxX, 1.5);
+  assert.deepEqual(boxes[0], doorLeafBox(left));
+});
+
+test("shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor", () => {
+  for (const yaw of [0, 90, 180, 270]) {
+    for (const hinge of ["left", "right"] as const) {
+      for (const y of [0, 6]) {
+        const door = {
+          open: false,
+          position: [1, y, 2] as [number, number, number],
+          size: [1, 2, 0.2] as [number, number, number],
+          yaw,
+          hinge,
+        };
+        const boxes = shutDoorBoxes([door]);
+        assert.equal(boxes.length, 1);
+        assert.deepEqual(boxes[0], doorLeafBox(door));
+        assert.equal(boxes[0]!.minY, y);
+        assert.equal(boxes[0]!.maxY, y + 2);
+      }
+    }
+  }
 });
 
 test("host_sense_exposes_a_cover_candidate", () => {

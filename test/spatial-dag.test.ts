@@ -66,7 +66,7 @@ test("bot_world_exposes_the_same_hash_and_dag", () => {
   assert.ok(bot.spatialDag()?.chunks.length);
 });
 
-import { hasLineOfSight, hasLineOfSightDag } from "../src/shared/hitscan.ts";
+import { hasLineOfSight, hasLineOfSightDag, sweepDag, traceHitscanDag } from "../src/shared/hitscan.ts";
 
 test("dag_los_agrees_with_the_flat_boxes_and_keeps_dynamic", () => {
   const loaded = loadArena();
@@ -105,13 +105,34 @@ test("exact_dag_is_the_raw_bake", () => {
 
 import { createArenaDoors } from "../src/server/doors.ts";
 import { shutDoorBoxes } from "../src/shared/bots/cover.ts";
-import { doorYawRadians } from "../src/shared/doors.ts";
+import { doorLeafBox, doorYawRadians, type DoorRuntime } from "../src/shared/doors.ts";
+
+function doorLeafRay(door: DoorRuntime) {
+  const leaf = doorLeafBox(door);
+  const yaw = doorYawRadians(door.yaw);
+  const nx = Math.sin(yaw);
+  const nz = Math.cos(yaw);
+  const center = {
+    x: (leaf.minX + leaf.maxX) / 2,
+    y: (leaf.minY + leaf.maxY) / 2,
+    z: (leaf.minZ + leaf.maxZ) / 2,
+  };
+  const from = { x: center.x - nx * 2, y: center.y, z: center.z - nz * 2 };
+  const to = { x: center.x + nx * 2, y: center.y, z: center.z + nz * 2 };
+  const dir = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+  return { from, to, dir, span: Math.hypot(dir.x, dir.y, dir.z), leaf };
+}
 
 test("host_live_door_blocks_then_opens", () => {
   const loaded = loadArena();
   const dag = loaded.spatialDag;
   assert.ok(dag);
-  const door = loaded.view.doors[0]!;
+  const door = loaded.view.doors.find((item) => {
+    if (item.position[1] < 5 || item.yaw === 0) return false;
+    const ray = doorLeafRay(item);
+    return hasLineOfSightDag(dag, ray.from, ray.to);
+  });
+  assert.ok(door, "no rotated/raised door with an open static aperture");
   const host = createArenaDoors({
     doors: loaded.view.doors,
     pawnOf: () => undefined,
@@ -124,15 +145,33 @@ test("host_live_door_blocks_then_opens", () => {
     const live = host.snapshot().find((row) => row.id === item.id);
     return { ...item, open: live?.open ?? item.open };
   }));
+  const ray = doorLeafRay(door);
   host.force(door.id, false);
-  const yaw = doorYawRadians(door.yaw);
-  const nx = Math.sin(yaw);
-  const nz = Math.cos(yaw);
-  const cx = door.position[0] + (door.size[0] / 2) * Math.cos(yaw);
-  const cz = door.position[2] - (door.size[0] / 2) * Math.sin(yaw);
-  const from = { x: cx - nx * 2, y: 1, z: cz - nz * 2 };
-  const to = { x: cx + nx * 2, y: 1, z: cz + nz * 2 };
-  assert.equal(hasLineOfSightDag(dag, from, to, boxes()), false);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, boxes()), false);
   host.force(door.id, true);
-  assert.equal(hasLineOfSightDag(dag, from, to, boxes()), true);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, boxes()), true);
+});
+
+test("closed_rotated_raised_door_blocks_dag_queries_and_open_passes", () => {
+  const loaded = loadArena();
+  const dag = loaded.spatialDag;
+  assert.ok(dag);
+  const door = loaded.view.doors.find((item) => {
+    if (item.position[1] < 5 || item.yaw === 0) return false;
+    const ray = doorLeafRay(item);
+    return hasLineOfSightDag(dag, ray.from, ray.to);
+  });
+  assert.ok(door, "no rotated/raised door with an open static aperture");
+  const ray = doorLeafRay(door);
+  const closed = shutDoorBoxes([{ ...door, open: false }]);
+  const open = shutDoorBoxes([{ ...door, open: true }]);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to), true);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, closed), false);
+  assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, open), true);
+  const closedShot = traceHitscanDag(ray.from, ray.dir, dag, closed, [], ray.span);
+  assert.ok(closedShot.distance < ray.span, "the closed leaf is the first hit");
+  const openShot = traceHitscanDag(ray.from, ray.dir, dag, open, [], ray.span);
+  assert.equal(openShot.distance < ray.span, false, "the open leaf lets the trace through");
+  assert.ok(sweepDag(ray.from, ray.to, dag, closed), "the closed leaf blocks the sweep");
+  assert.equal(sweepDag(ray.from, ray.to, dag, open), undefined, "the open leaf lets the sweep through");
 });

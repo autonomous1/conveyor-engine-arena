@@ -146,12 +146,12 @@ src/shared/ (26 files, 7671 lines)
   spawn-frame.ts 31L 3x
   svg-bounds.ts 144L 5x — Map extents from the `bounds` layer of an Inkscape design SVG.
   wire.ts 39L 2x — Snapshot revival shared by the browser client and a Node or Worker bot.
-src/shared/bots/ (10 files, 3005 lines)
+src/shared/bots/ (10 files, 3014 lines)
   actions.ts 965L 14x — Grounded GOAP actions over the scene graph.
   aim.ts 127L 5x — FightBack aim.
   arbiter.ts 378L 24x — Goal arbitration for a host wander bot.
   bot-tuning.ts 62L 2x
-  cover.ts 157L 6x
+  cover.ts 166L 6x
   flee.ts 270L 8x
   goals.ts 83L 6x — Mission goals.
   goap.ts 131L 8x
@@ -2807,7 +2807,7 @@ used by: src/client/scene-map.ts, src/server/game-manifest.ts, src/shared/arena-
 ### src/shared/doors.ts (274)
 Hinged doors.
 imports: src/shared/pickups.ts
-used by: packages/bot-client/src/input.ts, src/client/boot.ts, src/client/door-sound.ts, src/client/info-probe.ts, src/client/net.ts, src/server/doors.ts, src/server/game.ts, src/shared/bot-protocol.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts
+used by: packages/bot-client/src/input.ts, src/client/boot.ts, src/client/door-sound.ts, src/client/info-probe.ts, src/client/net.ts, src/server/doors.ts, src/server/game.ts, src/shared/bot-protocol.ts, src/shared/bots/cover.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts
 - `DOOR_GAP_DEPTH_M` const :24 `= 2` — Inward depth of the stamped doorway, in meters.
   `@why` The leaf does not fill this.
 - `DOOR_USE_OUTWARD_M` const :28 `= 0.75` — Meters outside the hinge plane where a pawn in front of the leaf can still use it.
@@ -3719,23 +3719,26 @@ used by: src/server/bot-brain.ts, src/shared/bots/aim.ts, src/shared/bots/arbite
   `@why` One frozen object so a playtest change is a number, not a hunt through the arbiter and the executor.
 - `BotTuning` type :62 `= typeof BOT_TUNING` — Bot Tuning type.
 
-### src/shared/bots/cover.ts (157)
-imports: src/shared/hitscan.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
+### src/shared/bots/cover.ts (166)
+imports: src/shared/doors.ts, src/shared/hitscan.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
 used by: packages/bot-client/src/brain/steps.ts, src/server/arena-host.ts, src/server/bot-brain.ts, src/server/bot-sense.ts
-- `CoverPoint` type :16 `= { x: number; y: number; z: number; score: number; block: boolean; los: boolean; dist: number; angle: number; source: "ring" | "polygon" | "node"; }` — One scored candidate.
-- `CoverOptions` type :31 `= { idealDistance?: number; dynamic?: readonly TraceAabb[]; limit?: number; }` — Cover query tuning and the current dynamic blockers.
-- `shutDoorBoxes` fn :41 `(doors: readonly { open: boolean; position: [number, number, number]; size: [number, number, number] }[]): TraceAabb[]` — AABB for every shut leaf.
-- `EYE` const (local) :52 `= 1.6`
-- `CHEST` const (local) :53 `= 1.2`
-- `pointAt` fn (local) :55 `(x: number, y: number, z: number): { x: number; y: number; z: number }`
-- `angleOf` fn (local) :59 `(from: { x: number; z: number }, to: { x: number; z: number }): number`
-- `evaluateCover` fn :68 `(dag: SpatialDAG, point: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, opts: CoverOptions = {}): CoverPoint` — Score one candidate against the target.
+- `CoverPoint` type :20 `= { x: number; y: number; z: number; score: number; block: boolean; los: boolean; dist: number; angle: number; source: "ring" | "polygon" | "node"; }` — One scored candidate.
+- `CoverOptions` type :35 `= { idealDistance?: number; dynamic?: readonly TraceAabb[]; limit?: number; }` — Cover query tuning and the current dynamic blockers.
+- `shutDoorBoxes` fn :50 `(doors: readonly Pick<DoorRuntime, "open" | "position" | "yaw" | "hinge" | "size">[]): TraceAabb[]` — The dynamic boxes for every shut leaf: the host's `doorLeafBox` shape (yaw, hinge, sill y).
+  `@invariant` A shut door's dynamic box is the host collision leaf; otherwise the DAG LOS/cover sees an open gap. (test: shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor)
+  `@post` Every returned box has minY = position[1] and the yaw/hinge footprint.
+  calls: `doorLeafBox`
+- `EYE` const (local) :61 `= 1.6`
+- `CHEST` const (local) :62 `= 1.2`
+- `pointAt` fn (local) :64 `(x: number, y: number, z: number): { x: number; y: number; z: number }`
+- `angleOf` fn (local) :68 `(from: { x: number; z: number }, to: { x: number; z: number }): number`
+- `evaluateCover` fn :77 `(dag: SpatialDAG, point: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, opts: CoverOptions = {}): CoverPoint` — Score one candidate against the target.
   `@post` `block === !los`; the score is finite for finite points.
   calls: `angleOf`, `hasLineOfSightDag`, `pointAt`
-- `findCoverPoints` fn :89 `(dag: SpatialDAG, graph: SceneGraph, eye: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, opts: CoverOptions = {}): CoverPoin…` — Candidate points around the target place: a ring plus the place polygon.
+- `findCoverPoints` fn :98 `(dag: SpatialDAG, graph: SceneGraph, eye: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, opts: CoverOptions = {}): CoverPoin…` — Candidate points around the target place: a ring plus the place polygon.
   `@post` Every candidate is finite and at the target floor height.
   calls: `evaluateCover`, `nodeAt`, `placeAt`
-- `nearestCover` fn :140 `(dag: SpatialDAG, graph: SceneGraph | undefined, from: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, opts: CoverOptions = {…` — Closest scored candidate to `from`, preferring a blocked one.
+- `nearestCover` fn :149 `(dag: SpatialDAG, graph: SceneGraph | undefined, from: { x: number; y: number; z: number }, target: { x: number; y: number; z: number }, opts: CoverOptions = {…` — Closest scored candidate to `from`, preferring a blocked one.
   `@post` Undefined only when the candidate list is empty.
   calls: `findCoverPoints`
 
@@ -4370,7 +4373,7 @@ used by: src/util/bake-map-page.ts
 `anchorForPlace` src/shared/bots/actions.ts:896 fn
 `angleDiff` packages/bot-client/src/brain/sense.ts:149 fn
 `angleDiff` packages/bot-client/src/brain/steps.ts:844 fn
-`angleOf` src/shared/bots/cover.ts:59 fn
+`angleOf` src/shared/bots/cover.ts:68 fn
 `angleTo` packages/bot-client/src/tactics.ts:55 fn
 `ANGRY_STAND_M` src/server/game.ts:397 const
 `AnyPlace` src/shared/scene-graph.ts:72 type
@@ -4642,7 +4645,7 @@ used by: src/util/bake-map-page.ts
 `checkSceneGraphAuth` src/server/auth/gate.ts:64 async fn
 `checkShaft` src/shared/scene-graph.ts:358 fn
 `checkStairJoins` src/shared/scene-graph.ts:388 fn
-`CHEST` src/shared/bots/cover.ts:53 const
+`CHEST` src/shared/bots/cover.ts:62 const
 `chooseCombatGoal` packages/bot-client/src/brain/policy.ts:107 fn
 `chooseGoal` src/shared/bots/goap.ts:114 fn
 `choosePlan` packages/bot-client/src/brain/planner.ts:117 fn
@@ -4731,8 +4734,8 @@ used by: src/util/bake-map-page.ts
 `costRow` src/shared/bots/actions.ts:816 fn
 `costsFrom` src/shared/nav/route.ts:481 fn
 `countText` src/client/rates.ts:104 fn
-`CoverOptions` src/shared/bots/cover.ts:31 type
-`CoverPoint` src/shared/bots/cover.ts:16 type
+`CoverOptions` src/shared/bots/cover.ts:35 type
+`CoverPoint` src/shared/bots/cover.ts:20 type
 `coverScore` packages/bot-client/src/tactics.ts:191 fn
 `CrateObs` packages/bot-client/src/brain-json.ts:929 type
 `createAabbDebug` src/client/aabb-debug.ts:89 fn
@@ -4992,7 +4995,7 @@ used by: src/util/bake-map-page.ts
 `EVADE_UNDER_FIRE_PRIORITY` src/shared/bots/arbiter.ts:58 const
 `evadeVerdict` src/shared/bots/arbiter.ts:331 fn
 `evaluate` packages/bot-client/src/brain-json.ts:670 fn
-`evaluateCover` src/shared/bots/cover.ts:68 fn
+`evaluateCover` src/shared/bots/cover.ts:77 fn
 `ExampleApp.addCrate` src/app.ts:117 method
 `ExampleApp.arena` src/app.ts:95 static method
 `ExampleApp.authoritativeHash` src/app.ts:64 readonly prop
@@ -5042,7 +5045,7 @@ used by: src/util/bake-map-page.ts
 `EYE_HEIGHT` src/shared/look.ts:43 const
 `EYE_M` src/shared/info-probe.ts:27 const
 `EYE_Y` src/util/map-camera.ts:21 const
-`EYE` src/shared/bots/cover.ts:52 const
+`EYE` src/shared/bots/cover.ts:61 const
 `eyeLook` src/shared/look.ts:122 fn
 `eyeOf` packages/bot-client/src/tactics.ts:63 fn
 `FaceHit` src/shared/hitscan.ts:797 type
@@ -5062,7 +5065,7 @@ used by: src/util/bake-map-page.ts
 `fileUnderWeb` src/server/main.ts:41 fn
 `fillAlpha` src/client/scene-map.ts:774 fn
 `findClip` src/shared/movements.ts:40 fn
-`findCoverPoints` src/shared/bots/cover.ts:89 fn
+`findCoverPoints` src/shared/bots/cover.ts:98 fn
 `findLocalPath` src/shared/nav/grid.ts:261 fn
 `findPawn` src/shared/bots/sense.ts:216 fn
 `findRegionPath` src/shared/nav/regions.ts:395 fn
@@ -5613,7 +5616,7 @@ used by: src/util/bake-map-page.ts
 `navView` src/server/game.ts:837 fn
 `NavView` src/shared/nav/legs.ts:69 type
 `NEAR` src/util/map-camera.ts:22 const
-`nearestCover` src/shared/bots/cover.ts:140 fn
+`nearestCover` src/shared/bots/cover.ts:149 fn
 `nearestCoverPoint` packages/bot-client/src/brain-json.ts:1123 fn
 `nearestExisting` src/server/auth/token-cli.ts:67 fn
 `nearestFreeCell` packages/bot-client/src/nav/move.ts:365 fn
@@ -5910,7 +5913,7 @@ used by: src/util/bake-map-page.ts
 `Point` src/shared/bots/actions.ts:62 type
 `Point` src/shared/nav/follow.ts:159 type
 `Point` src/shared/nav/route.ts:75 type
-`pointAt` src/shared/bots/cover.ts:55 fn
+`pointAt` src/shared/bots/cover.ts:64 fn
 `pointInBox` src/server/game.ts:877 fn
 `pointInPolygon` src/shared/elevators.ts:276 fn
 `pointInPolygon` src/shared/nav/legs.ts:244 fn
@@ -6306,7 +6309,7 @@ used by: src/util/bake-map-page.ts
 `SHOW_COLLISION_STORAGE_KEY` src/client/options.ts:22 const
 `SHOW_SCENE_MAP_STORAGE_KEY` src/client/options.ts:30 const
 `shutDoorBoxes` packages/bot-client/src/brain/steps.ts:152 fn
-`shutDoorBoxes` src/shared/bots/cover.ts:41 fn
+`shutDoorBoxes` src/shared/bots/cover.ts:50 fn
 `shutDoors` src/shared/nav/legs.ts:388 fn
 `shutIds` src/server/game.ts:829 fn
 `shutNearStand` packages/bot-client/src/nav/move.ts:200 fn
