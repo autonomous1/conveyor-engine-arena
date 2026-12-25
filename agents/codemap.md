@@ -83,8 +83,8 @@ src/client/ (36 files, 10735 lines)
   solo-main.ts 5L
   solo.ts 112L 1x
   viewmodel.ts 101L 3x
-src/server/ (31 files, 9249 lines)
-  arena-host.ts 933L 8x
+src/server/ (31 files, 9256 lines)
+  arena-host.ts 935L 8x
   audit.ts 22L 1x
   bot-brain.ts 978L 8x — Host brain for the unowned wander bots.
   bot-label.ts 101L 4x — Host debug labels for unowned wander bots.
@@ -96,7 +96,7 @@ src/server/ (31 files, 9249 lines)
   game-files-fetch.ts 132L 3x
   game-files-node.ts 105L 4x
   game-files.ts 10L 1x
-  game-manifest.ts 2367L 8x
+  game-manifest.ts 2372L 8x
   game.ts 1292L 23x
   grenade.ts 225L 2x
   health.ts 78L 3x
@@ -119,7 +119,7 @@ src/server/auth/ (3 files, 715 lines)
   gate.ts 120L 7x
   token-cli.ts 324L
   tokens.ts 271L 18x
-src/shared/ (26 files, 7671 lines)
+src/shared/ (26 files, 7722 lines)
   anim-speed.ts 139L 13x — Clip playback rate from ground speed, so walk and run feet do not skate.
   arena-view.ts 386L 12x — What the server derived from the game manifest and serves to the client.
   asset-base.ts 13L 1x
@@ -142,7 +142,7 @@ src/shared/ (26 files, 7671 lines)
   pickups.ts 370L 23x — Arena pickups.
   scene-graph.ts 743L 20x — Scene graph loaded from `scene.sceneGraph`.
   shadows.ts 44L 5x
-  spatial-dag.ts 189L 9x
+  spatial-dag.ts 240L 11x
   spawn-frame.ts 31L 3x
   svg-bounds.ts 144L 5x — Map extents from the `bounds` layer of an Inkscape design SVG.
   wire.ts 39L 2x — Snapshot revival shared by the browser client and a Node or Worker bot.
@@ -1858,7 +1858,7 @@ used by: src/client/boot.ts
 - `createViewModel` fn :61 `(camera: THREE.Camera, scene: THREE.Scene, renderer?: THREE.WebGLRenderer): ViewModel` — Creates View Model.
   calls: `attachKtx2Loader`, `mountWeaponMesh`
 
-### src/server/arena-host.ts (933)
+### src/server/arena-host.ts (935)
 imports: src/server/bot-brain.ts, src/server/bot-label.ts, src/server/bot-sense.ts, src/server/claims.ts, src/server/doors.ts, src/server/elevators.ts, src/server/fire.ts, src/server/game.ts, src/server/grenade.ts, src/server/host-path.ts, src/server/messages.ts, src/server/pickups.ts, src/server/players.ts, src/server/rate-limited-log.ts, src/server/seats.ts, src/server/snapshot-store.ts, src/server/telemetry.ts, src/server/world-loader.ts, src/shared/audit.ts, src/shared/bots/cover.ts, src/shared/bots/sense.ts, src/shared/health.ts, src/shared/hitscan.ts, src/shared/model-choice.ts, src/shared/movements.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spawn-frame.ts
 pkgs: conveyor-engine-transport-ws
 used by: src/client/solo.ts, src/server/main.ts
@@ -1872,34 +1872,34 @@ used by: src/client/solo.ts, src/server/main.ts
 - `ArenaSession` type :111 `= { arenaJson: string; sceneGraphJson?: string; sceneGraphHash?: string; regionsJson?: string; regionsHash?: string; sceneGraphReady: Promise<void>; botSense: …` — Arena Session type.
 - `createArenaHost` fn :136 `(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession` — Authoritative arena host with no Node imports.
   calls: `applyPawnModel`, `canonicalJson`, `claimClearSpawn`, `clientIdFor`, `closeLine`, `createArenaClaims`, `createArenaDoors`, `createArenaElevators`, `createArenaFire`, `createArenaGrenades`, `createArenaMessages`, `createAudit`, `createBotLabelHost`, `createDoorBlockers`, `createHeldInputs`, `createHostBotBrain`, `createHostBotSense`, `createMatchTelemetry`, `createPawnHealth`, `createPawnKit`, `createPickupHost`, `createRateLimitedLog`, `createSnapshotStore`, `decodeMoveButtons` … (+28 more)
-- `socketFromConn` fn :721 `(conn: HostConn, refused: Set<number>, drop: (clientId: number) => void, onArena: (socket: TransportSocket, frame: unknown) => void, stamp: (text: string) => s…` — socket From Conn.
+- `socketFromConn` fn :723 `(conn: HostConn, refused: Set<number>, drop: (clientId: number) => void, onArena: (socket: TransportSocket, frame: unknown) => void, stamp: (text: string) => s…` — socket From Conn.
   calls: `createHostSocketPaths`, `isWelcomeText`, `refusedWelcome`
-- `spectateHello` fn (local) :777 `(hello: object): boolean`
-- `SNAP_TIMEOUT_MS` const (local) :781 `= 3_000`
-- `PNG_PREFIX` const (local) :782 `= "data:image/png;base64,"`
-- `PNG_MAX_CHARS` const (local) :783 `= 4_000_000`
-- `SNAP_ID_MAX` const (local) :784 `= 64`
-- `SnapVec` type (local) :786 `= { x: number; y: number; z: number }`
-- `SnapLook` type (local) :788 `= { eye: SnapVec; target: SnapVec; fovDeg: number }`
-- `SnapFollow` type (local) :790 `= { entityId: number; back: number; up: number }`
-- `SnapAsk` type (local) :792 `= { id?: string; lookFrom?: SnapLook; follow?: SnapFollow; waitFrames?: number; }`
-- `isQaSnapshotFrame` fn (local) :799 `(frame: unknown): frame is { t: "qaSnapshot" }`
-- `isQaSnapshotDataFrame` fn (local) :803 `(frame: unknown): frame is { t: "qaSnapshotData" }`
-- `parseQaSnapshotAsk` fn (local) :807 `(frame: { t: "qaSnapshot" }): { ok: true; ask: SnapAsk } | { ok: false; id?: string }`
+- `spectateHello` fn (local) :779 `(hello: object): boolean`
+- `SNAP_TIMEOUT_MS` const (local) :783 `= 3_000`
+- `PNG_PREFIX` const (local) :784 `= "data:image/png;base64,"`
+- `PNG_MAX_CHARS` const (local) :785 `= 4_000_000`
+- `SNAP_ID_MAX` const (local) :786 `= 64`
+- `SnapVec` type (local) :788 `= { x: number; y: number; z: number }`
+- `SnapLook` type (local) :790 `= { eye: SnapVec; target: SnapVec; fovDeg: number }`
+- `SnapFollow` type (local) :792 `= { entityId: number; back: number; up: number }`
+- `SnapAsk` type (local) :794 `= { id?: string; lookFrom?: SnapLook; follow?: SnapFollow; waitFrames?: number; }`
+- `isQaSnapshotFrame` fn (local) :801 `(frame: unknown): frame is { t: "qaSnapshot" }`
+- `isQaSnapshotDataFrame` fn (local) :805 `(frame: unknown): frame is { t: "qaSnapshotData" }`
+- `parseQaSnapshotAsk` fn (local) :809 `(frame: { t: "qaSnapshot" }): { ok: true; ask: SnapAsk } | { ok: false; id?: string }`
   calls: `parseSnapFollow`, `parseSnapLook`
-- `parseSnapLook` fn (local) :839 `(value: unknown): SnapLook | undefined`
+- `parseSnapLook` fn (local) :841 `(value: unknown): SnapLook | undefined`
   calls: `parseSnapVec`
-- `parseSnapFollow` fn (local) :850 `(value: unknown): SnapFollow | undefined`
-- `parseSnapVec` fn (local) :867 `(value: unknown): SnapVec | undefined`
-- `readQaSnapshotData` fn (local) :875 `(frame: { t: "qaSnapshotData" }): { id: string; png: string } | undefined`
-- `isTeleportFrame` fn (local) :882 `(frame: unknown): frame is { t: "teleport" }`
-- `finiteTeleport` fn (local) :886 `(frame: { t: "teleport" }): { x: number; y: number; z: number; yaw: number } | undefined`
-- `clientIdFor` fn (local) :897 `(engine: EngineWsServer, socket: TransportSocket): number | undefined`
-- `mayBeWelcome` fn :910 `(text: string): boolean` — Cheap pre-check before parsing an outbound frame.
+- `parseSnapFollow` fn (local) :852 `(value: unknown): SnapFollow | undefined`
+- `parseSnapVec` fn (local) :869 `(value: unknown): SnapVec | undefined`
+- `readQaSnapshotData` fn (local) :877 `(frame: { t: "qaSnapshotData" }): { id: string; png: string } | undefined`
+- `isTeleportFrame` fn (local) :884 `(frame: unknown): frame is { t: "teleport" }`
+- `finiteTeleport` fn (local) :888 `(frame: { t: "teleport" }): { x: number; y: number; z: number; yaw: number } | undefined`
+- `clientIdFor` fn (local) :899 `(engine: EngineWsServer, socket: TransportSocket): number | undefined`
+- `mayBeWelcome` fn :912 `(text: string): boolean` — Cheap pre-check before parsing an outbound frame.
   `@why` Every frame on this path is produced by JSON.stringify (encodeFrame), so a welcome always contains this exact token. False positives fall through to the full parse; there are no false negatives for stringify output.
-- `isWelcomeText` fn (local) :914 `(text: string): boolean`
+- `isWelcomeText` fn (local) :916 `(text: string): boolean`
   calls: `mayBeWelcome`
-- `refusedWelcome` fn (local) :924 `(text: string, refused: Set<number>): number | undefined`
+- `refusedWelcome` fn (local) :926 `(text: string, refused: Set<number>): number | undefined`
   calls: `mayBeWelcome`
 
 ### src/server/audit.ts (22)
@@ -2070,121 +2070,121 @@ used by: src/client/game-files-node-stub.ts, src/server/game-files-fetch.ts, src
 - `GameFiles` type :7 `= { text(ref: string): string | undefined; bytes(uri: string): Uint8Array | undefined; }` — Synchronous reads of the installed game.
   `@post` Both return undefined when the file is absent; a path that is not allowed throws.
 
-### src/server/game-manifest.ts (2367)
-imports: src/server/placements-file.ts, src/shared/arena-view.ts, src/shared/building-profile.ts, src/shared/movements.ts, src/shared/nav/regions.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/shadows.ts
+### src/server/game-manifest.ts (2372)
+imports: src/server/placements-file.ts, src/shared/arena-view.ts, src/shared/building-profile.ts, src/shared/movements.ts, src/shared/nav/regions.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/shadows.ts, src/shared/spatial-dag.ts
 pkgs: conveyor-engine-assets
 used by: src/server/game-files-fetch.ts, src/server/game-files-node.ts, src/server/load-game.ts
-- `GameIssue` type :33 `= { path: string; message: string }` — Game Issue type.
-- `GameManifestError` class :38 `extends Error` — Game Manifest Error.
-  - `issues` readonly prop :39 `: GameIssue[]`
-  - `constructor` ctor :40 `(issues: GameIssue[])`
-- `CompiledGame` type :50 `= { view: ArenaView; definition: StaticWorldDefinition; engineManifest: EngineManifest; collision: CollisionArtifact; authoritativeHash: string; presentationHa…` — Compiled Game type.
-- `AssetRec` type (local) :71 `= { id: string; kind: "texture" | "model" | "audio"; uri: string; mediaType: string; licenseId: string; origin: string; notes?: string; scale?: number; shape?:…`
-- `FaceRec` type (local) :95 `= { model: string; modelPath: string; position?: [number, number, number]; yaw?: number; scale?: number; }` — A wall face from the manifest.
-- `KNOWN_ORIGINS` const (local) :104 `= new Set(…)`
-- `WALL_IDS` const (local) :109 `= … as const`
-- `spawnHitsBox` fn (local) :112 `(spawn: { x: number; y: number; z: number }, radius: number, height: number, box: { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY…` — Same clearance rule as the kernel spawn check.
-- `isObject` fn (local) :126 `(value: unknown): value is Record<string, unknown>`
-- `parseCharacterAnimations` fn (local) :130 `(raw: unknown, path: string, issues: GameIssue[]): Record<Movement, CharacterAnimation> | undefined`
+- `GameIssue` type :34 `= { path: string; message: string }` — Game Issue type.
+- `GameManifestError` class :39 `extends Error` — Game Manifest Error.
+  - `issues` readonly prop :40 `: GameIssue[]`
+  - `constructor` ctor :41 `(issues: GameIssue[])`
+- `CompiledGame` type :51 `= { view: ArenaView; definition: StaticWorldDefinition; engineManifest: EngineManifest; collision: CollisionArtifact; authoritativeHash: string; presentationHa…` — Compiled Game type.
+- `AssetRec` type (local) :72 `= { id: string; kind: "texture" | "model" | "audio"; uri: string; mediaType: string; licenseId: string; origin: string; notes?: string; scale?: number; shape?:…`
+- `FaceRec` type (local) :96 `= { model: string; modelPath: string; position?: [number, number, number]; yaw?: number; scale?: number; }` — A wall face from the manifest.
+- `KNOWN_ORIGINS` const (local) :105 `= new Set(…)`
+- `WALL_IDS` const (local) :110 `= … as const`
+- `spawnHitsBox` fn (local) :113 `(spawn: { x: number; y: number; z: number }, radius: number, height: number, box: { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY…` — Same clearance rule as the kernel spawn check.
+- `isObject` fn (local) :127 `(value: unknown): value is Record<string, unknown>`
+- `parseCharacterAnimations` fn (local) :131 `(raw: unknown, path: string, issues: GameIssue[]): Record<Movement, CharacterAnimation> | undefined`
   calls: `isObject`, `parseClipRate`
-- `parseClipRate` fn (local) :185 `(value: Record<string, unknown>, field: string, issues: GameIssue[]): { referenceSpeed?: number; minTimeScale?: number; maxTimeScale?: number } | undefined` — Optional client playback fields.
-- `parseInstance` fn (local) :208 `(value: unknown, path: string, issues: GameIssue[]): "static" | undefined` — Only `"static"` is instanced.
-- `optionalAnimation` fn (local) :216 `(value: unknown, path: string, animations: Record<Movement, CharacterAnimation> | undefined, issues: GameIssue[]): string | undefined` — Asset field `animation` names a key in `animations`, such as `"idle"`.
-- `takePickupAmount` fn (local) :234 `(value: unknown, path: string, issues: GameIssue[], fallback: number): number`
-- `drawsAsProp` fn (local) :247 `(asset: AssetRec): boolean` — Scale other than 1 is a prop.
-- `EXPLOSION_ASSET` const (local) :253 `= "grenade-explosion"`
-- `LASER_IMPACT_ASSET` const (local) :254 `= "laser-impact"`
-- `SURFACE_EXPLOSION_ASSET` const (local) :255 `= "grenade-surface-explosion"`
-- `SURFACE_EXPLOSION_SIZE_FALLBACK` const (local) :257 `= 4` — Fallback world size when the grenade-explosion sheet is also absent.
-- `grenadeProjectile` fn (local) :264 `(docAssets: unknown, issues: GameIssue[]): { impact?: "explode" | "bounce"; damage?: number } | undefined` — `projectile` block on the `grenade` model.
+- `parseClipRate` fn (local) :186 `(value: Record<string, unknown>, field: string, issues: GameIssue[]): { referenceSpeed?: number; minTimeScale?: number; maxTimeScale?: number } | undefined` — Optional client playback fields.
+- `parseInstance` fn (local) :209 `(value: unknown, path: string, issues: GameIssue[]): "static" | undefined` — Only `"static"` is instanced.
+- `optionalAnimation` fn (local) :217 `(value: unknown, path: string, animations: Record<Movement, CharacterAnimation> | undefined, issues: GameIssue[]): string | undefined` — Asset field `animation` names a key in `animations`, such as `"idle"`.
+- `takePickupAmount` fn (local) :235 `(value: unknown, path: string, issues: GameIssue[], fallback: number): number`
+- `drawsAsProp` fn (local) :248 `(asset: AssetRec): boolean` — Scale other than 1 is a prop.
+- `EXPLOSION_ASSET` const (local) :254 `= "grenade-explosion"`
+- `LASER_IMPACT_ASSET` const (local) :255 `= "laser-impact"`
+- `SURFACE_EXPLOSION_ASSET` const (local) :256 `= "grenade-surface-explosion"`
+- `SURFACE_EXPLOSION_SIZE_FALLBACK` const (local) :258 `= 4` — Fallback world size when the grenade-explosion sheet is also absent.
+- `grenadeProjectile` fn (local) :265 `(docAssets: unknown, issues: GameIssue[]): { impact?: "explode" | "bounce"; damage?: number } | undefined` — `projectile` block on the `grenade` model.
   calls: `isObject`
-- `explosionSheet` fn (local) :297 `(docAssets: unknown, asset: AssetRec | undefined, fileBytes: ReadonlyMap<string, Uint8Array>, issues: GameIssue[]): ArenaExplosionSheet | undefined` — `sprite` block of the `grenade-explosion` texture asset.
+- `explosionSheet` fn (local) :298 `(docAssets: unknown, asset: AssetRec | undefined, fileBytes: ReadonlyMap<string, Uint8Array>, issues: GameIssue[]): ArenaExplosionSheet | undefined` — `sprite` block of the `grenade-explosion` texture asset.
   calls: `isObject`
-- `laserImpactSheet` fn (local) :372 `(docAssets: unknown, asset: AssetRec | undefined, absent: ReadonlySet<string>, fileBytes: ReadonlyMap<string, Uint8Array>, issues: GameIssue[]): ArenaExplosion…` — `sprite` block of the optional `laser-impact` texture asset.
+- `laserImpactSheet` fn (local) :373 `(docAssets: unknown, asset: AssetRec | undefined, absent: ReadonlySet<string>, fileBytes: ReadonlyMap<string, Uint8Array>, issues: GameIssue[]): ArenaExplosion…` — `sprite` block of the optional `laser-impact` texture asset.
   calls: `isObject`
-- `surfaceExplosionSheet` fn (local) :468 `(docAssets: unknown, asset: AssetRec | undefined, absent: ReadonlySet<string>, fileBytes: ReadonlyMap<string, Uint8Array>, defaultSize: number, issues: GameIss…` — `sprite` block of the optional `grenade-surface-explosion` texture asset.
+- `surfaceExplosionSheet` fn (local) :469 `(docAssets: unknown, asset: AssetRec | undefined, absent: ReadonlySet<string>, fileBytes: ReadonlyMap<string, Uint8Array>, defaultSize: number, issues: GameIss…` — `sprite` block of the optional `grenade-surface-explosion` texture asset.
   calls: `isObject`
-- `BEAM_FADE_DEFAULT_MS` const (local) :556 `= 1700`
-- `BEAM_DESPAWN_DELAY_DEFAULT_MS` const (local) :557 `= 1200`
-- `BEAM_MAX_MS` const (local) :558 `= 10000`
-- `BEAM_SHEETS` const (local) :559 `= … as const`
-- `beamSheet` fn (local) :568 `(docAssets: unknown, asset: AssetRec | undefined, absent: ReadonlySet<string>, fileBytes: ReadonlyMap<string, Uint8Array>, pawnHeight: number | undefined, issu…` — One beam overlay sheet (`beam-spawn`, `beam-despawn`).
+- `BEAM_FADE_DEFAULT_MS` const (local) :557 `= 1700`
+- `BEAM_DESPAWN_DELAY_DEFAULT_MS` const (local) :558 `= 1200`
+- `BEAM_MAX_MS` const (local) :559 `= 10000`
+- `BEAM_SHEETS` const (local) :560 `= … as const`
+- `beamSheet` fn (local) :569 `(docAssets: unknown, asset: AssetRec | undefined, absent: ReadonlySet<string>, fileBytes: ReadonlyMap<string, Uint8Array>, pawnHeight: number | undefined, issu…` — One beam overlay sheet (`beam-spawn`, `beam-despawn`).
   calls: `isObject`
-- `DOOR_SWING_DEFAULT_MS` const (local) :646 `= 400`
-- `DOOR_SWING_MIN_MS` const (local) :647 `= 50`
-- `DOOR_SWING_MAX_MS` const (local) :648 `= 10000`
-- `AUDIO_MEDIA_TYPES` const (local) :650 `= new Set(…)`
-- `audioBytesMatch` fn (local) :658 `(mediaType: string, bytes: Uint8Array): boolean` — MP3: an ID3 tag or an MPEG frame sync.
-- `audioKindName` fn (local) :670 `(mediaType: string): string`
-- `SOUND_ASSETS` const (local) :676 `: ReadonlyArray<readonly [ArenaSoundName, string]>` — Fixed asset id per effect, like `grenade-explosion` for the blast sprite.
-- `MAX_SOUND_VOICES` const (local) :689 `= 16`
-- `MAX_SOUND_VOLUME` const (local) :691 `= 2` — Linear effect gain.
-- `soundEffects` fn (local) :697 `(docAssets: unknown, assets: ReadonlyMap<string, AssetRec>, absent: ReadonlySet<string>, issues: GameIssue[]): ArenaSounds | undefined` — `sound` block of each effect's `audio` asset.
+- `DOOR_SWING_DEFAULT_MS` const (local) :647 `= 400`
+- `DOOR_SWING_MIN_MS` const (local) :648 `= 50`
+- `DOOR_SWING_MAX_MS` const (local) :649 `= 10000`
+- `AUDIO_MEDIA_TYPES` const (local) :651 `= new Set(…)`
+- `audioBytesMatch` fn (local) :659 `(mediaType: string, bytes: Uint8Array): boolean` — MP3: an ID3 tag or an MPEG frame sync.
+- `audioKindName` fn (local) :671 `(mediaType: string): string`
+- `SOUND_ASSETS` const (local) :677 `: ReadonlyArray<readonly [ArenaSoundName, string]>` — Fixed asset id per effect, like `grenade-explosion` for the blast sprite.
+- `MAX_SOUND_VOICES` const (local) :690 `= 16`
+- `MAX_SOUND_VOLUME` const (local) :692 `= 2` — Linear effect gain.
+- `soundEffects` fn (local) :698 `(docAssets: unknown, assets: ReadonlyMap<string, AssetRec>, absent: ReadonlySet<string>, issues: GameIssue[]): ArenaSounds | undefined` — `sound` block of each effect's `audio` asset.
   calls: `isObject`, `parsePickupKind`
-- `logBuiltProp` fn (local) :744 `(id: string, model: string, item: Record<string, unknown>): void`
-- `modelScale` fn (local) :749 `(value: unknown, path: string, issues: GameIssue[]): number`
-- `parseFace` fn (local) :763 `(value: unknown, path: string, issues: GameIssue[]): FaceRec | undefined` — A face is an asset id, or `{ model, position?, yaw?, scale?
+- `logBuiltProp` fn (local) :745 `(id: string, model: string, item: Record<string, unknown>): void`
+- `modelScale` fn (local) :750 `(value: unknown, path: string, issues: GameIssue[]): number`
+- `parseFace` fn (local) :764 `(value: unknown, path: string, issues: GameIssue[]): FaceRec | undefined` — A face is an asset id, or `{ model, position?, yaw?, scale?
   calls: `cardinalYaw`, `isObject`, `modelScale`, `str`, `vec3`
-- `vec3` fn (local) :781 `(value: unknown, path: string, issues: GameIssue[]): [number, number, number] | undefined`
+- `vec3` fn (local) :782 `(value: unknown, path: string, issues: GameIssue[]): [number, number, number] | undefined`
   calls: `num`
-- `cardinalYaw` fn (local) :792 `(value: unknown, path: string, issues: GameIssue[]): number | undefined` — −90° is the same turn as 270°.
+- `cardinalYaw` fn (local) :793 `(value: unknown, path: string, issues: GameIssue[]): number | undefined` — −90° is the same turn as 270°.
   calls: `num`
-- `num` fn (local) :803 `(value: unknown, path: string, issues: GameIssue[]): number | undefined`
-- `str` fn (local) :811 `(value: unknown, path: string, issues: GameIssue[]): string | undefined`
-- `bool` fn (local) :820 `(value: unknown, path: string, issues: GameIssue[]): boolean | undefined` — Absent stays absent; anything not a boolean is an issue at `path`.
-- `isPublicAssetPath` fn (local) :828 `(uri: string): boolean`
-- `publicAssetUri` fn (local) :832 `(value: unknown, path: string, issues: GameIssue[]): string | undefined`
+- `num` fn (local) :804 `(value: unknown, path: string, issues: GameIssue[]): number | undefined`
+- `str` fn (local) :812 `(value: unknown, path: string, issues: GameIssue[]): string | undefined`
+- `bool` fn (local) :821 `(value: unknown, path: string, issues: GameIssue[]): boolean | undefined` — Absent stays absent; anything not a boolean is an issue at `path`.
+- `isPublicAssetPath` fn (local) :829 `(uri: string): boolean`
+- `publicAssetUri` fn (local) :833 `(value: unknown, path: string, issues: GameIssue[]): string | undefined`
   calls: `isPublicAssetPath`, `str`
-- `visualLayoutBytes` fn (local) :842 `(): Uint8Array`
-- `PlacementRef` type :854 `= { file: string; path: string }` — Placement Ref type.
-- `PlacementFileSource` type :859 `= { path: string; text: string; }` — Placement File Source type.
-- `CompileSources` type :868 `= { placementFiles?: PlacementFileSource[]; boundsFile?: PlacementFileSource; spawnPointsFile?: PlacementFileSource; playerSpawnPointsFile?: PlacementFileSourc…` — Compile Sources type.
-- `CollisionBox` type (local) :904 `= { id: number; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; }`
-- `placementRefsOf` fn :918 `(scene: unknown): { refs: PlacementRef[]; issues: GameIssue[] }` — `scene.placements` is a list of paths.
+- `visualLayoutBytes` fn (local) :843 `(): Uint8Array`
+- `PlacementRef` type :855 `= { file: string; path: string }` — Placement Ref type.
+- `PlacementFileSource` type :860 `= { path: string; text: string; }` — Placement File Source type.
+- `CompileSources` type :869 `= { placementFiles?: PlacementFileSource[]; boundsFile?: PlacementFileSource; spawnPointsFile?: PlacementFileSource; playerSpawnPointsFile?: PlacementFileSourc…` — Compile Sources type.
+- `CollisionBox` type (local) :905 `= { id: number; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; }`
+- `placementRefsOf` fn :919 `(scene: unknown): { refs: PlacementRef[]; issues: GameIssue[] }` — `scene.placements` is a list of paths.
   `@post` An absent field is an empty list, not an error.
   calls: `isObject`
-- `boundsObject` fn (local) :951 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, issues: GameIssue[]): Record<string, unknown> | undefined` — `scene.bounds` is the bounds object, or a path to a JSON file of that object.
+- `boundsObject` fn (local) :952 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, issues: GameIssue[]): Record<string, unknown> | undefined` — `scene.bounds` is the bounds object, or a path to a JSON file of that object.
   calls: `jsonObject`
-- `jsonObject` fn (local) :963 `(value: unknown, issuePath: string, file: PlacementFileSource | undefined, issues: GameIssue[]): Record<string, unknown> | undefined`
+- `jsonObject` fn (local) :964 `(value: unknown, issuePath: string, file: PlacementFileSource | undefined, issues: GameIssue[]): Record<string, unknown> | undefined`
   calls: `isObject`
-- `spawnList` fn (local) :997 `(scene: Record<string, unknown> | undefined, field: "spawnPoints" | "playerSpawnPoints", file: PlacementFileSource | undefined, issues: GameIssue[]): unknown[]` — Inline array, or a path to a JSON file that is that array.
-- `MAX_LIGHTS` const (local) :1033 `= 32`
-- `LIGHT_COLOR` const (local) :1034 `= /^#[0-9a-fA-F]{6}$/`
-- `sceneLights` fn (local) :1040 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, issues: GameIssue[]): ArenaView["lights"]` — `scene.lights` is an array, or a path to a rooms.lights.json object (or a bare array).
+- `spawnList` fn (local) :998 `(scene: Record<string, unknown> | undefined, field: "spawnPoints" | "playerSpawnPoints", file: PlacementFileSource | undefined, issues: GameIssue[]): unknown[]` — Inline array, or a path to a JSON file that is that array.
+- `MAX_LIGHTS` const (local) :1034 `= 32`
+- `LIGHT_COLOR` const (local) :1035 `= /^#[0-9a-fA-F]{6}$/`
+- `sceneLights` fn (local) :1041 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, issues: GameIssue[]): ArenaView["lights"]` — `scene.lights` is an array, or a path to a rooms.lights.json object (or a bare array).
   calls: `isObject`, `lightItems`, `parseLight`
-- `sceneElevators` fn (local) :1091 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, issues: GameIssue[]): ArenaElevator[]` — `scene.elevators` is an array, or a path to an elevators.json object.
+- `sceneElevators` fn (local) :1092 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, issues: GameIssue[]): ArenaElevator[]` — `scene.elevators` is an array, or a path to an elevators.json object.
   calls: `elevatorItems`, `parseElevator`
-- `sceneGraph` fn (local) :1136 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, doors: ArenaView["doors"], issues: GameIssue[]): SceneGraph | undefined` — `scene.sceneGraph` is a path to a scene-graph file.
+- `sceneGraph` fn (local) :1137 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, doors: ArenaView["doors"], issues: GameIssue[]): SceneGraph | undefined` — `scene.sceneGraph` is a path to a scene-graph file.
   calls: `parseSceneGraph`
-- `bakedRegions` fn (local) :1177 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, pawnRadius: number | undefined, pawnHeight: number | undefined, issues: GameI…` — `scene.regions` is a path to a baked region file.
+- `bakedRegions` fn (local) :1178 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, pawnRadius: number | undefined, pawnHeight: number | undefined, issues: GameI…` — `scene.regions` is a path to a baked region file.
   calls: `parseBakedRegions`
-- `warnShaftDrift` fn (local) :1214 `(graph: SceneGraph, elevators: readonly ArenaElevator[]): void` — Same shaft id should carry the same stops and landings.
+- `warnShaftDrift` fn (local) :1215 `(graph: SceneGraph, elevators: readonly ArenaElevator[]): void` — Same shaft id should carry the same stops and landings.
   calls: `sameLandings`, `sameNumbers`
-- `sameNumbers` fn (local) :1234 `(a: readonly number[], b: readonly number[]): boolean`
-- `sameLandings` fn (local) :1238 `(a: ElevatorPlace["landings"], b: ArenaElevator["landings"]): boolean`
-- `elevatorItems` fn (local) :1245 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
+- `sameNumbers` fn (local) :1235 `(a: readonly number[], b: readonly number[]): boolean`
+- `sameLandings` fn (local) :1239 `(a: ElevatorPlace["landings"], b: ArenaElevator["landings"]): boolean`
+- `elevatorItems` fn (local) :1246 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
   calls: `isObject`
-- `parseElevator` fn (local) :1264 `(value: unknown, index: number, issues: GameIssue[]): ArenaElevator | undefined`
+- `parseElevator` fn (local) :1265 `(value: unknown, index: number, issues: GameIssue[]): ArenaElevator | undefined`
   calls: `isObject`, `num`, `numList`, `optionalName`, `pairList`, `tripleList`
-- `optionalName` fn (local) :1322 `(value: unknown, path: string, issues: GameIssue[]): string | undefined` — Absent is fine.
-- `numList` fn (local) :1331 `(value: unknown, path: string, issues: GameIssue[]): number[] | undefined`
+- `optionalName` fn (local) :1323 `(value: unknown, path: string, issues: GameIssue[]): string | undefined` — Absent is fine.
+- `numList` fn (local) :1332 `(value: unknown, path: string, issues: GameIssue[]): number[] | undefined`
   calls: `num`
-- `pairList` fn (local) :1345 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number]> | undefined`
+- `pairList` fn (local) :1346 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number]> | undefined`
   calls: `num`
-- `tripleList` fn (local) :1366 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number, number]> | undefined`
+- `tripleList` fn (local) :1367 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number, number]> | undefined`
   calls: `vec3`
-- `lightItems` fn (local) :1380 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
+- `lightItems` fn (local) :1381 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
   calls: `isObject`
-- `parseLight` fn (local) :1399 `(value: unknown, index: number, issues: GameIssue[]): ArenaView["lights"][number] | undefined`
+- `parseLight` fn (local) :1400 `(value: unknown, index: number, issues: GameIssue[]): ArenaView["lights"][number] | undefined`
   calls: `cardinalYaw`, `isObject`, `num`, `str`, `vec3`
-- `sceneArray` fn (local) :1446 `(scene: Record<string, unknown> | undefined, key: string, path: string, issues: GameIssue[]): unknown[]`
-- `optionalFieldArray` fn (local) :1456 `(source: Record<string, unknown>, key: string, path: string, issues: GameIssue[]): unknown[] | undefined`
-- `partialScene` fn (local) :1467 `(value: unknown, file: string, issues: GameIssue[]): { spawns?: unknown[]; props?: unknown[]; collision?: unknown[] }` — Spawn points, props, and collision append.
+- `sceneArray` fn (local) :1447 `(scene: Record<string, unknown> | undefined, key: string, path: string, issues: GameIssue[]): unknown[]`
+- `optionalFieldArray` fn (local) :1457 `(source: Record<string, unknown>, key: string, path: string, issues: GameIssue[]): unknown[] | undefined`
+- `partialScene` fn (local) :1468 `(value: unknown, file: string, issues: GameIssue[]): { spawns?: unknown[]; props?: unknown[]; collision?: unknown[] }` — Spawn points, props, and collision append.
   calls: `isObject`, `optionalFieldArray`
-- `pushCollision` fn (local) :1481 `(items: unknown[], pathFor: (index: number) => string, issues: GameIssue[], seen: Set<number>, boxes: CollisionBox[]): void`
+- `pushCollision` fn (local) :1482 `(items: unknown[], pathFor: (index: number) => string, issues: GameIssue[], seen: Set<number>, boxes: CollisionBox[]): void`
   calls: `isObject`, `num`
-- `compileGame` fn :1509 `(doc: unknown, read: (uri: string) => Uint8Array | undefined, sources?: CompileSources): CompiledGame` — compile Game.
-  calls: `GameManifestError`, `attachBuildingProfiles`, `audioBytesMatch`, `audioKindName`, `bakedRegions`, `beamSheet`, `bool`, `boundsObject`, `cardinalYaw`, `drawsAsProp`, `explosionSheet`, `grenadeProjectile`, `interpretPlacements`, `isObject`, `laserImpactSheet`, `logBuiltProp`, `modelScale`, `num`, `optionalAnimation`, `parseCharacterAnimations`, `parseFace`, `parseInstance`, `parsePickupKind`, `partialScene` … (+16 more)
+- `compileGame` fn :1510 `(doc: unknown, read: (uri: string) => Uint8Array | undefined, sources?: CompileSources): CompiledGame` — compile Game.
+  calls: `GameManifestError`, `attachBuildingProfiles`, `audioBytesMatch`, `audioKindName`, `bakedRegions`, `beamSheet`, `bool`, `boundsObject`, `cardinalYaw`, `drawsAsProp`, `elevatorDynamicBoxes`, `explosionSheet`, `grenadeProjectile`, `interpretPlacements`, `isObject`, `laserImpactSheet`, `logBuiltProp`, `modelScale`, `num`, `optionalAnimation`, `parseCharacterAnimations`, `parseFace`, `parseInstance`, `parsePickupKind` … (+17 more)
 
 ### src/server/game.ts (1292)
 imports: src/server/audit.ts, src/server/health.ts, src/server/host-path.ts, src/server/telemetry.ts, src/server/tick-metrics.ts, src/server/wander-debug.ts, src/server/world-loader.ts, src/shared/arena-view.ts, src/shared/audit.ts, src/shared/doors.ts, src/shared/health.ts, src/shared/hitscan.ts, src/shared/look.ts, src/shared/movements.ts, src/shared/nav/follow.ts, src/shared/nav/funnel.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts, src/shared/nav/route.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
@@ -3485,28 +3485,32 @@ used by: src/client/arena-scene.ts, src/server/game-manifest.ts, src/shared/aren
 - `SETTINGS` const (local) :31 `: Record<ShadowQuality, ShadowSettings>`
 - `shadowSettings` fn :42 `(quality: ShadowQuality): ShadowSettings` — shadow Settings.
 
-### src/shared/spatial-dag.ts (189)
+### src/shared/spatial-dag.ts (240)
 pkgs: three, three-mesh-bvh
-used by: packages/bot-client/src/world.ts, src/server/bot-brain.ts, src/server/bot-sense.ts, src/server/fire.ts, src/server/game.ts, src/server/grenade.ts, src/server/world-loader.ts, src/shared/bots/cover.ts, src/shared/grenade.ts, src/shared/hitscan.ts, src/shared/nav/path.ts
-- `SpatialNode` type :15 `= { id: string; kind: string; bounds: Box3; parentId?: string; childIds: string[]; adjacency: string[]; }` — One hierarchy node: a building or a place.
+used by: packages/bot-client/src/world.ts, src/server/bot-brain.ts, src/server/bot-sense.ts, src/server/fire.ts, src/server/game-manifest.ts, src/server/game.ts, src/server/grenade.ts, src/server/world-loader.ts, src/shared/bots/cover.ts, src/shared/grenade.ts, src/shared/hitscan.ts, src/shared/nav/path.ts
+- `ElevatorLiftBounds` type :19 `= { id: string; bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }; polygon?: ReadonlyArray<readonly [number, number]>; }` — The elevator/lift bounds needed to select its dynamic overlay.
+- `elevatorDynamicBoxes` fn :38 `<T extends { id: number; minX: number; maxX: number; minZ: number; maxZ: number }>(elevators: readonly ElevatorLiftBounds[], aabbs: readonly T[], margin = 0.25…` — The elevator/lift dynamic AABBs: the host collision boxes around each elevator's bounds (the landing/door frame), selected from the static …
+  `@invariant` The raw DAG stays static; the lift boxes are the host AABBs (the 1,654 collision set) and the host collision is unchanged; the 412/430 sensor composes them as dynamic. (test: elevator_dynamic_overlay_composes_the_a_hall_elevator)
+  `@post` Each returned box is contained within `margin` of an elevator bounds in XZ (a building-wide floor slab that merely crosses the elevator is not a lift box).
+- `SpatialNode` type :66 `= { id: string; kind: string; bounds: Box3; parentId?: string; childIds: string[]; adjacency: string[]; }` — One hierarchy node: a building or a place.
   `@invariant` Static-only: a node has no door/pawn kind. (test: dag_nodes_are_places_not_dynamic_objects)
-- `StaticChunk` type :25 `= { id: string; nodeId: string; place: string; geometry: BufferGeometry; bvh: MeshBVH; bounds: Box3; }` — One static geometry chunk from the bake and its BVH.
-- `SpatialDAG` type :39 `= { hash: string; nodes: SpatialNode[]; chunks: StaticChunk[]; byId: ReadonlyMap<string, SpatialNode>; }` — The loaded static DAG: hierarchy plus queryable chunks.
+- `StaticChunk` type :76 `= { id: string; nodeId: string; place: string; geometry: BufferGeometry; bvh: MeshBVH; bounds: Box3; }` — One static geometry chunk from the bake and its BVH.
+- `SpatialDAG` type :90 `= { hash: string; nodes: SpatialNode[]; chunks: StaticChunk[]; byId: ReadonlyMap<string, SpatialNode>; }` — The loaded static DAG: hierarchy plus queryable chunks.
   `@post` `hash` is the raw bake's hash and covers the exact chunk geometry loaded; the AABB collision set is separate.
-- `SpatialHit` type :47 `= { chunkId: string; nodeId: string; distance: number; point: Vector3; normal: Vector3; }` — A ray hit on a static chunk.
-- `Encoded` type (local) :55 `= { __type: string; data: number[] }`
-- `revive` fn (local) :57 `(value: unknown): unknown`
-- `box` fn (local) :72 `(min: readonly number[], max: readonly number[]): Box3`
-- `loadSpatialDAG` fn :81 `(file: unknown): SpatialDAG | undefined` — Load a serialized DAG from the bake.
+- `SpatialHit` type :98 `= { chunkId: string; nodeId: string; distance: number; point: Vector3; normal: Vector3; }` — A ray hit on a static chunk.
+- `Encoded` type (local) :106 `= { __type: string; data: number[] }`
+- `revive` fn (local) :108 `(value: unknown): unknown`
+- `box` fn (local) :123 `(min: readonly number[], max: readonly number[]): Box3`
+- `loadSpatialDAG` fn :132 `(file: unknown): SpatialDAG | undefined` — Load a serialized DAG from the bake.
   `@post` Returns undefined for a malformed file; a rejected file never has partially built BVHs.
   calls: `box`, `revive`
-- `raycastFirst` fn :127 `(dag: SpatialDAG, from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDist = Infinity): SpatialHit | undefined` — First static triangle hit by a ray.
+- `raycastFirst` fn :178 `(dag: SpatialDAG, from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDist = Infinity): SpatialHit | undefined` — First static triangle hit by a ray.
   `@post` `maxDist` bounds the hit; dynamic objects are never tested.
-- `shapecast` fn :144 `(dag: SpatialDAG, center: Vector3, radius: number, cb?: (chunk: StaticChunk) => boolean): StaticChunk[]` — Chunks whose triangles intersect a sphere; the callback may stop the scan.
+- `shapecast` fn :195 `(dag: SpatialDAG, center: Vector3, radius: number, cb?: (chunk: StaticChunk) => boolean): StaticChunk[]` — Chunks whose triangles intersect a sphere; the callback may stop the scan.
   `@post` The callback sees only static chunk triangles.
-- `closestPointToPoint` fn :166 `(dag: SpatialDAG, point: Vector3): { chunkId: string; point: Vector3; distance: number } | undefined` — Closest static point to `point`, with its chunk.
+- `closestPointToPoint` fn :217 `(dag: SpatialDAG, point: Vector3): { chunkId: string; point: Vector3; distance: number } | undefined` — Closest static point to `point`, with its chunk.
   `@post` The returned point lies on a static triangle; no dynamic object competes.
-- `nodeAt` fn :181 `(dag: SpatialDAG, point: { x: number; y: number; z: number }): SpatialNode | undefined` — Smallest node whose bounds contain the point.
+- `nodeAt` fn :232 `(dag: SpatialDAG, point: { x: number; y: number; z: number }): SpatialNode | undefined` — Smallest node whose bounds contain the point.
   `@post` A point outside every node is undefined.
 
 ### src/shared/spawn-frame.ts (31)
@@ -4448,7 +4452,7 @@ used by: src/util/bake-map-page.ts
 `assembleSceneMap` src/client/scene-map.ts:271 fn
 `assertOutsideRepo` src/server/auth/token-cli.ts:84 fn
 `assetBase` src/shared/asset-base.ts:11 fn
-`AssetRec` src/server/game-manifest.ts:71 type
+`AssetRec` src/server/game-manifest.ts:72 type
 `assetUris` src/server/game-files-fetch.ts:91 fn
 `assignRoles` packages/bot-client/src/tactics.ts:107 fn
 `asSnapshot` src/shared/wire.ts:28 fn
@@ -4461,10 +4465,10 @@ used by: src/util/bake-map-page.ts
 `attachPlayInput` src/client/input.ts:163 fn
 `attr` src/shared/building-profile.ts:336 fn
 `AUDIENCE` src/server/auth/tokens.ts:57 const
-`AUDIO_MEDIA_TYPES` src/server/game-manifest.ts:650 const
-`audioBytesMatch` src/server/game-manifest.ts:658 fn
+`AUDIO_MEDIA_TYPES` src/server/game-manifest.ts:651 const
+`audioBytesMatch` src/server/game-manifest.ts:659 fn
 `AudioContextLike` src/client/audio.ts:77 type
-`audioKindName` src/server/game-manifest.ts:670 fn
+`audioKindName` src/server/game-manifest.ts:671 fn
 `AUDIT_FIELDS` src/shared/audit.ts:14 const
 `Audit` src/shared/audit.ts:94 interface
 `AuditCounters` src/shared/audit.ts:31 type
@@ -4505,17 +4509,17 @@ used by: src/util/bake-map-page.ts
 `BakedDoor` src/server/placements-file.ts:48 type
 `BakedPlaceRegions` src/shared/nav/regions.ts:79 type
 `bakedRegions` packages/bot-client/src/nav/move.ts:241 fn
-`bakedRegions` src/server/game-manifest.ts:1177 fn
+`bakedRegions` src/server/game-manifest.ts:1178 fn
 `BakedRegionsFile` src/shared/nav/regions.ts:89 type
 `baseEnv` packages/bot-client/src/brain-json.ts:1165 fn
 `BASIS_TRANSCODER` src/client/arena-scene.ts:63 const
 `basisFromMatrix` src/client/scene-map.ts:725 fn
 `basisLoader` src/client/arena-scene.ts:64 let
-`BEAM_DESPAWN_DELAY_DEFAULT_MS` src/server/game-manifest.ts:557 const
-`BEAM_FADE_DEFAULT_MS` src/server/game-manifest.ts:556 const
-`BEAM_MAX_MS` src/server/game-manifest.ts:558 const
-`BEAM_SHEETS` src/server/game-manifest.ts:559 const
-`beamSheet` src/server/game-manifest.ts:568 fn
+`BEAM_DESPAWN_DELAY_DEFAULT_MS` src/server/game-manifest.ts:558 const
+`BEAM_FADE_DEFAULT_MS` src/server/game-manifest.ts:557 const
+`BEAM_MAX_MS` src/server/game-manifest.ts:559 const
+`BEAM_SHEETS` src/server/game-manifest.ts:560 const
+`beamSheet` src/server/game-manifest.ts:569 fn
 `BearerAuth` src/server/auth/gate.ts:55 type
 `before` src/shared/nav/grid.ts:683 fn
 `before` src/shared/nav/regions.ts:540 fn
@@ -4526,7 +4530,7 @@ used by: src/util/bake-map-page.ts
 `BlockPawn` src/shared/health.ts:253 type
 `bodiesOverlap` src/shared/health.ts:308 fn
 `BookSample` packages/bot-client/src/nav/velocity.ts:20 type
-`bool` src/server/game-manifest.ts:820 fn
+`bool` src/server/game-manifest.ts:821 fn
 `BOOLEAN_OPS` packages/bot-client/src/brain-json.ts:646 const
 `boot` src/client/boot.ts:67 async fn
 `bootLanding` src/client/auth-key.ts:169 fn
@@ -4558,11 +4562,11 @@ used by: src/util/bake-map-page.ts
 `boundLabel` src/client/diag.ts:102 fn
 `Bounds2` src/client/arena-scene.ts:358 type
 `boundsArea` src/shared/nav/grid.ts:652 fn
-`boundsObject` src/server/game-manifest.ts:951 fn
+`boundsObject` src/server/game-manifest.ts:952 fn
 `boundsOverlap` src/shared/nav/grid.ts:669 fn
 `Box` src/server/wander-debug.ts:27 type
 `Box` src/shared/nav/regions.ts:118 type
-`box` src/shared/spatial-dag.ts:72 fn
+`box` src/shared/spatial-dag.ts:123 fn
 `boxFloorTop` src/shared/movements.ts:451 fn
 `BoxIndex` src/shared/nav/grid.ts:74 type
 `BRAIN_KEYS` packages/bot-client/src/team-json.ts:58 const
@@ -4623,7 +4627,7 @@ used by: src/util/bake-map-page.ts
 `capsuleBlocked` src/shared/nav/grid.ts:363 fn
 `capsuleOverlapsAabb` src/shared/pickups.ts:179 fn
 `capsulesFor` src/shared/grenade.ts:428 fn
-`cardinalYaw` src/server/game-manifest.ts:792 fn
+`cardinalYaw` src/server/game-manifest.ts:793 fn
 `cardinalYaw` src/server/placements-file.ts:241 fn
 `Cdp` src/util/bake-map.ts:339 type
 `cdpClient` src/util/bake-map.ts:341 fn
@@ -4676,7 +4680,7 @@ used by: src/util/bake-map-page.ts
 `clearWalk` src/server/game.ts:428 fn
 `ClientDiag` src/client/diag.ts:70 type
 `clientFaultText` src/shared/fire-debug.ts:151 fn
-`clientIdFor` src/server/arena-host.ts:897 fn
+`clientIdFor` src/server/arena-host.ts:899 fn
 `clientSeesPawn` src/server/health.ts:15 fn
 `ClipRate` src/shared/anim-speed.ts:33 type
 `clipTimeScale` src/shared/anim-speed.ts:46 fn
@@ -4688,13 +4692,13 @@ used by: src/util/bake-map-page.ts
 `closeInfo` src/client/net.ts:119 fn
 `closeLine` src/server/arena-host.ts:78 fn
 `closerFloorHit` src/shared/grenade.ts:403 fn
-`closestPointToPoint` src/shared/spatial-dag.ts:166 fn
+`closestPointToPoint` src/shared/spatial-dag.ts:217 fn
 `collect` src/shared/nav/grid.ts:386 fn
 `collectInfoCandidates` src/shared/info-probe.ts:264 fn
 `collectInstanceSamples` src/client/scene-map.ts:236 fn
 `collectObjectSamples` src/client/scene-map.ts:214 fn
 `collectTouches` src/shared/pickups.ts:205 fn
-`CollisionBox` src/server/game-manifest.ts:904 type
+`CollisionBox` src/server/game-manifest.ts:905 type
 `combatActionsFor` packages/bot-client/src/brain/policy.ts:76 fn
 `combatFactsFor` packages/bot-client/src/brain/policy.ts:61 fn
 `combatGoalsFor` packages/bot-client/src/brain/policy.ts:88 fn
@@ -4712,10 +4716,10 @@ used by: src/util/bake-map-page.ts
 `compareFar` src/shared/bots/flee.ts:263 fn
 `compareNear` src/shared/bots/sense.ts:223 fn
 `compile` src/shared/nav/route.ts:239 fn
-`CompiledGame` src/server/game-manifest.ts:50 type
-`compileGame` src/server/game-manifest.ts:1509 fn
+`CompiledGame` src/server/game-manifest.ts:51 type
+`compileGame` src/server/game-manifest.ts:1510 fn
 `compileInstalled` src/server/load-game.ts:38 fn
-`CompileSources` src/server/game-manifest.ts:868 type
+`CompileSources` src/server/game-manifest.ts:869 type
 `componentSpan` src/client/pawn-feet.ts:62 fn
 `componentTrack` src/client/pawn-feet.ts:90 fn
 `COMPOSED` src/client/placements.ts:19 const
@@ -4884,9 +4888,9 @@ used by: src/util/bake-map-page.ts
 `DOOR_PRESS_MS` src/server/bot-brain.ts:61 const
 `DOOR_REACH` src/shared/nav/funnel.ts:21 const
 `DOOR_STAND_M` src/shared/nav/follow.ts:70 const
-`DOOR_SWING_DEFAULT_MS` src/server/game-manifest.ts:646 const
-`DOOR_SWING_MAX_MS` src/server/game-manifest.ts:648 const
-`DOOR_SWING_MIN_MS` src/server/game-manifest.ts:647 const
+`DOOR_SWING_DEFAULT_MS` src/server/game-manifest.ts:647 const
+`DOOR_SWING_MAX_MS` src/server/game-manifest.ts:649 const
+`DOOR_SWING_MIN_MS` src/server/game-manifest.ts:648 const
 `DOOR_SWING_SECONDS` src/client/arena-scene.ts:395 const
 `DOOR_USE_OUTWARD_M` src/shared/doors.ts:28 const
 `DoorAxis` src/shared/nav/funnel.ts:17 type
@@ -4945,7 +4949,7 @@ used by: src/util/bake-map-page.ts
 `dpadX` src/shared/gamepad-map.ts:230 fn
 `dpadY` src/shared/gamepad-map.ts:223 fn
 `drawRoomLamps` src/client/arena-scene.ts:157 fn
-`drawsAsProp` src/server/game-manifest.ts:247 fn
+`drawsAsProp` src/server/game-manifest.ts:248 fn
 `dropPickupAabb` src/shared/pickups.ts:106 fn
 `dropSkinnedParent` src/client/pawn-feet.ts:151 fn
 `DT_MAX` src/client/follow-camera.ts:45 const
@@ -4958,8 +4962,10 @@ used by: src/util/bake-map-page.ts
 `ElevatorCall` src/shared/elevators.ts:57 type
 `ElevatorDoors` src/server/elevators.ts:42 type
 `elevatorDoorSide` src/shared/elevators.ts:138 fn
+`elevatorDynamicBoxes` src/shared/spatial-dag.ts:38 fn
 `elevatorFrame` src/shared/elevators.ts:242 fn
-`elevatorItems` src/server/game-manifest.ts:1245 fn
+`elevatorItems` src/server/game-manifest.ts:1246 fn
+`ElevatorLiftBounds` src/shared/spatial-dag.ts:19 type
 `ElevatorPhase` src/shared/elevators.ts:35 type
 `ElevatorPlace` src/shared/scene-graph.ts:55 type
 `elevatorPolygonBounds` src/shared/elevators.ts:151 fn
@@ -4977,7 +4983,7 @@ used by: src/util/bake-map-page.ts
 `EMPTY_VIEW` src/shared/nav/path.ts:36 const
 `EMPTY` src/server/tick-metrics.ts:51 const
 `emptyAudit` src/shared/audit.ts:41 fn
-`Encoded` src/shared/spatial-dag.ts:55 type
+`Encoded` src/shared/spatial-dag.ts:106 type
 `encodeMoveButtons` src/shared/movements.ts:598 fn
 `enqueueNoclipMove` src/shared/movements.ts:562 fn
 `enqueueOwnedMove` src/shared/movements.ts:696 fn
@@ -5025,7 +5031,7 @@ used by: src/util/bake-map-page.ts
 `ExitIndex` src/shared/bots/sense.ts:148 type
 `ExitPortal` src/shared/bots/sense.ts:138 type
 `expandHome` src/server/auth/token-cli.ts:29 fn
-`EXPLOSION_ASSET` src/server/game-manifest.ts:253 const
+`EXPLOSION_ASSET` src/server/game-manifest.ts:254 const
 `EXPLOSION_COLUMNS` src/client/explosion.ts:24 const
 `EXPLOSION_FPS` src/client/explosion.ts:36 const
 `EXPLOSION_FRAMES` src/client/explosion.ts:32 const
@@ -5038,7 +5044,7 @@ used by: src/util/bake-map-page.ts
 `explosionFrameOffset` src/client/explosion.ts:197 fn
 `ExplosionFx` src/client/explosion.ts:333 interface
 `ExplosionSheet` src/client/explosion.ts:174 type
-`explosionSheet` src/server/game-manifest.ts:297 fn
+`explosionSheet` src/server/game-manifest.ts:298 fn
 `exportPem` src/server/auth/token-cli.ts:167 fn
 `exposureText` src/client/rates.ts:109 fn
 `EXPR_OPS` packages/bot-client/src/brain-json.ts:439 const
@@ -5054,7 +5060,7 @@ used by: src/util/bake-map-page.ts
 `eyeLook` src/shared/look.ts:122 fn
 `eyeOf` packages/bot-client/src/tactics.ts:63 fn
 `FaceHit` src/shared/hitscan.ts:797 type
-`FaceRec` src/server/game-manifest.ts:95 type
+`FaceRec` src/server/game-manifest.ts:96 type
 `faceUnowned` src/server/game.ts:190 fn
 `Fact` src/shared/bots/goap.ts:6 type
 `FadedMaterials` src/client/presentation.ts:50 type
@@ -5082,7 +5088,7 @@ used by: src/util/bake-map-page.ts
 `finitePoint` src/client/laser.ts:90 fn
 `finitePoint` src/server/fire.ts:281 fn
 `finitePoint` src/server/grenade.ts:204 fn
-`finiteTeleport` src/server/arena-host.ts:886 fn
+`finiteTeleport` src/server/arena-host.ts:888 fn
 `finiteVec` src/client/shot-view.ts:11 fn
 `finiteVec` src/shared/info-probe.ts:523 fn
 `FIRE_DEBUG_PREFIX` src/shared/fire-debug.ts:11 const
@@ -5165,9 +5171,9 @@ used by: src/util/bake-map-page.ts
 `GAIT_HYSTERESIS` src/shared/anim-speed.ts:94 const
 `gaitForSpeed` src/shared/movements.ts:173 fn
 `GameFiles` src/server/game-files.ts:7 type
-`GameIssue` src/server/game-manifest.ts:33 type
-`GameManifestError.issues` src/server/game-manifest.ts:39 readonly prop
-`GameManifestError` src/server/game-manifest.ts:38 class
+`GameIssue` src/server/game-manifest.ts:34 type
+`GameManifestError.issues` src/server/game-manifest.ts:40 readonly prop
+`GameManifestError` src/server/game-manifest.ts:39 class
 `GAMEPAD_PROFILE_STORAGE_KEY` src/shared/look.ts:177 const
 `GamepadBindings` src/shared/look.ts:198 type
 `gamepadBindings` src/shared/look.ts:223 fn
@@ -5215,7 +5221,7 @@ used by: src/util/bake-map-page.ts
 `GrenadeImpact` src/shared/grenade.ts:85 type
 `GrenadePose` src/shared/grenade.ts:175 type
 `grenadePose` src/shared/grenade.ts:228 fn
-`grenadeProjectile` src/server/game-manifest.ts:264 fn
+`grenadeProjectile` src/server/game-manifest.ts:265 fn
 `GrenadeProps` src/client/grenade.ts:44 interface
 `GrenadeStep` src/shared/grenade.ts:293 type
 `GrenadeSurfaceNormal` src/shared/grenade.ts:166 type
@@ -5349,17 +5355,17 @@ used by: src/util/bake-map-page.ts
 `isObj` packages/bot-client/src/brain-json.ts:434 fn
 `isObject` packages/bot-client/src/brain-json.ts:650 fn
 `isObject` packages/bot-client/src/team-json.ts:61 fn
-`isObject` src/server/game-manifest.ts:126 fn
+`isObject` src/server/game-manifest.ts:127 fn
 `isObject` src/server/placements-file.ts:199 fn
 `isObject` src/shared/scene-graph.ts:733 fn
 `isPng` src/server/main.ts:62 fn
 `isPngContentType` src/server/main.ts:56 fn
 `isPoint` src/shared/nav/follow.ts:472 fn
 `isProfiles` src/server/game-files-node.ts:76 fn
-`isPublicAssetPath` src/server/game-manifest.ts:828 fn
+`isPublicAssetPath` src/server/game-manifest.ts:829 fn
 `isQaMode` src/client/qa.ts:65 fn
-`isQaSnapshotDataFrame` src/server/arena-host.ts:803 fn
-`isQaSnapshotFrame` src/server/arena-host.ts:799 fn
+`isQaSnapshotDataFrame` src/server/arena-host.ts:805 fn
+`isQaSnapshotFrame` src/server/arena-host.ts:801 fn
 `isRole` src/client/auth-key.ts:126 fn
 `isRole` src/server/auth/tokens.ts:81 fn
 `isRoomModel` src/client/arena-scene.ts:118 fn
@@ -5371,12 +5377,12 @@ used by: src/util/bake-map-page.ts
 `Issued` src/server/auth/token-cli.ts:199 type
 `issuedFile` src/server/auth/token-cli.ts:53 fn
 `ISSUER` src/server/auth/tokens.ts:56 const
-`isTeleportFrame` src/server/arena-host.ts:882 fn
-`isWelcomeText` src/server/arena-host.ts:914 fn
+`isTeleportFrame` src/server/arena-host.ts:884 fn
+`isWelcomeText` src/server/arena-host.ts:916 fn
 `isWhitelisted` packages/bot-client/src/brain-genome.ts:86 fn
 `joinBase` src/server/game-files-fetch.ts:129 fn
 `joseCode` src/server/auth/tokens.ts:267 fn
-`jsonObject` src/server/game-manifest.ts:963 fn
+`jsonObject` src/server/game-manifest.ts:964 fn
 `judge` src/shared/bots/arbiter.ts:233 fn
 `JUMPER_LOOK_X` src/shared/look.ts:26 const
 `JUMPER_LOOK_Y` src/shared/look.ts:30 const
@@ -5391,7 +5397,7 @@ used by: src/util/bake-map-page.ts
 `KeyValueStorage` src/client/options.ts:63 type
 `KIND_RANK` src/client/scene-map.ts:190 const
 `kindSoundsOf` src/client/pickup-sound.ts:37 fn
-`KNOWN_ORIGINS` src/server/game-manifest.ts:104 const
+`KNOWN_ORIGINS` src/server/game-manifest.ts:105 const
 `LABEL_ABOVE_M` src/client/bot-label.ts:25 const
 `LABEL_H` src/client/bot-label.ts:21 const
 `LABEL_SCALE_X` src/client/bot-label.ts:30 const
@@ -5404,7 +5410,7 @@ used by: src/util/bake-map-page.ts
 `LANDING_TRIES` src/server/game.ts:506 const
 `landingAt` src/shared/elevators.ts:181 fn
 `landingStand` packages/bot-client/src/nav/move.ts:169 fn
-`LASER_IMPACT_ASSET` src/server/game-manifest.ts:254 const
+`LASER_IMPACT_ASSET` src/server/game-manifest.ts:255 const
 `LASER_IMPACT_FALLBACK_FPS` src/client/explosion.ts:598 const
 `LASER_IMPACT_SIZE` src/client/explosion.ts:593 const
 `LASER_MS` src/shared/hitscan.ts:31 const
@@ -5412,7 +5418,7 @@ used by: src/util/bake-map-page.ts
 `LaserFrame` src/shared/hitscan.ts:107 type
 `laserImpactPlaybackFps` src/client/explosion.ts:639 fn
 `LaserImpactSheet` src/client/explosion.ts:603 type
-`laserImpactSheet` src/server/game-manifest.ts:372 fn
+`laserImpactSheet` src/server/game-manifest.ts:373 fn
 `LaserImpactSource` src/client/explosion.ts:621 type
 `laserImpactWorldSize` src/client/explosion.ts:626 fn
 `LaserNotice` src/client/net.ts:42 type
@@ -5430,8 +5436,8 @@ used by: src/util/bake-map-page.ts
 `legOpts` packages/bot-client/src/nav/move.ts:246 fn
 `LegPlan` src/shared/nav/legs.ts:39 type
 `less` src/shared/nav/route.ts:598 fn
-`LIGHT_COLOR` src/server/game-manifest.ts:1034 const
-`lightItems` src/server/game-manifest.ts:1380 fn
+`LIGHT_COLOR` src/server/game-manifest.ts:1035 const
+`lightItems` src/server/game-manifest.ts:1381 fn
 `linearProgram1` packages/bot-client/src/nav/follow.ts:111 fn
 `linearProgram2` packages/bot-client/src/nav/follow.ts:151 fn
 `linearProgram3` packages/bot-client/src/nav/follow.ts:183 fn
@@ -5464,7 +5470,7 @@ used by: src/util/bake-map-page.ts
 `loadShowCollision` src/client/options.ts:117 fn
 `loadShowSceneMap` src/client/options.ts:165 fn
 `loadSigner` src/server/auth/tokens.ts:109 async fn
-`loadSpatialDAG` src/shared/spatial-dag.ts:81 fn
+`loadSpatialDAG` src/shared/spatial-dag.ts:132 fn
 `loadTeam` packages/bot-client/src/team-json.ts:91 fn
 `loadTexture` src/util/bake-scene.ts:67 async fn
 `loadVerifier` src/server/auth/tokens.ts:116 async fn
@@ -5476,7 +5482,7 @@ used by: src/util/bake-map-page.ts
 `LockedAlternative` src/shared/nav/route.ts:51 type
 `locksFromGraph` src/shared/bots/actions.ts:937 fn
 `locksMatch` src/shared/scene-graph.ts:397 fn
-`logBuiltProp` src/server/game-manifest.ts:744 fn
+`logBuiltProp` src/server/game-manifest.ts:745 fn
 `logField` src/server/main.ts:137 fn
 `LONG_AXIS_TO_FORWARD` src/client/viewmodel.ts:12 const
 `LOOK_PITCH_RATE` src/shared/look.ts:186 const
@@ -5540,19 +5546,19 @@ used by: src/util/bake-map-page.ts
 `MAX_DEPTH` packages/bot-client/src/brain-json.ts:643 const
 `MAX_HP` src/shared/health.ts:11 const
 `MAX_KEYS` src/client/diag.ts:12 const
-`MAX_LIGHTS` src/server/game-manifest.ts:1033 const
+`MAX_LIGHTS` src/server/game-manifest.ts:1034 const
 `MAX_LOGGED` src/server/bot-brain.ts:76 const
 `MAX_MSG_ROWS` src/shared/bot-protocol.ts:239 const
 `MAX_NODES` packages/bot-client/src/brain-json.ts:644 const
 `MAX_PENDING` src/server/messages.ts:19 const
-`MAX_SOUND_VOICES` src/server/game-manifest.ts:689 const
-`MAX_SOUND_VOLUME` src/server/game-manifest.ts:691 const
+`MAX_SOUND_VOICES` src/server/game-manifest.ts:690 const
+`MAX_SOUND_VOLUME` src/server/game-manifest.ts:692 const
 `MAX_SPAN_CELLS` src/shared/movements.ts:242 const
 `MAX_TEXT` packages/bot-client/src/commands.ts:51 const
 `MAX_TEXT` src/client/diag.ts:14 const
 `MAX_TEXT` src/server/messages.ts:17 const
 `maybeDumpWanderStall` src/server/game.ts:246 fn
-`mayBeWelcome` src/server/arena-host.ts:910 fn
+`mayBeWelcome` src/server/arena-host.ts:912 fn
 `MEASURE_EPS` src/shared/elevators.ts:30 const
 `MEMBER_KEYS` packages/bot-client/src/team-json.ts:57 const
 `member` packages/bot-client/src/team-json.ts:150 fn
@@ -5582,7 +5588,7 @@ used by: src/util/bake-map-page.ts
 `MODEL_CHOICE_STORAGE_KEY` src/client/options.ts:46 const
 `modelFrame` src/shared/model-choice.ts:18 fn
 `modelMatrix` src/client/arena-scene.ts:744 fn
-`modelScale` src/server/game-manifest.ts:749 fn
+`modelScale` src/server/game-manifest.ts:750 fn
 `motionBoneOf` src/client/presentation.ts:101 fn
 `MotionPredictor` packages/bot-client/src/predict.ts:36 type
 `mountWeaponMesh` src/client/viewmodel.ts:18 fn
@@ -5638,7 +5644,7 @@ used by: src/util/bake-map-page.ts
 `NOCLIP_RADIUS` src/shared/movements.ts:630 const
 `NOCLIP_STORAGE_KEY` src/client/options.ts:34 const
 `Node` src/shared/bots/goap.ts:36 type
-`nodeAt` src/shared/spatial-dag.ts:181 fn
+`nodeAt` src/shared/spatial-dag.ts:232 fn
 `nodeGameFiles` src/client/game-files-node-stub.ts:24 fn
 `nodeGameFiles` src/server/game-files-node.ts:84 fn
 `nodeHostEnv` src/client/game-files-node-stub.ts:17 fn
@@ -5657,11 +5663,11 @@ used by: src/util/bake-map-page.ts
 `noteGroundSpeed` src/shared/anim-speed.ts:73 fn
 `noteVelocitySpeed` src/shared/anim-speed.ts:133 fn
 `num` packages/bot-client/src/brain-json.ts:247 fn
-`num` src/server/game-manifest.ts:803 fn
+`num` src/server/game-manifest.ts:804 fn
 `num` src/shared/nav/regions.ts:350 fn
 `num` src/shared/svg-bounds.ts:98 fn
 `NUMERIC_OPS` packages/bot-client/src/brain-json.ts:645 const
-`numList` src/server/game-manifest.ts:1331 fn
+`numList` src/server/game-manifest.ts:1332 fn
 `nums` packages/bot-client/src/brain-json.ts:256 fn
 `objectAabb` src/client/info-probe.ts:101 fn
 `OBJECTIVE_KEYS` packages/bot-client/src/team-json.ts:59 const
@@ -5681,10 +5687,10 @@ used by: src/util/bake-map-page.ts
 `openMailbox` packages/bot-client/src/mailbox.ts:95 fn
 `openNodeSocket` packages/bot-client/src/node-socket.ts:7 fn
 `OpenSocket` src/client/net.ts:63 type
-`optionalAnimation` src/server/game-manifest.ts:216 fn
+`optionalAnimation` src/server/game-manifest.ts:217 fn
 `optionalBool` src/shared/scene-graph.ts:720 fn
-`optionalFieldArray` src/server/game-manifest.ts:1456 fn
-`optionalName` src/server/game-manifest.ts:1322 fn
+`optionalFieldArray` src/server/game-manifest.ts:1457 fn
+`optionalName` src/server/game-manifest.ts:1323 fn
 `optionalName` src/shared/scene-graph.ts:704 fn
 `OptionsDialog` src/client/options.ts:107 type
 `OptionsModel` src/client/options.ts:71 type
@@ -5722,7 +5728,7 @@ used by: src/util/bake-map-page.ts
 `paint` src/client/bot-label.ts:69 fn
 `paintRings` src/client/scene-map.ts:819 fn
 `paintSceneMap` src/client/scene-map.ts:377 fn
-`pairList` src/server/game-manifest.ts:1345 fn
+`pairList` src/server/game-manifest.ts:1346 fn
 `PannerLike` src/client/audio.ts:43 type
 `ParamLike` src/client/audio.ts:26 type
 `PARKED` src/server/doors.ts:60 const
@@ -5733,28 +5739,28 @@ used by: src/util/bake-map-page.ts
 `parseBakedRegions` src/shared/nav/regions.ts:184 fn
 `parseBotLabel` src/shared/bot-label.ts:40 fn
 `parseBuildingProfiles` src/shared/building-profile.ts:235 fn
-`parseCharacterAnimations` src/server/game-manifest.ts:130 fn
+`parseCharacterAnimations` src/server/game-manifest.ts:131 fn
 `parseClaims` src/shared/bot-protocol.ts:222 fn
-`parseClipRate` src/server/game-manifest.ts:185 fn
+`parseClipRate` src/server/game-manifest.ts:186 fn
 `parseCommand` packages/bot-client/src/commands.ts:176 fn
 `parseDoor` src/shared/doors.ts:251 fn
 `parseDoorSet` src/shared/doors.ts:263 fn
-`parseElevator` src/server/game-manifest.ts:1264 fn
+`parseElevator` src/server/game-manifest.ts:1265 fn
 `parseElevatorCall` src/shared/elevators.ts:230 fn
 `parseElevatorSet` src/shared/elevators.ts:263 fn
 `parseElevatorState` src/shared/elevators.ts:249 fn
-`parseFace` src/server/game-manifest.ts:763 fn
+`parseFace` src/server/game-manifest.ts:764 fn
 `parseFire` src/shared/hitscan.ts:168 fn
 `parseGrenade` src/shared/grenade.ts:115 fn
 `parseGrenadeImpact` src/shared/grenade.ts:90 fn
 `parseGrenadePose` src/shared/grenade.ts:241 fn
 `parseGrenadeSurfaceNormal` src/shared/grenade.ts:205 fn
 `parseHealth` src/shared/health.ts:85 fn
-`parseInstance` src/server/game-manifest.ts:208 fn
+`parseInstance` src/server/game-manifest.ts:209 fn
 `parseInventory` src/shared/bot-protocol.ts:391 fn
 `parseIssued` src/server/auth/token-cli.ts:252 fn
 `parseLaser` src/shared/hitscan.ts:127 fn
-`parseLight` src/server/game-manifest.ts:1399 fn
+`parseLight` src/server/game-manifest.ts:1400 fn
 `parseLoadout` src/shared/pickups.ts:153 fn
 `parseMission` packages/bot-client/src/missions.ts:23 fn
 `parseModelFrame` src/shared/model-choice.ts:26 fn
@@ -5767,26 +5773,26 @@ used by: src/util/bake-map-page.ts
 `parsePlayers` src/shared/bot-protocol.ts:270 fn
 `parsePortal` src/shared/nav/regions.ts:310 fn
 `parseQaCapture` src/shared/bot-protocol.ts:317 fn
-`parseQaSnapshotAsk` src/server/arena-host.ts:807 fn
+`parseQaSnapshotAsk` src/server/arena-host.ts:809 fn
 `parseRegion` src/shared/nav/regions.ts:287 fn
 `parseRegionsFrame` src/shared/bot-protocol.ts:422 fn
 `parseSceneGraph` src/shared/scene-graph.ts:275 fn
 `parseSceneGraphFrame` src/shared/bot-protocol.ts:406 fn
 `parseScopes` src/server/auth/token-cli.ts:149 fn
-`parseSnapFollow` src/server/arena-host.ts:850 fn
-`parseSnapLook` src/server/arena-host.ts:839 fn
+`parseSnapFollow` src/server/arena-host.ts:852 fn
+`parseSnapLook` src/server/arena-host.ts:841 fn
 `parseSnapshotFollow` src/shared/bot-protocol.ts:352 fn
 `parseSnapshotLook` src/shared/bot-protocol.ts:341 fn
 `parseSnapshotResult` src/shared/bot-protocol.ts:299 fn
 `parseSnapshotVec` src/shared/bot-protocol.ts:368 fn
-`parseSnapVec` src/server/arena-host.ts:867 fn
+`parseSnapVec` src/server/arena-host.ts:869 fn
 `parseSpawn` src/shared/spawn-frame.ts:22 fn
 `parseStand` src/shared/nav/regions.ts:332 fn
 `parseTeleportResult` src/shared/bot-protocol.ts:379 fn
 `parseTransform` src/shared/svg-bounds.ts:42 fn
 `parseUse` src/shared/doors.ts:240 fn
 `parseWelcomeExtras` src/shared/bot-protocol.ts:437 fn
-`partialScene` src/server/game-manifest.ts:1467 fn
+`partialScene` src/server/game-manifest.ts:1468 fn
 `Passage` src/shared/nav/follow.ts:130 type
 `passesNear` src/shared/bots/flee.ts:230 fn
 `PATH_TOKEN` src/shared/building-profile.ts:37 const
@@ -5853,11 +5859,11 @@ used by: src/util/bake-map-page.ts
 `PlaceLike` src/shared/nav/grid.ts:60 type
 `PLACEMENT_ID_START` src/server/placements-file.ts:9 const
 `placementFilesFrom` src/server/load-game.ts:131 fn
-`PlacementFileSource` src/server/game-manifest.ts:859 type
+`PlacementFileSource` src/server/game-manifest.ts:860 type
 `placementIds` src/client/elevator-room.ts:161 fn
 `PlacementIssue` src/server/placements-file.ts:17 type
-`PlacementRef` src/server/game-manifest.ts:854 type
-`placementRefsOf` src/server/game-manifest.ts:918 fn
+`PlacementRef` src/server/game-manifest.ts:855 type
+`placementRefsOf` src/server/game-manifest.ts:919 fn
 `placementsFrom` packages/bot-client/src/world.ts:568 fn
 `PlacementVisibility` src/client/placements.ts:28 interface
 `placeOfPickup` src/shared/bots/actions.ts:374 fn
@@ -5905,8 +5911,8 @@ used by: src/util/bake-map-page.ts
 `playPropClip` src/client/arena-scene.ts:674 fn
 `PlaySample` src/client/input.ts:51 type
 `PNG_LIMIT` src/util/bake-map.ts:21 const
-`PNG_MAX_CHARS` src/server/arena-host.ts:783 const
-`PNG_PREFIX` src/server/arena-host.ts:782 const
+`PNG_MAX_CHARS` src/server/arena-host.ts:785 const
+`PNG_PREFIX` src/server/arena-host.ts:784 const
 `PNG_SIGNATURE` src/server/main.ts:54 const
 `png` src/util/bake-map.ts:48 const
 `Point` packages/bot-client/src/nav/follow.ts:96 type
@@ -6007,7 +6013,7 @@ used by: src/util/bake-map-page.ts
 `propPlacement` src/shared/info-probe.ts:588 fn
 `PropRow` packages/bot-client/src/commands.ts:346 type
 `PROTECTED_REPLANS` packages/bot-client/src/brain/runtime.ts:36 const
-`publicAssetUri` src/server/game-manifest.ts:832 fn
+`publicAssetUri` src/server/game-manifest.ts:833 fn
 `publicError` src/client/diag.ts:145 fn
 `publishAudit` src/server/fire.ts:211 fn
 `pullPlace` src/shared/nav/legs.ts:269 fn
@@ -6017,7 +6023,7 @@ used by: src/util/bake-map-page.ts
 `push` src/shared/nav/grid.ts:688 fn
 `push` src/shared/nav/regions.ts:545 fn
 `push` src/shared/nav/route.ts:615 fn
-`pushCollision` src/server/game-manifest.ts:1481 fn
+`pushCollision` src/server/game-manifest.ts:1482 fn
 `pushPoint` packages/bot-client/src/brain/steps.ts:857 fn
 `pushPoint` src/shared/nav/funnel.ts:43 fn
 `pushPortal` src/shared/scene-graph.ts:352 fn
@@ -6047,7 +6053,7 @@ used by: src/util/bake-map-page.ts
 `RateWindow` src/client/rates.ts:27 interface
 `rayAabb` src/shared/hitscan.ts:623 fn
 `rayCapsule` src/shared/hitscan.ts:654 fn
-`raycastFirst` src/shared/spatial-dag.ts:127 fn
+`raycastFirst` src/shared/spatial-dag.ts:178 fn
 `rayEnter` src/shared/info-probe.ts:545 fn
 `raySphere` src/shared/hitscan.ts:899 fn
 `reach` src/shared/bots/goals.ts:27 fn
@@ -6071,7 +6077,7 @@ used by: src/util/bake-map-page.ts
 `readPolygon` src/shared/scene-graph.ts:645 fn
 `readPortal` src/shared/scene-graph.ts:526 fn
 `readPose` packages/bot-client/src/world.ts:607 fn
-`readQaSnapshotData` src/server/arena-host.ts:875 fn
+`readQaSnapshotData` src/server/arena-host.ts:877 fn
 `readRevoked` src/server/auth/token-cli.ts:231 fn
 `readRings` src/shared/building-profile.ts:276 fn
 `readSceneText` src/server/load-game.ts:148 fn
@@ -6086,7 +6092,7 @@ used by: src/util/bake-map-page.ts
 `reasonText` packages/bot-client/src/connection.ts:463 fn
 `receiveRoomLights` src/client/arena-scene.ts:125 fn
 `rectAreaLightsReady` src/client/arena-scene.ts:549 let
-`refusedWelcome` src/server/arena-host.ts:924 fn
+`refusedWelcome` src/server/arena-host.ts:926 fn
 `Region` src/shared/nav/regions.ts:24 type
 `regionBefore` src/shared/nav/regions.ts:534 fn
 `RegionCache` src/shared/nav/regions.ts:109 type
@@ -6141,7 +6147,7 @@ used by: src/util/bake-map-page.ts
 `respawnPawn` src/server/game.ts:1134 fn
 `restoreMaterials` src/client/presentation.ts:91 fn
 `retrieve` src/shared/bots/goals.ts:16 fn
-`revive` src/shared/spatial-dag.ts:57 fn
+`revive` src/shared/spatial-dag.ts:108 fn
 `revive` src/shared/wire.ts:13 fn
 `REVOCATION_RELOAD_MS` src/server/auth/tokens.ts:63 const
 `RevocationList` src/server/auth/tokens.ts:175 type
@@ -6199,8 +6205,8 @@ used by: src/util/bake-map-page.ts
 `SAFE_QUIET_MS` src/shared/bots/arbiter.ts:75 const
 `sameAudit` src/client/options.ts:751 fn
 `sameFree` src/shared/nav/funnel.ts:192 fn
-`sameLandings` src/server/game-manifest.ts:1238 fn
-`sameNumbers` src/server/game-manifest.ts:1234 fn
+`sameLandings` src/server/game-manifest.ts:1239 fn
+`sameNumbers` src/server/game-manifest.ts:1235 fn
 `sameXZ` src/shared/nav/funnel.ts:35 fn
 `SAMPLE_LAG_MS` src/client/elevator-room.ts:18 const
 `Sample` src/shared/nav/follow.ts:163 type
@@ -6224,14 +6230,14 @@ used by: src/util/bake-map-page.ts
 `saveShowSceneMap` src/client/options.ts:177 fn
 `SCENE_MAP_SIZE` src/client/scene-map.ts:23 export
 `SCENE_MAP_SIZE` src/shared/map-frame.ts:21 const
-`sceneArray` src/server/game-manifest.ts:1446 fn
-`sceneElevators` src/server/game-manifest.ts:1091 fn
-`sceneGraph` src/server/game-manifest.ts:1136 fn
+`sceneArray` src/server/game-manifest.ts:1447 fn
+`sceneElevators` src/server/game-manifest.ts:1092 fn
+`sceneGraph` src/server/game-manifest.ts:1137 fn
 `SceneGraph` src/shared/scene-graph.ts:136 type
 `SceneGraphFile` src/shared/scene-graph.ts:113 type
 `SceneGraphFrame` src/shared/bot-protocol.ts:32 type
 `sceneGraphPayload` src/shared/scene-graph.ts:149 fn
-`sceneLights` src/server/game-manifest.ts:1040 fn
+`sceneLights` src/server/game-manifest.ts:1041 fn
 `SceneMap` src/client/scene-map.ts:415 type
 `SceneMapWorld` src/client/scene-map.ts:121 type
 `ScenePlace` src/shared/scene-graph.ts:26 type
@@ -6303,7 +6309,7 @@ used by: src/util/bake-map-page.ts
 `shadowSettings` src/shared/shadows.ts:42 fn
 `shaftBlocks` src/shared/nav/grid.ts:123 fn
 `shaftStopArea` src/shared/nav/grid.ts:647 fn
-`shapecast` src/shared/spatial-dag.ts:144 fn
+`shapecast` src/shared/spatial-dag.ts:195 fn
 `SHARED_NETS` src/shared/nav/route.ts:134 const
 `sharedNet` src/shared/nav/route.ts:136 fn
 `shortPadId` src/client/hud.ts:6 fn
@@ -6333,16 +6339,16 @@ used by: src/util/bake-map-page.ts
 `Slot` src/client/placements.ts:8 type
 `Slot` src/server/bot-brain.ts:136 type
 `smooth` src/shared/nav/grid.ts:514 fn
-`SNAP_ID_MAX` src/server/arena-host.ts:784 const
-`SNAP_TIMEOUT_MS` src/server/arena-host.ts:781 const
+`SNAP_ID_MAX` src/server/arena-host.ts:786 const
+`SNAP_TIMEOUT_MS` src/server/arena-host.ts:783 const
 `Snap` src/shared/nav/grid.ts:581 type
 `SNAP` src/shared/nav/grid.ts:63 const
 `SNAP` src/shared/nav/regions.ts:17 const
-`SnapAsk` src/server/arena-host.ts:792 type
-`SnapFollow` src/server/arena-host.ts:790 type
+`SnapAsk` src/server/arena-host.ts:794 type
+`SnapFollow` src/server/arena-host.ts:792 type
 `snapFree` src/shared/nav/grid.ts:583 fn
 `SnapJob` src/server/snapshot-store.ts:10 type
-`SnapLook` src/server/arena-host.ts:788 type
+`SnapLook` src/server/arena-host.ts:790 type
 `snapQuarter` src/shared/building-profile.ts:175 fn
 `SNAPSHOT_REASONS` src/shared/bot-protocol.ts:294 const
 `SnapshotFollow` src/shared/bot-protocol.ts:76 type
@@ -6352,35 +6358,35 @@ used by: src/util/bake-map-page.ts
 `SnapshotStore` src/server/snapshot-store.ts:22 type
 `SnapshotVec3` src/shared/bot-protocol.ts:62 type
 `snapSurfaceNormal` src/shared/grenade.ts:190 fn
-`SnapVec` src/server/arena-host.ts:786 type
+`SnapVec` src/server/arena-host.ts:788 type
 `SocketEvent` packages/bot-client/src/socket.ts:7 type
-`socketFromConn` src/server/arena-host.ts:721 fn
+`socketFromConn` src/server/arena-host.ts:723 fn
 `SocketLike` packages/bot-client/src/socket.ts:16 type
 `socketUrl` src/client/main.ts:12 fn
 `solo` src/client/solo-main.ts:4 const
-`SOUND_ASSETS` src/server/game-manifest.ts:676 const
+`SOUND_ASSETS` src/server/game-manifest.ts:677 const
 `SOUND_NAMES` src/client/audio.ts:23 const
-`soundEffects` src/server/game-manifest.ts:697 fn
+`soundEffects` src/server/game-manifest.ts:698 fn
 `SoundHandle` src/client/audio.ts:114 type
 `SourceLike` src/client/audio.ts:53 type
 `spacingOk` packages/bot-client/src/tactics.ts:229 fn
 `span` src/shared/nav/funnel.ts:148 fn
-`SpatialDAG` src/shared/spatial-dag.ts:39 type
-`SpatialHit` src/shared/spatial-dag.ts:47 type
-`SpatialNode` src/shared/spatial-dag.ts:15 type
+`SpatialDAG` src/shared/spatial-dag.ts:90 type
+`SpatialHit` src/shared/spatial-dag.ts:98 type
+`SpatialNode` src/shared/spatial-dag.ts:66 type
 `SPAWN_HIT_M` src/client/scene-map.ts:188 const
 `spawnAgent` src/server/world-loader.ts:132 fn
 `spawnBlocked` src/shared/health.ts:278 fn
 `SpawnBlockers` src/shared/health.ts:258 type
 `SpawnFrame` src/shared/spawn-frame.ts:10 type
 `spawnFrame` src/shared/spawn-frame.ts:15 fn
-`spawnHitsBox` src/server/game-manifest.ts:112 fn
-`spawnList` src/server/game-manifest.ts:997 fn
+`spawnHitsBox` src/server/game-manifest.ts:113 fn
+`spawnList` src/server/game-manifest.ts:998 fn
 `SpawnPick` src/shared/health.ts:236 type
 `SPEC_BY_PATH` packages/bot-client/src/brain-genome.ts:84 const
 `specForCrossing` src/shared/nav/grid.ts:164 fn
 `specForPlace` src/shared/nav/grid.ts:154 fn
-`spectateHello` src/server/arena-host.ts:777 fn
+`spectateHello` src/server/arena-host.ts:779 fn
 `splitMix` src/server/game.ts:129 fn
 `staggeredLos` src/server/bot-brain.ts:950 fn
 `StairsPlace` src/shared/scene-graph.ts:41 type
@@ -6400,7 +6406,7 @@ used by: src/util/bake-map-page.ts
 `startSolo` src/client/solo.ts:14 async fn
 `startWanderLoop` src/server/game.ts:979 fn
 `State` src/client/character-fx.ts:42 type
-`StaticChunk` src/shared/spatial-dag.ts:25 type
+`StaticChunk` src/shared/spatial-dag.ts:76 type
 `staticMeshes` src/client/arena-scene.ts:776 fn
 `stats` src/server/tick-metrics.ts:56 fn
 `STATUS_INDENT` packages/bot-client/src/mailbox.ts:30 const
@@ -6432,7 +6438,7 @@ used by: src/util/bake-map-page.ts
 `stopForKey` src/shared/elevators.ts:197 fn
 `stopOf` src/shared/scene-graph.ts:212 fn
 `stopSurfaceNormal` src/shared/grenade.ts:220 fn
-`str` src/server/game-manifest.ts:811 fn
+`str` src/server/game-manifest.ts:812 fn
 `str` src/server/placements-file.ts:203 fn
 `stringList` packages/bot-client/src/team-json.ts:143 fn
 `stringList` src/shared/bot-protocol.ts:466 fn
@@ -6446,14 +6452,14 @@ used by: src/util/bake-map-page.ts
 `SUMMARY_EVERY` src/client/diag.ts:13 const
 `SURFACE_BLAST_DEGENERATE` src/client/explosion.ts:62 const
 `SURFACE_BLAST_STANDOFF` src/client/explosion.ts:54 const
-`SURFACE_EXPLOSION_ASSET` src/server/game-manifest.ts:255 const
-`SURFACE_EXPLOSION_SIZE_FALLBACK` src/server/game-manifest.ts:257 const
+`SURFACE_EXPLOSION_ASSET` src/server/game-manifest.ts:256 const
+`SURFACE_EXPLOSION_SIZE_FALLBACK` src/server/game-manifest.ts:258 const
 `SurfaceBlastLook` src/client/explosion.ts:72 type
 `surfaceBlastPose` src/client/explosion.ts:127 fn
 `SurfaceBlastPose` src/client/explosion.ts:82 type
 `surfaceExplosionPlaybackFps` src/client/explosion.ts:681 fn
 `SurfaceExplosionSheet` src/client/explosion.ts:649 type
-`surfaceExplosionSheet` src/server/game-manifest.ts:468 fn
+`surfaceExplosionSheet` src/server/game-manifest.ts:469 fn
 `SurfaceExplosionSource` src/client/explosion.ts:667 type
 `surfaceExplosionWorldSize` src/client/explosion.ts:672 fn
 `svgArg` src/util/bake-map.ts:42 const
@@ -6475,7 +6481,7 @@ used by: src/util/bake-map-page.ts
 `tags` src/shared/svg-bounds.ts:86 fn
 `takeDoor` src/server/placements-file.ts:158 fn
 `takeHashToken` src/client/qa.ts:75 fn
-`takePickupAmount` src/server/game-manifest.ts:234 fn
+`takePickupAmount` src/server/game-manifest.ts:235 fn
 `TASK_TIMEOUT_MS` packages/bot-client/src/commands.ts:49 const
 `TAU` src/shared/bots/aim.ts:10 const
 `TAU` src/shared/bots/sense.ts:204 const
@@ -6542,7 +6548,7 @@ used by: src/util/bake-map-page.ts
 `triggerValue` src/shared/gamepad-map.ts:212 fn
 `triple` packages/bot-client/src/nav/move.ts:386 fn
 `Triple` packages/bot-client/src/nav/types.ts:11 type
-`tripleList` src/server/game-manifest.ts:1366 fn
+`tripleList` src/server/game-manifest.ts:1367 fn
 `tryUseDoor` src/shared/doors.ts:226 fn
 `TTL_DEFAULT` src/server/claims.ts:14 const
 `TTL_MAX` src/server/claims.ts:13 const
@@ -6583,7 +6589,7 @@ used by: src/util/bake-map-page.ts
 `V3` src/client/qa.ts:9 type
 `validKey` src/server/claims.ts:16 fn
 `Vec3` src/client/info-probe.ts:24 export
-`vec3` src/server/game-manifest.ts:781 fn
+`vec3` src/server/game-manifest.ts:782 fn
 `vec3` src/server/placements-file.ts:223 fn
 `Vec3` src/shared/hitscan.ts:48 type
 `Vec3` src/shared/info-probe.ts:32 type
@@ -6602,7 +6608,7 @@ used by: src/util/bake-map-page.ts
 `view` src/util/bake-map.ts:39 const
 `ViewModel` src/client/viewmodel.ts:47 interface
 `visibleThreat` packages/bot-client/src/brain-json.ts:974 fn
-`visualLayoutBytes` src/server/game-manifest.ts:842 fn
+`visualLayoutBytes` src/server/game-manifest.ts:843 fn
 `Vital` src/shared/health.ts:95 type
 `VocabularyInput` packages/bot-client/src/brain/policy.ts:37 type
 `Voice` src/client/audio.ts:116 type
@@ -6620,7 +6626,7 @@ used by: src/util/bake-map-page.ts
 `walkCell` packages/bot-client/src/nav/move.ts:130 fn
 `walkFloorCells` src/shared/hitscan.ts:507 fn
 `walkToStand` src/shared/bots/actions.ts:479 fn
-`WALL_IDS` src/server/game-manifest.ts:109 const
+`WALL_IDS` src/server/game-manifest.ts:110 const
 `wallAhead` packages/bot-client/src/brain/steps.ts:67 fn
 `wallAnchor` src/client/arena-scene.ts:363 fn
 `WallFace` src/client/arena-scene.ts:357 type
@@ -6641,7 +6647,7 @@ used by: src/util/bake-map-page.ts
 `WanderWalk` src/server/game.ts:232 type
 `wanderWalks` src/server/game.ts:296 const
 `warnMissingFloors` src/server/elevators.ts:262 fn
-`warnShaftDrift` src/server/game-manifest.ts:1214 fn
+`warnShaftDrift` src/server/game-manifest.ts:1215 fn
 `WATCH` src/server/fire.ts:219 const
 `watchParts` packages/bot-client/src/brain/sense.ts:74 fn
 `watchPawnWrites` src/server/fire.ts:241 fn

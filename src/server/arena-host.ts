@@ -169,6 +169,8 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     if (render !== undefined) seatRender.set(agent.id, render);
   }
   const pickupHost = createPickupHost(loaded.view.pickups ?? []);
+  /** The elevator/lift dynamic boxes the manifest marks (`source: lift:<id>`). */
+  const liftBoxes = () => loaded.view.aabbs.filter((box) => box.source?.startsWith("lift:"));
   /** The two player groups the manifest gates prop pickups by. Built once; the roles are fixed. */
   const npcIds = new Set(loaded.agents.filter((agent) => agent.role !== "player").map((agent) => agent.id));
   const padIds = new Set(loaded.agents.filter((agent) => agent.role === "player").map((agent) => agent.id));
@@ -283,7 +285,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
         fire.forgetBot(owned);
       }
       const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-      const shut = shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open })));
+      const shut = [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
       const claimed = claimClearSpawn(loaded.world, owned, loaded.playerSpawns, reservedPads, loaded.spatialDag, shut);
       const agent = loaded.agents.find((item) => item.id === owned);
       // The seat's team is its loader pad's. The claim may place the pawn
@@ -393,7 +395,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     dag: loaded.spatialDag,
     dynamic: () => {
       const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-      return shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open })));
+      return [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
     },
   });
   const botSense = createHostBotSense({
@@ -408,7 +410,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     coverDag: loaded.spatialDag,
     coverDynamic: () => {
       const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-      return shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open })));
+      return [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
     },
     ownedEntities() {
       const owned: number[] = [];
@@ -452,7 +454,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       coverDag: loaded.spatialDag,
       coverDynamic: () => {
         const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-        return shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open })));
+        return [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
       },
       pickups: loaded.view.pickups ?? [],
       log: (line) => console.error(line),
@@ -460,7 +462,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       lineOfSight: (from, to) => {
         if (!loaded.spatialDag) return hasLineOfSight(from, to, loaded.world.listObstacles());
         const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-        return hasLineOfSightDag(loaded.spatialDag, from, to, shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))));
+        return hasLineOfSightDag(loaded.spatialDag, from, to, [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()]);
       },
       fireAsBot: (id, yaw, pitch) => fire.fireAsBot(id, yaw, pitch),
       forgetBot: (id) => fire.forgetBot(id),

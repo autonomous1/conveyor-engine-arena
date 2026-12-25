@@ -21,6 +21,7 @@ import {
 import { attachBuildingProfiles } from "../shared/building-profile.js";
 import type { ArenaCharacterBeam, ArenaElevator, ArenaExplosionSheet, ArenaSoundEffect, ArenaSoundName, ArenaSounds, ArenaView, CharacterAnimation } from "../shared/arena-view.js";
 import { parseSceneGraph, type ElevatorPlace, type SceneGraph } from "../shared/scene-graph.js";
+import { elevatorDynamicBoxes } from "../shared/spatial-dag.js";
 import { parseBakedRegions, type BakedRegionsFile } from "../shared/nav/regions.js";
 import { DEFAULT_MOVEMENT_SPEED, MOVEMENTS, type Movement } from "../shared/movements.js";
 import { AMMO_PICKUP, HEALTH_PICKUP, parsePickupKind, type PickupPlacement } from "../shared/pickups.js";
@@ -2312,19 +2313,23 @@ export function compileGame(doc: unknown, read: (uri: string) => Uint8Array | un
       .filter((asset) => asset.kind === "model" && asset.instance === "static")
       .map((asset) => asset.uri)
       .sort((a, b) => a.localeCompare(b)),
-    aabbs: resolved.definition.aabbs.map((box) => {
-      const source = sourceOf.get(box.id);
-      return {
-        id: box.id,
-        minX: box.minX,
-        maxX: box.maxX,
-        minZ: box.minZ,
-        maxZ: box.maxZ,
-        ...(typeof box.minY === "number" && typeof box.maxY === "number" ? { minY: box.minY, maxY: box.maxY } : {}),
-        ...(meshObstacleIds.has(box.id) ? { mesh: true as const } : {}),
-        ...(source ? { source } : {}),
-      };
-    }),
+    aabbs: (() => {
+      const liftByBoxId = new Map(elevatorDynamicBoxes(elevators, resolved.definition.aabbs).map(({ box, elevatorId }) => [box.id, elevatorId]));
+      return resolved.definition.aabbs.map((box) => {
+        const source = sourceOf.get(box.id);
+        const liftId = liftByBoxId.get(box.id);
+        return {
+          id: box.id,
+          minX: box.minX,
+          maxX: box.maxX,
+          minZ: box.minZ,
+          maxZ: box.maxZ,
+          ...(typeof box.minY === "number" && typeof box.maxY === "number" ? { minY: box.minY, maxY: box.maxY } : {}),
+          ...(meshObstacleIds.has(box.id) || liftId !== undefined ? { mesh: true as const } : {}),
+          ...(liftId !== undefined ? { source: `lift:${liftId}` } : source ? { source } : {}),
+        };
+      });
+    })(),
     pawnRadius,
     pawnHeight,
     spawns: spawns.map((spawn) => ({ id: spawn.id, x: spawn.x, z: spawn.z, yaw: spawn.yaw })),

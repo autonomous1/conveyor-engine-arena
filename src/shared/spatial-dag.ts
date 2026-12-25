@@ -5,9 +5,60 @@
 //   fire/hitscan/nav consume the queries; the bot WorldView carries the same
 //   file.
 // Invariants: chunks are the exact raw static geometry; no door or pawn
-//   triangle; the AABB collision set is a separate host authority.
+//   triangle; the AABB collision set is a separate host authority; the
+//   elevator/lift and the 301 props are dynamic overlays selected from the
+//   host AABBs, never baked into the DAG (test:
+//   elevator_dynamic_overlay_composes_the_a_hall_elevator).
 import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Ray, Sphere, Vector3 } from "three";
 import { MeshBVH } from "three-mesh-bvh";
+
+/**
+ * The elevator/lift bounds needed to select its dynamic overlay. The full
+ * `ArenaElevator` is structurally assignable.
+ */
+export type ElevatorLiftBounds = {
+  id: string;
+  bounds?: { minX: number; maxX: number; minZ: number; maxZ: number };
+  polygon?: ReadonlyArray<readonly [number, number]>;
+};
+
+/**
+ * The elevator/lift dynamic AABBs: the host collision boxes around each
+ * elevator's bounds (the landing/door frame), selected from the static AABB
+ * set so the DAG/gap sensor can compose the lift without baking it into the
+ * DAG.
+ * @invariant The raw DAG stays static; the lift boxes are the host AABBs
+ *            (the 1,654 collision set) and the host collision is unchanged;
+ *            the 412/430 sensor composes them as dynamic. (test:
+ *            elevator_dynamic_overlay_composes_the_a_hall_elevator)
+ * @post Each returned box is contained within `margin` of an elevator bounds
+ *       in XZ (a building-wide floor slab that merely crosses the elevator is
+ *       not a lift box).
+ */
+export function elevatorDynamicBoxes<T extends { id: number; minX: number; maxX: number; minZ: number; maxZ: number }>(
+  elevators: readonly ElevatorLiftBounds[],
+  aabbs: readonly T[],
+  margin = 0.25,
+): Array<{ elevatorId: string; box: T }> {
+  const out: Array<{ elevatorId: string; box: T }> = [];
+  for (const elevator of elevators) {
+    const b = elevator.bounds ?? (elevator.polygon && elevator.polygon.length > 0
+      ? {
+        minX: Math.min(...elevator.polygon.map((point) => point[0])),
+        maxX: Math.max(...elevator.polygon.map((point) => point[0])),
+        minZ: Math.min(...elevator.polygon.map((point) => point[1])),
+        maxZ: Math.max(...elevator.polygon.map((point) => point[1])),
+      }
+      : undefined);
+    if (!b) continue;
+    for (const box of aabbs) {
+      if (box.minX < b.minX - margin || box.maxX > b.maxX + margin) continue;
+      if (box.minZ < b.minZ - margin || box.maxZ > b.maxZ + margin) continue;
+      out.push({ elevatorId: elevator.id, box });
+    }
+  }
+  return out;
+}
 
 /** One hierarchy node: a building or a place.
  * @invariant Static-only: a node has no door/pawn kind. (test: dag_nodes_are_places_not_dynamic_objects)

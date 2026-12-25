@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { Vector3 } from "three";
 import { loadArena } from "../src/server/world-loader.ts";
 import { createBotWorld } from "../packages/bot-client/src/world.ts";
-import { closestPointToPoint, loadSpatialDAG, nodeAt, raycastFirst, shapecast } from "../src/shared/spatial-dag.ts";
+import { closestPointToPoint, elevatorDynamicBoxes, loadSpatialDAG, nodeAt, raycastFirst, shapecast } from "../src/shared/spatial-dag.ts";
+import { capsuleOverlapsAabb } from "../src/shared/pickups.ts";
 
 const raw = JSON.parse(readFileSync("web/game/spatial-dag.json", "utf8")) as { hash: string };
 
@@ -151,6 +152,45 @@ test("host_live_door_blocks_then_opens", () => {
   assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, boxes()), false);
   host.force(door.id, true);
   assert.equal(hasLineOfSightDag(dag, ray.from, ray.to, boxes()), true);
+});
+
+test("elevator_dynamic_overlay_composes_the_a_hall_elevator", () => {
+  const loaded = loadArena();
+  const dag = loaded.spatialDag;
+  assert.ok(dag);
+  const elevator = loaded.view.elevators?.find((item) => item.id === "brutalist-building-1-cbake.e1");
+  assert.ok(elevator, "the A-hall elevator is missing");
+  assert.equal(loaded.view.aabbs.length, 1654);
+  assert.equal(dag.hash, "5bd3942c");
+  const lift = elevatorDynamicBoxes([elevator], loaded.view.aabbs);
+  const boxes = lift.map((row) => row.box);
+  const west = boxes.find((box) => box.minX === -34.514772 && box.maxX === -34.314772 && box.minZ === 27.40061 && box.maxZ === 27.61411);
+  const landing = boxes.find((box) => box.minX === -34.314772 && box.maxX === -32.814772 && box.minZ === 27.61411 && box.maxZ === 27.81411);
+  assert.ok(west, "the elevator west/door-frame box is not in the lift overlay");
+  assert.ok(landing, "the elevator landing/threshold box is not in the lift overlay");
+  // The 412 sensor's dynamic overlay includes mesh boxes; the lift boxes are
+  // marked so the 430 can classify them from their `lift:` source.
+  for (const box of boxes) {
+    assert.equal(box.mesh, true);
+    assert.ok(box.source?.startsWith("lift:"), "the lift box has no lift source");
+  }
+  const pose = { x: -34.71, y: 0, z: 28.01 };
+  const from = { x: -35.2, y: 1, z: 27.7 };
+  const to = { x: -32.0, y: 1, z: 27.7 };
+  const dir = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+  const span = Math.hypot(dir.x, dir.y, dir.z);
+  assert.equal(hasLineOfSightDag(dag, from, to), true);
+  assert.equal(hasLineOfSightDag(dag, from, to, boxes), false);
+  assert.ok(traceHitscanDag(from, dir, dag, boxes, [], span).distance < span);
+  assert.ok(sweepDag(from, to, dag, boxes));
+  // The QA's 0.4 capsule is 0.44 m from the landing: the ray/LOS close-hit floor
+  // (MIN_HIT_DISTANCE 0.5) ignores it, but the sweep still sees the landing.
+  assert.ok(sweepDag(pose, { x: -33.5, y: 1, z: 27.7 }, dag, boxes));
+  // The 421's capsule geometry: the 0.4 QA capsule is clear of the boxes; the
+  // 0.45 host capsule overlaps both (the host collision, not the overlay).
+  const overlaps = (radius: number) => loaded.view.aabbs.filter((box) => capsuleOverlapsAabb(pose.x, pose.y, pose.z, radius, 1.8, box)).length;
+  assert.equal(overlaps(0.4), 0);
+  assert.equal(overlaps(0.45), 2);
 });
 
 test("closed_rotated_raised_door_blocks_dag_queries_and_open_passes", () => {

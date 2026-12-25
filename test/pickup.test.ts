@@ -1029,3 +1029,19 @@ test("pickup_candidates gate the npc and client groups without reordering", () =
   // A body in both sets is treated as an NPC.
   assert.deepEqual(ids(pickupCandidates([body(2)], new Set([2]), new Set([2]), { npc: false, client: true })), []);
 });
+
+test("pickup_props_policy_is_the_manifest_and_the_qa_seats_are_allowed", () => {
+  const loaded = loadArena();
+  assert.equal(loaded.view.clientPickupProps, true);
+  assert.equal(loaded.view.npcPickupProps, false);
+  const npcIds = new Set(loaded.agents.filter((agent) => agent.role !== "player").map((agent) => agent.id));
+  const padIds = new Set(loaded.agents.filter((agent) => agent.role === "player").map((agent) => agent.id));
+  assert.ok(npcIds.size > 0);
+  assert.ok(padIds.size > 0);
+  const bodies: PawnBody[] = [...npcIds, ...padIds].map((id) => ({ id, x: 0, y: 0, z: 0, radius: 0.4, height: 1.8, alive: true }));
+  const kept = pickupCandidates(bodies, npcIds, padIds, {
+    npc: loaded.view.npcPickupProps !== false,
+    client: loaded.view.clientPickupProps !== false,
+  });
+  assert.deepEqual(kept.map((body) => body.id), [...padIds]);
+});
