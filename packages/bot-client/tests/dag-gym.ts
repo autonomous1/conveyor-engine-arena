@@ -743,7 +743,14 @@ try {
         const head = rank === 0 || gateReady;
         const preGateSlot = slotAt(rank);
         const preGateSlotDist = Math.hypot(me.x - preGateSlot.x, me.z - preGateSlot.z);
-        const gateTicket = gateReady ? portalQueue.request(door.id, me.id, -rank) : undefined;
+        // 427: do not re-request once this bot has released/claimed its done. The
+        // 419 gateTicket ran unconditionally while gateReady: after the rank-0's
+        // `release` (clear, 8.19 s) the next tick re-added its ticket (index 0),
+        // so the rank-1's request at 8.26 s got index=1 granted=0 and waited. The
+        // PortalQueue.release itself removes the ticket; the re-request re-added it.
+        const gateTicket = gateReady && !latch.released && !tr.doneClaimed
+          ? portalQueue.request(door.id, me.id, -rank)
+          : undefined;
         const liveIndex = gateTicket?.index ?? rank;
         const gateSlot = gateReady ? slotAt(liveIndex) : preGateSlot;
         const gateSlotDist = gateReady ? Math.hypot(me.x - gateSlot.x, me.z - gateSlot.z) : preGateSlotDist;
