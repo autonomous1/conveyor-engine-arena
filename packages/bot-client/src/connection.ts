@@ -7,6 +7,7 @@
 // Wiring: connectBot from the CLI and live tests; it composes BotWorld, BotInput, and the claim and message senders.
 import { EngineClient } from "conveyor-engine-client";
 import { parseArenaFrame, parseWelcomeExtras } from "../../../src/shared/bot-protocol.js";
+import type { BlockedBy } from "../../../src/shared/arena-view.js";
 import { asSnapshot, revive } from "../../../src/shared/wire.js";
 import { createBotInput, type BotInput } from "./input.js";
 import type { SocketLike } from "./socket.js";
@@ -114,6 +115,8 @@ export type BotSession = {
    * arena text), so "nothing arrives" and "frames arrive but are dropped" differ.
    */
   net: { processedInput(): number; snapshots(): number; stale(): number; frames(): number };
+  /** The host's named collision blocker for the owned pawn from the latest welcome (the 431 blocker). */
+  blockedBy?: BlockedBy;
   close(): void;
 };
 
@@ -157,6 +160,7 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
   const client = new EngineClient(1, { delayMs: 80, extraMs: 0, predictOwned: false });
   let reconnectToken: string | undefined;
   let ownedId: number | undefined;
+  let blockedBy: BlockedBy | undefined;
   let current: SocketLike | undefined;
   let stopped = false;
   let ready = false;
@@ -209,6 +213,8 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
     if (token) reconnectToken = token;
     const extras = parseWelcomeExtras(msg);
     if (extras) world.applyWelcome(extras);
+    const blocker = msg.blockedBy;
+    if (blocker && typeof blocker === "object" && !Array.isArray(blocker)) blockedBy = blocker as BlockedBy;
     const owned = Number(msg.ownedEntityId);
     const clientId = Number(msg.clientId) || 1;
     if (ownedId === undefined && Number.isFinite(owned)) {
@@ -391,6 +397,7 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
       stale: () => client.metrics.staleSnapshots,
       frames: () => frames,
     },
+    blockedBy,
     close() {
       stopped = true;
       cancelSleep?.();

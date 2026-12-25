@@ -659,6 +659,13 @@ try {
         break;
       }
       const others = world.others();
+      // 432: the host's named blocker from the welcome (the 431 `blockedBy`),
+      // logged separately from the gym's own wall/peer test. The 428 owned-player
+      // probe is not in the tree (discarded); the 427 `gateTicket` guard stays.
+      const blocker = session.blockedBy;
+      const blockerText = blocker
+        ? `${blocker.kind}/${blocker.component}${blocker.source ? `:${blocker.source}` : ""}${blocker.id !== undefined ? `#${blocker.id}` : ""} axis=${blocker.axis} push=${blocker.push.toFixed(2)} moved=${blocker.moved ? 1 : 0} at=${blocker.x.toFixed(2)},${blocker.z.toFixed(2)}`
+        : "-";
       velUpdate(tracker, tick, me.id, me.x, me.z);
       for (const other of others) velUpdate(tracker, tick, other.id, other.x, other.z);
       const selfVel = velOf(tracker, me.id);
@@ -985,7 +992,7 @@ try {
         tr.wallContactTicks += 1;
         if (!prevWallContact[i]) {
           tr.wallCollisions += 1;
-          record(`COLLIDE seat=${tr.seat} kind=wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} t=${t().toFixed(2)}`);
+          record(`COLLIDE seat=${tr.seat} kind=wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} t=${t().toFixed(2)} blockedBy=${blockerText}`);
         }
       }
       prevWallContact[i] = wallContact;
@@ -1000,7 +1007,7 @@ try {
         tr.peerContactTicks += 1;
         if (!prevPeerContact[i]) {
           tr.peerCollisions += 1;
-          record(`COLLIDE seat=${tr.seat} kind=peer at=${me.x.toFixed(2)},${me.z.toFixed(2)} nearest=${nearestPeer.toFixed(2)} t=${t().toFixed(2)}`);
+          record(`COLLIDE seat=${tr.seat} kind=peer at=${me.x.toFixed(2)},${me.z.toFixed(2)} nearest=${nearestPeer.toFixed(2)} t=${t().toFixed(2)} blockedBy=${blockerText}`);
         }
       }
       prevPeerContact[i] = peerContact;
@@ -1047,7 +1054,7 @@ try {
         if (tick - lastPeerLog >= 20) {
           lastPeerLog = tick;
           record(
-            `HOST t=${t().toFixed(2)}s seat=${tr.seat} self=${me.id} processed=${session.net.processedInput()} snap=${session.net.snapshots()} stale=${session.net.stale()} frames=${session.net.frames()} inSeq=${inputStats[i]!.seq} inFrames=${inputStats[i]!.frames} inRate=${(inputStats[i]!.frames / Math.max(0.001, t())).toFixed(1)} lag=${inputStats[i]!.seq - session.net.processedInput()} use=${inputStats[i]!.use} fire=${inputStats[i]!.fire} peerNear=${nearestPeer.toFixed(2)} wall=${wallContact ? 1 : 0} peer=${peerContact ? 1 : 0}`,
+            `HOST t=${t().toFixed(2)}s seat=${tr.seat} self=${me.id} processed=${session.net.processedInput()} snap=${session.net.snapshots()} stale=${session.net.stale()} frames=${session.net.frames()} inSeq=${inputStats[i]!.seq} inFrames=${inputStats[i]!.frames} inRate=${(inputStats[i]!.frames / Math.max(0.001, t())).toFixed(1)} lag=${inputStats[i]!.seq - session.net.processedInput()} use=${inputStats[i]!.use} fire=${inputStats[i]!.fire} peerNear=${nearestPeer.toFixed(2)} wall=${wallContact ? 1 : 0} peer=${peerContact ? 1 : 0} blockedBy=${blockerText}`,
           );
         }
       }
