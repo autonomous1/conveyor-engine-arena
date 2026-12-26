@@ -368,31 +368,36 @@ async function waitUntil(predicate: () => boolean, ms: number): Promise<boolean>
   return predicate();
 }
 
-test("the arm command plans its point walks instead of a raw wishTo", async () => {
-  // The 132 `stand` command stays wishTo; the arm's east/climb/step-off must run
-  // the 151 POC's plan-based `stand:` mission (the 152 goal fix makes it latch).
-  // This pins the wiring, not the walk: 154's live run is the end-to-end proof.
+test("the arm command plans its retrieve instead of a raw wishTo", async () => {
+  // 326 replaced the 151-POC east/climb/step-off arm with the brain's
+  // `retrieve:alien-weapon-1@outside` (one `pickup:alien-weapon-1` plan step).
+  // 415 pinned the old point walks; 457 re-points it at the 326 arm: the arm
+  // still plans (the brain's step), it does not raw-walk.
   const logs: string[] = [];
   const host = createCommandHost({ session: armSession() as never, log: (line) => logs.push(line) });
   const done = host.dispatch({ id: "t1", name: "arm" });
   const planned = await waitUntil(
-    () => logs.some((line) => line.includes("plan done")) && logs.some((line) => line.includes("start standAt")),
+    () => logs.some((line) => line.includes("plan done")) && logs.some((line) => line.includes("start pickup:alien-weapon-1")),
     5_000,
   );
   host.abort();
   await done;
-  assert.ok(planned, `the arm never planned a stand\n${logs.join("\n")}`);
+  assert.ok(planned, `the arm never planned its retrieve\n${logs.join("\n")}`);
   assert.ok(
-    logs.some((line) => /arm east plan done/.test(line)),
-    `no east plan line\n${logs.join("\n")}`,
+    logs.some((line) => line.includes("retrieve:alien-weapon-1@outside")),
+    `the arm did not ground the retrieve\n${logs.join("\n")}`,
   );
   assert.ok(
-    logs.some((line) => /arm east start standAt:point:-13\.900,0\.000,16\.500/.test(line)),
-    `no east standAt start\n${logs.join("\n")}`,
+    logs.some((line) => /arm plan done .* steps=1\b/.test(line)),
+    `the arm's retrieve is not the one-step pickup plan\n${logs.join("\n")}`,
   );
   assert.ok(
-    !logs.some((line) => /arm (east|climb|step-off): (STUCK|timeout)/.test(line)),
-    `raw wishTo lines in the arm log\n${logs.join("\n")}`,
+    logs.some((line) => /arm (STEP create|start) .*pickup:alien-weapon-1/.test(line)),
+    `the arm's planned step is not the pickup\n${logs.join("\n")}`,
+  );
+  assert.ok(
+    !logs.some((line) => /arm (east|climb|step-off)/.test(line)),
+    `the 151-POC point walks are back\n${logs.join("\n")}`,
   );
 });
 
@@ -961,15 +966,16 @@ test("the post-unlock replan at the inner door keeps the walk", async () => {
   assert.equal(plan.steps.at(-1), `goTo:${HALL_0}`, plan.steps.join(" "));
 });
 
-test("the safety replan while walking keeps the patrol plan", async () => {
+test("the safety tick during the crossing is held and keeps the patrol plan", async () => {
   // The 161 live shape: the patrol walks the building-`-0` door-0 leg and the
-  // 5 s `safety` tick fires mid-walk. On the stale `door:<inner>` token the
-  // planner is 20 m and ~100 ms behind the pawn — it either cuts at the 250 ms
-  // warm budget (`steps=0`) or returns the 4-step `goTo:outside` detour. The
-  // slow host step (`wishPlanar` speed) keeps the real 5 s tick mid-walk, not
-  // at a door press.
+  // 5 s `safety` tick fires mid-walk. The 355 R3 runtime holds a protected
+  // (`safety`) replan while a crossing is committed: the -0 `goToDoor` keeps
+  // its 3-step plan (no `steps=0` cut, no `goTo:outside` detour) and the tick
+  // is logged as `STEP hold ... reason=safety committed=1`. This pins the kept
+  // plan and the hold, not the pre-355 `replan safety` line.
+  let stopped = false;
   const { doors, session } = doorwaySession(
-    undefined,
+    () => stopped,
     (rows) => (rows.find((door) => door.id === HALL_1_INNER_DOOR)?.open ? 2.5 : 5),
   );
   const goal = reach(HALL_0);
@@ -977,35 +983,38 @@ test("the safety replan while walking keeps the patrol plan", async () => {
   const code = await runMission(session as never, { kind: "goal", goal }, {
     timeoutMs: 22_000,
     predictOwned: false,
-    log: (line) => logs.push(line),
+    log: (line) => {
+      logs.push(line);
+      if (line.startsWith("STEP hold") && line.includes("reason=safety")) stopped = true;
+    },
   });
   const unlockAt = logs.findIndex((line) => line.startsWith(`start unlock:${HALL_1_INNER_DOOR}`));
   assert.ok(unlockAt >= 0, `the mission never reached the inner unlock (code ${code})\n${logs.join("\n")}`);
   const leaf = doors.find((door) => door.id === HALL_1_INNER_DOOR);
   assert.ok(leaf?.open, `the mission never opened the inner leaf (code ${code})\n${logs.join("\n")}`);
   const afterUnlock = logs.slice(unlockAt + 1);
-  const safetyAt = afterUnlock.findIndex((line) => line.startsWith("replan safety"));
-  assert.ok(safetyAt >= 0, `no safety replan after the unlock (code ${code})\n${logs.join("\n")}`);
-  const afterSafety = afterUnlock.slice(safetyAt + 1);
   assert.equal(
-    afterSafety.filter((line) => line.startsWith("no plan")).length,
+    afterUnlock.filter((line) => line.startsWith("no plan")).length,
     0,
-    `the safety replan failed (code ${code})\n${afterSafety.join("\n")}`,
+    `the post-unlock plan failed (code ${code})\n${afterUnlock.join("\n")}`,
   );
-  const plans = afterSafety.filter((line) => line.startsWith("plan done"));
-  assert.ok(plans.length > 0, `no plan after the safety replan\n${afterSafety.join("\n")}`);
-  const replanned = plans[0]!;
-  assert.ok(replanned.includes("steps=3"), `the safety replan is not the 3-step walk: ${replanned}\n${afterSafety.join("\n")}`);
-  const started = afterSafety.slice(afterSafety.indexOf(replanned) + 1).find((line) => line.startsWith("start "));
-  assert.ok(started, `the safety plan never started\n${afterSafety.join("\n")}`);
+  const planAt = afterUnlock.findIndex((line) => line.startsWith("plan done"));
+  assert.ok(planAt >= 0, `no plan after the unlock (code ${code})\n${afterUnlock.join("\n")}`);
+  const replanned = afterUnlock[planAt]!;
+  assert.ok(replanned.includes("steps=3"), `the post-unlock plan is not the 3-step -0 leg: ${replanned}\n${afterUnlock.join("\n")}`);
+  assert.ok(
+    afterUnlock.some((line) => line.startsWith("STEP hold") && line.includes("reason=safety") && line.includes("committed=1")),
+    `the safety tick was not held during the committed crossing (code ${code})\n${afterUnlock.join("\n")}`,
+  );
+  const started = afterUnlock.slice(planAt + 1).find((line) => line.startsWith("start "));
+  assert.ok(started, `the post-unlock plan never started\n${afterUnlock.join("\n")}`);
   const firstStep = started.slice("start ".length).split(" ")[0]!;
   assert.match(
     firstStep,
     /^goToDoor:brutalist-building-1-cbake-0\.door-/,
-    `the safety plan starts ${firstStep}, not the -0 leg\n${afterSafety.join("\n")}`,
+    `the post-unlock plan starts ${firstStep}, not the -0 leg\n${afterUnlock.join("\n")}`,
   );
 });
-
 test("a huge expand budget still returns before the mission timeout", async () => {
   const goal = reach("no-such-place");
   const pawn = { id: 1, x: SPAWN.x, y: SPAWN.y, z: SPAWN.z, yaw: 0 };
