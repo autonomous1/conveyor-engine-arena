@@ -75,13 +75,19 @@ export class PortalQueue {
     if (door.active === botId) door.activeSince = now;
   }
 
-  /** Give the token up: remove the ticket, grant the next head immediately. */
+  /**
+   * Leave the queue. The 390 fix: a waiting ticket is removed too, not only
+   * the active holder's; an aborted crossing must not leave a stale ticket that
+   * blocks the door until the TTL. Releasing the holder grants the next head.
+   */
   release(doorId: string, botId: number, now = Date.now()): void {
     const door = this.door(doorId);
-    if (door.active !== botId) return;
+    if (!door.rows.some((ticket) => ticket.botId === botId)) return;
     door.rows = door.rows.filter((ticket) => ticket.botId !== botId);
-    door.active = door.rows.length > 0 ? door.rows[0]!.botId : undefined;
-    door.activeSince = now;
+    if (door.active === botId) {
+      door.active = door.rows.length > 0 ? door.rows[0]!.botId : undefined;
+      door.activeSince = now;
+    }
   }
 
   /**

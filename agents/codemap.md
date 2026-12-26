@@ -8,8 +8,8 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (16 files, 7643 lines)
-  brain-genome.ts 141L 5x — The GA genome: the numeric brain leaves a sweep may address.
+packages/bot-client/src/ (16 files, 7651 lines)
+  brain-genome.ts 143L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1526L 43x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
   brain.ts 1099L 13x — 20 Hz executor.
   cli.ts 369L 1x — `ce-bot` — connect and idle, or run a mission.
@@ -19,7 +19,7 @@ packages/bot-client/src/ (16 files, 7643 lines)
   mailbox.ts 154L 6x — The bot file mailbox: commands in `<dir>/inbox.ndjson`, events out `<dir>/outbox.ndjson`, `status.json`, `transcript.ndjson`, `notes.md`, a…
   missions.ts 82L 2x — CLI mission text.
   node-socket.ts 9L 1x
-  portal-queue.ts 120L 4x
+  portal-queue.ts 126L 4x
   predict.ts 98L 4x — Bot pose.
   socket.ts 21L 2x
   tactics.ts 236L 16x — Task 314 T0 — the fire-and-maneuver primitives: overwatch, roles/buddies, sectors, formation slots, the flank-aware position score and the …
@@ -177,22 +177,22 @@ src/util/ (4 files, 785 lines)
 
 ## Modules
 
-### packages/bot-client/src/brain-genome.ts (141)
+### packages/bot-client/src/brain-genome.ts (143)
 The GA genome: the numeric brain leaves a sweep may address.
 imports: packages/bot-client/src/brain-json.ts
 - `GeneSpec` type :24 `= { path: string; min: number; max: number; step: number }` — One gene: the JSON path and the bounds the search samples inside.
   `@why` The P3 prototype's five hand-picked genes are the seed of this list; a gene is a deliberate entry here (and in `brains/brain-search.json`), never any numeric path an operator happens to find. Expression shapes are v2.
 - `GENE_SPECS` const :27 `: readonly GeneSpec[]` — The bounded gene set (G2): 49 numeric leaves across the doctrine and the policy params (the R5 314 T0 adds four tactics genes; still under …
-- `GENE_PATHS` const :82 `= … as readonly string[]` — The paths only (the legacy surface); the bounds live in {@link GENE_SPECS}.
-- `SPEC_BY_PATH` const (local) :84 `= new Map(…)`
-- `isWhitelisted` fn (local) :86 `(path: string): boolean`
-- `traverse` fn (local) :88 `(brain: BrainFile, path: string): { leaf: string; value: unknown }`
+- `GENE_PATHS` const :84 `= … as readonly string[]` — The paths only (the legacy surface); the bounds live in {@link GENE_SPECS}.
+- `SPEC_BY_PATH` const (local) :86 `= new Map(…)`
+- `isWhitelisted` fn (local) :88 `(path: string): boolean`
+- `traverse` fn (local) :90 `(brain: BrainFile, path: string): { leaf: string; value: unknown }`
   calls: `isWhitelisted`
-- `getGene` fn :112 `(brain: BrainFile, path: string): number` — Read one gene from a loaded brain.
+- `getGene` fn :114 `(brain: BrainFile, path: string): number` — Read one gene from a loaded brain.
   `@invariant` getGene never mutates the brain (test: genome_paths_are_numeric_and_immutable).
   `@post` The numeric leaf at the whitelisted path; an unknown path or a non-numeric leaf throws with its JSON path.
   calls: `traverse`
-- `setGene` fn :127 `(brain: BrainFile, path: string, value: number): BrainFile` — Set one gene and return a new brain.
+- `setGene` fn :129 `(brain: BrainFile, path: string, value: number): BrainFile` — Set one gene and return a new brain.
   `@invariant` The input brain is never mutated (test: genome_paths_are_numeric_and_immutable).
   `@post` The input is unchanged; the returned clone carries the new number, and the value is a finite number (a string/boolean is refused with its path).
   calls: `traverse`
@@ -526,7 +526,7 @@ pkgs: ws
 used by: packages/bot-client/src/cli.ts
 - `openNodeSocket` fn :7 `(url: string): SocketLike` — Node entry.
 
-### packages/bot-client/src/portal-queue.ts (120)
+### packages/bot-client/src/portal-queue.ts (126)
 used by: packages/bot-client/src/nav/navigate.ts
 - `PortalTicket` type :12 `= { botId: number; priority: number; arrivedAt: number; }` — One waiting bot.
 - `PortalGrant` type :19 `= { index: number; granted: boolean; }` — What a request returns: the queue position (0 = head) and whether the token is held.
@@ -538,12 +538,12 @@ used by: packages/bot-client/src/nav/navigate.ts
     `@post` The first ticket of an idle door is granted in the same call.
   - `granted` method :68 `(doorId: string, botId: number): boolean` — The token is held by `botId` (the crossing may proceed).
   - `touch` method :73 `(doorId: string, botId: number, now = Date.now()): void` — Keep the TTL from expiring a live holder.
-  - `release` method :79 `(doorId: string, botId: number, now = Date.now()): void` — Give the token up: remove the ticket, grant the next head immediately.
-  - `expire` method :92 `(now = Date.now(), ttlMs = 30_000): void` — TTL safety net: a holder that stopped touching the token is released, so a crashed or replanned bot cannot park the door forever.
+  - `release` method :83 `(doorId: string, botId: number, now = Date.now()): void` — Leave the queue.
+  - `expire` method :98 `(now = Date.now(), ttlMs = 30_000): void` — TTL safety net: a holder that stopped touching the token is released, so a crashed or replanned bot cannot park the door forever.
     `@post` A released holder's ticket is removed and the next head is granted.
-  - `status` method :104 `(doorId: string): { active: number | undefined; waiting: number[] }` — Read-only view for the logs/metrics.
-  - `reset` method :113 `(doorId?: string): void` — Forget a door entirely (a test/teardown affordance).
-- `portalQueue` const :120 `= new PortalQueue(…)` — The process-wide queue the prototype's executors share.
+  - `status` method :110 `(doorId: string): { active: number | undefined; waiting: number[] }` — Read-only view for the logs/metrics.
+  - `reset` method :119 `(doorId?: string): void` — Forget a door entirely (a test/teardown affordance).
+- `portalQueue` const :126 `= new PortalQueue(…)` — The process-wide queue the prototype's executors share.
   calls: `PortalQueue`
 
 ### packages/bot-client/src/predict.ts (98)
@@ -5311,10 +5311,10 @@ used by: src/util/bake-map-page.ts
 `gateKey` src/shared/bots/actions.ts:760 fn
 `gateSignature` src/shared/nav/route.ts:145 fn
 `gauss` src/shared/bots/aim.ts:123 fn
-`GENE_PATHS` packages/bot-client/src/brain-genome.ts:82 const
+`GENE_PATHS` packages/bot-client/src/brain-genome.ts:84 const
 `GENE_SPECS` packages/bot-client/src/brain-genome.ts:27 const
 `GeneSpec` packages/bot-client/src/brain-genome.ts:24 type
-`getGene` packages/bot-client/src/brain-genome.ts:112 fn
+`getGene` packages/bot-client/src/brain-genome.ts:114 fn
 `global` src/util/bake-map-page.ts:12 namespace
 `GOAL_DISTANCE` packages/bot-client/src/nav/follow.ts:69 const
 `GOAL_DISTANCE` src/shared/nav/follow.ts:40 const
@@ -5506,7 +5506,7 @@ used by: src/util/bake-map-page.ts
 `ISSUER` src/server/auth/tokens.ts:56 const
 `isTeleportFrame` src/server/arena-host.ts:890 fn
 `isWelcomeText` src/server/arena-host.ts:922 fn
-`isWhitelisted` packages/bot-client/src/brain-genome.ts:86 fn
+`isWhitelisted` packages/bot-client/src/brain-genome.ts:88 fn
 `joinBase` src/server/game-files-fetch.ts:129 fn
 `joseCode` src/server/auth/tokens.ts:267 fn
 `jsonObject` src/server/game-manifest.ts:964 fn
@@ -6096,14 +6096,14 @@ used by: src/util/bake-map-page.ts
 `PortalGrant` packages/bot-client/src/portal-queue.ts:19 type
 `PortalKind` src/shared/scene-graph.ts:77 type
 `PortalPreference` src/shared/nav/route.ts:314 type
-`PortalQueue.expire` packages/bot-client/src/portal-queue.ts:92 method
+`PortalQueue.expire` packages/bot-client/src/portal-queue.ts:98 method
 `PortalQueue.granted` packages/bot-client/src/portal-queue.ts:68 method
-`PortalQueue.release` packages/bot-client/src/portal-queue.ts:79 method
+`PortalQueue.release` packages/bot-client/src/portal-queue.ts:83 method
 `PortalQueue.request` packages/bot-client/src/portal-queue.ts:52 method
-`PortalQueue.reset` packages/bot-client/src/portal-queue.ts:113 method
-`PortalQueue.status` packages/bot-client/src/portal-queue.ts:104 method
+`PortalQueue.reset` packages/bot-client/src/portal-queue.ts:119 method
+`PortalQueue.status` packages/bot-client/src/portal-queue.ts:110 method
 `PortalQueue.touch` packages/bot-client/src/portal-queue.ts:73 method
-`portalQueue` packages/bot-client/src/portal-queue.ts:120 const
+`portalQueue` packages/bot-client/src/portal-queue.ts:126 const
 `PortalQueue` packages/bot-client/src/portal-queue.ts:36 class
 `portalsOf` src/shared/scene-graph.ts:223 fn
 `PortalTicket` packages/bot-client/src/portal-queue.ts:12 type
@@ -6433,7 +6433,7 @@ used by: src/util/bake-map-page.ts
 `served` src/util/bake-map.ts:57 const
 `sessionStore` src/client/auth-key.ts:139 fn
 `setCoverStance` packages/bot-client/src/brain-json.ts:1204 fn
-`setGene` packages/bot-client/src/brain-genome.ts:127 fn
+`setGene` packages/bot-client/src/brain-genome.ts:129 fn
 `setParam` src/client/audio.ts:146 fn
 `setPawnOpacity` src/client/presentation.ts:63 fn
 `setSeatAlive` src/server/seats.ts:9 fn
@@ -6527,7 +6527,7 @@ used by: src/util/bake-map-page.ts
 `spawnHitsBox` src/server/game-manifest.ts:113 fn
 `spawnList` src/server/game-manifest.ts:998 fn
 `SpawnPick` src/shared/health.ts:236 type
-`SPEC_BY_PATH` packages/bot-client/src/brain-genome.ts:84 const
+`SPEC_BY_PATH` packages/bot-client/src/brain-genome.ts:86 const
 `specForCrossing` src/shared/nav/grid.ts:164 fn
 `specForPlace` src/shared/nav/grid.ts:154 fn
 `spectateHello` src/server/arena-host.ts:785 fn
@@ -6683,7 +6683,7 @@ used by: src/util/bake-map-page.ts
 `traceHitscanDag` src/shared/hitscan.ts:306 fn
 `traceIndexed` src/shared/hitscan.ts:224 fn
 `Track` src/shared/bots/sense.ts:327 type
-`traverse` packages/bot-client/src/brain-genome.ts:88 fn
+`traverse` packages/bot-client/src/brain-genome.ts:90 fn
 `triarea2` src/shared/nav/funnel.ts:27 fn
 `TRIGGER_OFF` src/shared/gamepad-map.ts:30 const
 `TRIGGER_ON` src/shared/gamepad-map.ts:29 const
