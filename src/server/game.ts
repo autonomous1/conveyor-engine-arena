@@ -1098,7 +1098,8 @@ export function startWanderLoop(
     const owned = new Set<number>();
     for (const clientId of server.connected) {
       const record = server.gateway.get(clientId);
-      if (record?.connected && record.ownedEntity !== undefined) owned.add(record.ownedEntity);
+      const ownedEntity = ownedForClient(server, clientId);
+      if (record?.connected && ownedEntity !== undefined) owned.add(ownedEntity);
     }
     for (const entity of held.entities()) {
       if (!owned.has(entity)) held.drop(entity);
@@ -1182,7 +1183,16 @@ export function startWanderLoop(
     for (const clientId of server.connected) {
       const env = envelopes.get(clientId);
       if (!env) continue;
-      if (blockedBy) liveBlockedBy(env, ownedForClient(server, clientId), blockedBy);
+      if (blockedBy) {
+        const owned = ownedForClient(server, clientId);
+        const envelope = env as SnapshotEnvelope & SnapshotBlockedBy;
+        liveBlockedBy(envelope, owned, blockedBy);
+        // 440: the live host per-client diagnostic (the QA clientId/owned/envelope).
+        const live = envelope.blockedBy;
+        if (live) {
+          log(`[live] blockedBy client=${clientId} owned=${owned ?? "-"} kind=${live.kind} source=${live.source ?? "-"} component=${live.component} axis=${live.axis} push=${live.push.toFixed(2)}`);
+        }
+      }
       dispatchHostFrame(snaps, { type: "snap", clientId, envelope: env }, { to: `client:${clientId}`, kind: "snap" });
       snapped.push(clientId);
     }
