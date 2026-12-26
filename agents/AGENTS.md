@@ -130,6 +130,7 @@ A candidate invariant is not an `@invariant` until a test or tag confirms it; th
 
 ## Rules
 - **Do not change the kernel** (`conveyor-engine-*` packages from conveyor-engine-packages). Work around it in the arena; if a kernel change seems needed, stop and describe it.
+- **The coder never changes `packages/bot-client/src/**` except as a migration of a published `proto/` diff.** Bot-client fixes are designed in `proto/` first; a `src/shared/**` or `src/server/**` fix is a separate coder task. There is no production-fix exception for that tree (D20/D33).
 - Server-authoritative: clients send inputs only; gameplay rules live on the host or in `src/shared/`.
 - Source is ESM, strict TS. Server/shared imports use `.js` extensions (Node16 resolution).
 - Add or update tests in `test/` for behavior changes; run the scoped command from the task's Test scope slot (`npm run test:scope …` or `test:related`) and `npm run typecheck`. The full `npm test` is the merge gate (push/PR and every two hours), not the per-task loop.

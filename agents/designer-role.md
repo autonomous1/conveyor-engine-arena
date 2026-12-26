@@ -135,7 +135,11 @@ from `src/` — is a **production probe**. It proves what production already doe
 its "live fixes" were production edits outside the coder's lane, and the unit tests
 against that same file pass while the arena disagrees (157: the arm fix landed in
 `brain.ts`/`commands.ts`, and its test passed on the pre-fix tree). If the row's
-script is a production probe, say so and draft a **production fix**, not a port.
+script is a production probe, say so. A bug in `packages/bot-client/src` goes back
+to the bot-developer's `proto/` lane first; the coder migrates it later. A fix in
+`src/shared/**` or `src/server/**` is a separate coder task. Never draft a coder
+task that edits `packages/bot-client/src` outside a published migration
+(D20/D33).
 
 **The POC hand-off is the proto diff.** The bot-developer's loop runs on
 `packages/bot-client/proto/` (a tracked fork of `src/`) and publishes
@@ -168,11 +172,13 @@ temporary branch.
 
 **A coder task never designs bot behaviour in `src/`.** The Files table names a
 `packages/bot-client/src/**` path only alongside a **Rapid prototype solution** line
-and its published diff. A planner, brain or command change is a bot task on `proto/`
-first; if it also needs a shared-tree change, split it — the `src/shared/**` half is
-a coder task, the bot wiring is a later migration (D20). `212` billed both halves as
-one coder task; the operator rejected it, and the proto lane rebuilt the same
-behaviour in `proto/brain.ts` (`214`).
+and its published diff. There is no production-fix exception for that tree: a
+production probe that exposes a bot-client bug goes back to the bot-developer's
+`proto/` lane first, then a migration. A planner, brain or command change is a bot
+task on `proto/` first; if it also needs a shared-tree change, split it — the
+`src/shared/**` half is a coder task, the bot wiring is a later migration
+(D20/D33). `212` billed both halves as one coder task; the operator rejected it,
+and the proto lane rebuilt the same behaviour in `proto/brain.ts` (`214`).
 
 **Scope the migration to what was published.** One proven behaviour per task where
 the published diff allows it; an umbrella port of several hundred lines hides the

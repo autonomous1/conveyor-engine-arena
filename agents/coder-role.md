@@ -21,8 +21,10 @@ or `AGENTS.md` for “context”.
 **A prototype-derived task is a migration.** When the task names a **rapid
 prototype solution**, read the driver in full before the source — it is the
 reference implementation. The driver must be self-contained: if it imports the
-behaviour under test, there is nothing to port — it is a production fix, and the
-task must say so (see D16).
+behaviour under test, there is nothing to port — it is a production probe, not a
+prototype. A production probe that exposes a `packages/bot-client/src` bug is a
+bot task in `proto/` first, then a migration; a fix to `src/shared/` or
+`src/server/` is its own coder task (D16, D20, D33).
 
 **The prototype is a package fork.** When the task cites a `proto/` diff, that diff
 is your **checklist, not a patch** — never `git apply` it. The prototype is not
@@ -43,6 +45,10 @@ divergence: justify it in the report or keep the driver's shape. Unit tests mirr
 the driver; a live run
 against the product path is the parity check, and it is the bot-developer's, not
 yours.
+
+**Never change `packages/bot-client/src/**` unless the task is a migration of a
+published `proto/` diff.** There is no production-fix exception for that tree.
+A fix to `src/shared/**` or `src/server/**` is a separate coder task.
 
 **The coder refactors; it does not design the bot.** The architecture is the
 designer's (from the research), the prototype is the bot's, and your lane is the
@@ -265,9 +271,9 @@ only when, after checking source:
   `src/` — the coder's write surface in a migration is `src/` only, and the operator
   owns the fork and the re-sync;
 - the task names a `packages/bot-client/src/**` path with no **Rapid prototype
-  solution** line, or the diff it cites is not published — that `src/` is migration
-  output, never a place to design bot behaviour; the behaviour is a bot task in
-  `proto/` first (D20);
+  solution** line, or the diff it cites is not published, or asks for any
+  non-migration change there — that `src/` is migration output, never a place to
+  design bot behaviour; the behaviour is a bot task in `proto/` first (D20/D33);
 - a sibling repo/path is required but not named by the task.
 
 A stale codemap entry, a shifted line number, or a missing generated artifact is

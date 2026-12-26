@@ -357,6 +357,11 @@ Task 157 is the counter-example: the arm fix landed in `brain.ts` and `commands.
 and its test passed on the pre-fix tree. A row whose script is a production probe is a
 **production fix** task, not a port.
 
+**Partially superseded by D33 (2026-12-26):** for `packages/bot-client/src` there
+is no production-fix task; the bug goes to the bot-developer's `proto/` lane
+first, then a migration. A production fix in `src/shared/**` or `src/server/**`
+is still a coder task.
+
 ## D17 — A task's base tree is part of the contract (2026-11-23)
 
 A measurement is evidence only for the tree it was taken on. The 161 probe ran on
@@ -778,3 +783,22 @@ designer's task names the research, the pattern/OOP boundary and the JSON/GA
 plan. The POCS row 53 wording ("the R1–R4 refactor is the coder's next") was
 corrected by the bot lane to name R1–R4 as bot tasks on proto (the ledger is the
 bot lane's surface; the model does not edit it).
+
+
+## D33 — The coder never changes `packages/bot-client/src` except as a proto→src migration (2026-12-26)
+
+The coder changes `packages/bot-client/src/**` only as the migration of a
+published `proto/` diff. A production probe that imports `src/` and exposes a
+bot-client bug is a bot task to fix in `proto/` first; the coder migrates it
+afterward. A fix to `src/shared/**` or `src/server/**` is its own coder task.
+There is no D16 "production fix" exception for `packages/bot-client/src`; the
+coder HALTs on any non-migration change there.
+
+**Why:** 444/446/447 changed `brain-json`/`brain`/`brain/policy` directly in
+`packages/bot-client/src` without a proto diff, making the coder the behaviour
+author and reopening the D18/D20 fork split. The fork only holds if the bot lane
+owns the behaviour and the coder owns the migration.
+
+**In practice:** the coder role's migration paragraph and HALT list state this;
+the designer routes bot-client fixes to `proto/` first. `src/shared/**` and
+`src/server/**` tasks remain coder work.
