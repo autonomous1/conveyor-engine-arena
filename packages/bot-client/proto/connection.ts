@@ -7,6 +7,7 @@
 // Wiring: connectBot from the CLI and live tests; it composes BotWorld, BotInput, and the claim and message senders.
 import { EngineClient } from "conveyor-engine-client";
 import { parseArenaFrame, parseWelcomeExtras } from "../../../src/shared/bot-protocol.js";
+import type { BlockedBy } from "../../../src/shared/arena-view.js";
 import { asSnapshot, revive } from "../../../src/shared/wire.js";
 import { createBotInput, type BotInput } from "./input.js";
 import type { SocketLike } from "./socket.js";
@@ -114,6 +115,10 @@ export type BotSession = {
    * arena text), so "nothing arrives" and "frames arrive but are dropped" differ.
    */
   net: { processedInput(): number; snapshots(): number; stale(): number; frames(): number };
+  /** The host's live per-tick collision blocker for the owned pawn (the 435 snapshot field). */
+  blockedBy?: BlockedBy;
+  /** The connect-time welcome blocker (the 431/432 field), kept distinct from the live field. */
+  welcomeBlockedBy?: BlockedBy;
   close(): void;
 };
 
@@ -157,6 +162,8 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
   const client = new EngineClient(1, { delayMs: 80, extraMs: 0, predictOwned: false });
   let reconnectToken: string | undefined;
   let ownedId: number | undefined;
+  let blockedBy: BlockedBy | undefined;
+  let welcomeBlockedBy: BlockedBy | undefined;
   let current: SocketLike | undefined;
   let stopped = false;
   let ready = false;
@@ -209,6 +216,8 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
     if (token) reconnectToken = token;
     const extras = parseWelcomeExtras(msg);
     if (extras) world.applyWelcome(extras);
+    const blocker = msg.blockedBy;
+    if (blocker && typeof blocker === "object" && !Array.isArray(blocker)) welcomeBlockedBy = blocker as BlockedBy;
     const owned = Number(msg.ownedEntityId);
     const clientId = Number(msg.clientId) || 1;
     if (ownedId === undefined && Number.isFinite(owned)) {
@@ -319,6 +328,9 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
           ws.send(JSON.stringify({ v: 1, type: "resync" }));
         }
         lastSeq = Number.isFinite(snap.seq) ? snap.seq : lastSeq;
+        // 436: the live per-tick blocker (the 435 snapshot envelope field); absent when free.
+        const liveBlocked = (snap as { blockedBy?: BlockedBy }).blockedBy;
+        blockedBy = liveBlocked && typeof liveBlocked === "object" ? liveBlocked : undefined;
         client.applySnapshot(snap);
         world.applySnapshot(snap);
         queueAck(Number.isFinite(snap.seq) ? snap.seq : lastSeq);
@@ -390,6 +402,16 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
       snapshots: () => client.metrics.snapshotReceive,
       stale: () => client.metrics.staleSnapshots,
       frames: () => frames,
+    },
+    // The 441 live-read fix: the fields must be getters. Returning the local
+    // `blockedBy`/`welcomeBlockedBy` by value copies the connect-time value, so
+    // the snapshot handler's later updates never reach the session (the 436/
+    // 438/441 `-` with the host's field present).
+    get blockedBy() {
+      return blockedBy;
+    },
+    get welcomeBlockedBy() {
+      return welcomeBlockedBy;
     },
     close() {
       stopped = true;
