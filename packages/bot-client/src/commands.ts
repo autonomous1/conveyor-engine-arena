@@ -33,7 +33,7 @@ import { statSync } from "node:fs";
 import { resolve as resolvePath, sep } from "node:path";
 import type { BotSession } from "./connection.js";
 import { runAttack, runBrain, runMission } from "./brain.js";
-import { DEFAULT_DOCTRINE, canonicalJson, policyOrder, resolveBrain, resolveBrainFile, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, canonicalJson, observeCombat, policyFacts, policyGoals, policyOrder, resolveBrain, resolveBrainFile, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
 import { buildWorldState } from "../../../src/shared/bots/state.js";
@@ -986,6 +986,17 @@ const huntHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
   let heals = 0;
   let sawTarget = false;
   let huntTeamLogged = false;
+  // 401: one route context for the heal-availability gate (the same shared
+  // routeCost the seekHealth action's `at` place uses).
+  const gateGraph = world.sceneGraph();
+  const gateCtx = gateGraph
+    ? createBotContext(gateGraph, world.pickupPlacements(), {
+      position: () => {
+        const self = world.self();
+        return self ? { x: self.x, y: self.y, z: self.z } : undefined;
+      },
+    })
+    : undefined;
   // 306: the seek-and-destroy switch. A foe whose assault makes no progress for
   // PROGRESS_MS (or cannot plan at all) is blacklisted for BLACKLIST_MS so the
   // seat seeks the next live foe instead of grinding one unreachable pawn.
@@ -1012,26 +1023,58 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
     const enemies = enemiesFor(me.id, opts?.operatorId);
     // The 108 cycle: heal at <= 50 hp, reload at 0 ammo, then engage. A dry
     // hunt that cannot reload ends no-ammo; a failed heal does not end it.
-    if ((world.health()?.hp ?? 0) <= 50) {
-      heals += 1;
-      // The heal is a GOAP goal (193): heal@80 -> seekHealth:<crate>, the
-      // action owns placeOfPickup and beginPickup executes. No crate loop, no
-      // per-crate blacklist, no world.placeOf place. A failure is a fact, not
-      // an abort: the hunt continues (the next cycle retries).
-      const healStarted = clock();
-      record(`HEAL start hp=${world.health()?.hp ?? "?"}`);
-      const healCode = await runBrain(session, policyOrder(policy, "heal"), {
-        timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
-        doctrine,
-        policy,
-        enemies,
-        claim: opts?.claim, operatorId: opts?.operatorId,
-        onTick: abortTick,
-        log: (line) => record(`  heal ${line}`),
-        error: (line) => record(`  heal ERROR ${line}`),
-      });
-      record(`HEAL result code=${healCode} hp=${world.health()?.hp ?? "?"} ms=${clock() - healStarted}`);
-      await sleep(400);
+    const hpNow = world.health()?.hp ?? 0;
+    if (hpNow <= 50) {
+      // 401: availability gate. The 4s cold heal plan was launched with no
+      // reachable health pickup (the healthCrate binding/route is the action's
+      // availability). The hunt's heal order is the caller; it only launches
+      // when the policy's heal goal is actually offered (the variant's heal
+      // priority adds `canHeal` = healthReachable). The base brain keeps the
+      // old priority so this same shell can re-take the 4s baseline.
+      // The observation is a full BotWorld read; a session that does not expose
+      // its port (the minimal test fixtures) cannot rank routes. In that case
+      // keep the 445 behaviour and launch the heal: a failed heal is already a
+      // fact, never an abort.
+      let healPriority = 1;
+      let gateLine = `HEAL gate hp=${hpNow} unavailable`;
+      try {
+        const gateObs = observeCombat(session, { hp: hpNow, at: -Infinity }, clock(), { enemies, ctx: gateCtx });
+        const factsNow = policyFacts(policy, gateObs);
+        const stateNow = { ...factsNow, at: session.world.placeOf(me)?.id ?? "" } as WorldState;
+        const healGoal = policyGoals(policy, stateNow, undefined, gateObs).find((g) => g.id === "heal");
+        healPriority = healGoal?.priority(stateNow) ?? 0;
+        const gateCrates = gateObs.healthCrates;
+        const gateReachable = gateObs.vars.healthReachable === true;
+        const sites = gateCrates.map((c) => `${c.id}@${c.place}${c.reachable === false ? "-" : "+"}`).join(",");
+        gateLine = `HEAL gate hp=${hpNow} healthCrates=${gateCrates.length} healthReachable=${gateReachable ? 1 : 0} healGoal=${healPriority} crates=${sites}`;
+      } catch (err) {
+        gateLine = `HEAL gate hp=${hpNow} unavailable why=${err instanceof Error ? err.message : String(err)}`;
+      }
+      record(gateLine);
+      if (healPriority <= 0) {
+        record(`HEAL skip hp=${hpNow} why=no-heal-goal`);
+        await sleep(400);
+      } else {
+        heals += 1;
+        // The heal is a GOAP goal (193): heal@80 -> seekHealth:<crate>, the
+        // action owns placeOfPickup and beginPickup executes. No crate loop, no
+        // per-crate blacklist, no world.placeOf place. A failure is a fact, not
+        // an abort: the hunt continues (the next cycle retries).
+        const healStarted = clock();
+        record(`HEAL start hp=${hpNow}`);
+        const healCode = await runBrain(session, policyOrder(policy, "heal"), {
+          timeoutMs: Math.min(doctrine.executors.hunt.perTargetMs, Math.max(1_000, deadline - clock())),
+          doctrine,
+          policy,
+          enemies,
+          claim: opts?.claim, operatorId: opts?.operatorId,
+          onTick: abortTick,
+          log: (line) => record(`  heal ${line}`),
+          error: (line) => record(`  heal ERROR ${line}`),
+        });
+        record(`HEAL result code=${healCode} hp=${world.health()?.hp ?? "?"} ms=${clock() - healStarted}`);
+        await sleep(400);
+      }
     }
     if (world.ammo() <= 0) {
       reloads += 1;
