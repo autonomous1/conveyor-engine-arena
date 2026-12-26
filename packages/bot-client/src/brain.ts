@@ -5,8 +5,9 @@
 // ARCHITECTURE: The thin bot entry and mission loop: goal claim, the R3 step runtime/step binding wiring,
 //   the R4 module composition (sense/policy/planner/steps), the team door pin and the crossing guard,
 //   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface;
-//   the R5-363 stuck-`dt` duration instrumentation and the R5 314 INCOMING log live here;
-//   the R5 371 operatorId pass to groundMission/teamCentroid is wired here.
+//   the R5-363 stuck-`dt` duration instrumentation, the R5 314 INCOMING log and the R5 315
+//   underFire (hp drop || incoming) line live here; the R5 371 operatorId pass to
+//   groundMission/teamCentroid is wired here.
 // Wiring: runMission/runBrain from the CLI and live tests; it drives BotSession input/world and builds one
 //   mission sense (createMissionSense), the policy/grounding calls (combatFactsFor/groundMission), the planner
 //   (choosePlan) and one step binding (createStepBinding) per run; the R3 `StepRuntime` (brain/runtime.ts)
@@ -517,6 +518,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   // "drop" on its first state build and report underFire for 1.5 s with no
   // shooter (the hunt's heal dead-end).
   let hpClock: HpClock = { hp: session.world.health?.()?.hp ?? 100, at: -Infinity };
+  /** T1: the live underFire observability line (hp drop window or incoming), throttled. */
+  let underFireLogged = false;
+  let nextUnderFireLog = 0;
 
   /** The assault order's pawn id, when the mission is one. */
   const missionTarget = (): number | undefined => {
@@ -698,16 +702,6 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const activePickup = exec && (exec.kind === "pickup" || exec.kind === "seekHealth" || exec.kind === "reload")
       ? exec.arg
       : undefined;
-    if (exec && activePickup && pickupGone(session, activePickup)) {
-      const item = session.world.pickupPlacements().find((row) => row.id === activePickup);
-      if (item && pickupTaken(session, item)) {
-        exec.onDone?.();
-        finish(exec);
-        pending = `${exec.id} finished`;
-        exec = undefined;
-        plan = undefined;
-      }
-    }
     const pose = missionSense.poseNow(lastCmd);
     if (!pose) {
       await sleepRest(loopStart);
@@ -725,6 +719,21 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         ? { hp: hpNow, at: clock() }
         : { hp: hpNow, at: hpClock.at };
     }
+    // T1: the live underFire line the 373 lacked. Same rule as observeCombat:
+    // hp drop within the hurt window, or a host laser near-miss (incoming).
+    const underFireNow = incomingNow !== undefined || clock() - hpClock.at < D.tactics.hurtWindowMs;
+    if (underFireNow) {
+      if (!underFireLogged || clock() >= nextUnderFireLog) {
+        const incomingText = incomingNow === undefined
+          ? "-"
+          : `${incomingNow.shooter}@${(incomingNow.ageMs / 1000).toFixed(2)}s`;
+        log(`UNDERFIRE underFire=1 at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} hp=${hpNow ?? "?"} incoming=${incomingText} t=${secs()}s`);
+        nextUnderFireLog = clock() + 1000;
+      }
+    } else if (underFireLogged) {
+      log(`UNDERFIRE underFire=0 at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} hp=${hpNow ?? "?"} t=${secs()}s`);
+    }
+    underFireLogged = underFireNow;
     const placeNow = here();
     if (placeNow !== undefined && placeNow !== lastPlace) {
       log(`PLACE seat=${session.world.self()?.id ?? "?"} from=${lastPlace ?? "-"} to=${placeNow} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} t=${secs()}s`);
@@ -732,10 +741,17 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     }
     const state = worldState();
     if (satisfies(state, goal.want)) {
-      exec?.onGoal?.();
-      if (exec) runtime.done(exec);
-      exec = undefined;
-      return 0;
+      if (exec && activePickup) {
+        // 408: the gear fact is necessary but not sufficient; wait for the pickup
+        // step's settled arrival at the safe stand before the mission returns.
+        log(`GOAL fact wait pickup=${activePickup} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+      } else {
+        log(`GOAL fact return 0 at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+        exec?.onGoal?.();
+        if (exec) runtime.done(exec);
+        exec = undefined;
+        return 0;
+      }
     }
 
     // R3c/R3d: the bounded wait after an exhausted action/target. Hold still until the wait ends,
