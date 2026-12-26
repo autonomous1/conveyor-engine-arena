@@ -47,6 +47,7 @@ test("r5_crossPortal_slot_follows_the_live_queue_head", () => {
       weapon: () => "",
       ammo: () => 0,
       scope: () => ["scene-graph"],
+      spatialDag: () => undefined,
       sceneGraph: () => graph,
       sceneGraphHash: () => "real",
       regions: () => loaded.regions,

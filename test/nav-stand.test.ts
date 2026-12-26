@@ -27,6 +27,7 @@ function session(radius = 0.45): BotSession {
       pawnRadius: radius,
       pawnHeight: loaded.view.pawnHeight,
       doorBody: (id: string) => doors.find((door) => door.id === id),
+      spatialDag: () => undefined,
       sceneGraph: () => graph,
     },
   } as unknown as BotSession;

@@ -64,6 +64,7 @@ test("tactics_observeCombat_incoming_and_underFire", () => {
       healthOf: () => ({ hp: 100, dead: false }),
       aabbs: [],
       pickups: () => [],
+      spatialDag: () => undefined,
       sceneGraph: () => undefined,
       pickupPlacements: () => [],
       placeOf: () => ({ id: "a", kind: "room" }),

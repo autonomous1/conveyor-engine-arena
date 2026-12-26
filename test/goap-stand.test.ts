@@ -103,6 +103,7 @@ function standOnlySession(pawn: { x: number; y: number; z: number; yaw: number }
       weapon: () => "",
       ammo: () => 0,
       scope: () => ["scene-graph"],
+      spatialDag: () => undefined,
       sceneGraph: () => graph,
       sceneGraphHash: () => "real",
       regions: () => loaded.regions,

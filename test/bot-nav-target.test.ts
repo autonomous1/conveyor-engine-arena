@@ -24,6 +24,7 @@ function fakeSession(): BotSession {
       cabs: () => [],
       doorBody: (id: string) => (id === "door-1" ? { position: [0, 0, 0] } : undefined),
       door: (id: string) => (id === "door-1" ? door : undefined),
+      spatialDag: () => undefined,
       sceneGraph: () => undefined,
       self: () => undefined,
       others: () => [],

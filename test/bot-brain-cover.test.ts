@@ -24,6 +24,7 @@ function sessionWith(wall: boolean, others: Pawn[]): BotSession {
       ammo: () => 10,
       pickups: () => [],
       pickupPlacements: () => [],
+      spatialDag: () => undefined,
       sceneGraph: () => undefined,
       placeOf: () => undefined,
       claims: {},

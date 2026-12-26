@@ -54,6 +54,7 @@ function doorContext(selfId = 1) {
       weapon: () => "",
       ammo: () => 0,
       scope: () => ["scene-graph"],
+      spatialDag: () => undefined,
       sceneGraph: () => graph,
       sceneGraphHash: () => "real",
       regions: () => loaded.regions,

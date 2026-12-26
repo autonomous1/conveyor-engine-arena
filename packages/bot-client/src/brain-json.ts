@@ -33,8 +33,10 @@ import { dirname, join } from "node:path";
 import type { Action, Fact, Goal, WorldState } from "../../../src/shared/bots/goap.js";
 import type { BotCtx } from "../../../src/shared/bots/actions.js";
 import { placeOfPickup } from "../../../src/shared/bots/actions.js";
+import { capsuleOverlapsAabb } from "../../../src/shared/pickups.js";
+import { doorLeafBox } from "../../../src/shared/doors.js";
 import { AT, HAS_AMMO, HAS_WEAPON, availFact } from "../../../src/shared/bots/state.js";
-import { hasLineOfSight } from "../../../src/shared/hitscan.js";
+import { hasLineOfSight, hasLineOfSightDag } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT } from "../../../src/shared/look.js";
 import type { BotSession } from "./connection.js";
 import type { PickupPlacement } from "../../../src/shared/pickups.js";
@@ -645,7 +647,7 @@ export const POLICY_OBSERVATIONS = [
   "hp", "sinceHitMs", "threats8", "threats12", "threatVisible", "threatD", "threatGone",
   "targetPresent", "targetLos", "targetDead", "namedPresent", "namedIsThreat",
   "missionAssault", "missionPriority", "missionDead", "missionId", "targetIsThreat",
-  "weapon", "ammo", "healthCrate", "inCover", "routeM",
+  "weapon", "ammo", "healthCrate", "healthReachable", "inCover", "routeM",
 ] as const;
 
 const MAX_DEPTH = 8;
@@ -934,7 +936,7 @@ export function mergePolicy(raw: unknown): BrainPolicy {
 // ---- the observation: the live values the policy expressions read ----------
 
 /** One crate binding: id, place, straight-line distance (the route is per state). */
-export type CrateObs = { id: string; place: string; straight: number };
+export type CrateObs = { id: string; place: string; straight: number; reachable?: boolean };
 
 /** The bindings the grounding code enumerates for one plan build. */
 export type PolicyObservation = {
@@ -949,6 +951,34 @@ export type PolicyObservation = {
 
 /** The caller-owned hp clock: `at` is set when a health frame drops hp. */
 export type HpClock = { hp: number; at: number };
+
+/** 378: the door state signature for the dynamic-box + cover-point caches. */
+export function doorSignature(session: BotSession): string {
+  let key = "";
+  for (const door of session.world.doors()) key += `${door.id}:${door.open ? 1 : 0}|`;
+  return key;
+}
+
+const shutDoorBoxCache = new WeakMap<BotSession, { key: string; boxes: Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> }>();
+
+/** The closed doors' world AABBs (the dynamic half of the server's DAG trace). */
+export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
+  const key = doorSignature(session);
+  const cached = shutDoorBoxCache.get(session);
+  if (cached !== undefined && cached.key === key) return cached.boxes;
+  const boxes = [];
+  for (const door of session.world.doors()) {
+    if (door.open) continue;
+    const body = session.world.doorBody(door.id);
+    if (!body) continue;
+    // 422: the host collision leaf (the 421 shared doorLeafBox: yaw/hinge/sill y),
+    // not the naive axis-aligned box (minY=0, no yaw/hinge). The doorSignature
+    // cache above still invalidates on open/close.
+    boxes.push(doorLeafBox(body));
+  }
+  shutDoorBoxCache.set(session, { key, boxes });
+  return boxes;
+}
 
 /** Hostile pawns: the interim team rule (players friendly, NPCs enemy; `enemies` declares). */
 export function hostiles(
@@ -968,11 +998,16 @@ export function threatCount(session: BotSession, meters: number, enemies?: Reado
   const self = session.world.self();
   if (!self) return 0;
   const boxes = session.world.aabbs ?? [];
+  const dag = session.world.spatialDag();
+  const dynamic = shutDoorBoxes(session);
+  const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+    dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
+  );
   const eye = { x: self.x, y: self.y + EYE_HEIGHT, z: self.z };
   let n = 0;
   for (const pawn of hostiles(session, enemies)) {
     if (Math.hypot(pawn.x - self.x, pawn.z - self.z) > meters) continue;
-    if (!hasLineOfSight(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z }, boxes)) continue;
+    if (!los(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z })) continue;
     n += 1;
   }
   return n;
@@ -987,6 +1022,11 @@ export function visibleThreat(
   const self = session.world.self();
   const boxes = session.world.aabbs ?? [];
   if (!self) return undefined;
+  const dag = session.world.spatialDag();
+  const dynamic = shutDoorBoxes(session);
+  const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+    dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
+  );
   const eye = { x: self.x, y: self.y + EYE_HEIGHT, z: self.z };
   let best: { id: number; x: number; y: number; z: number } | undefined;
   let bestD = meters;
@@ -994,7 +1034,7 @@ export function visibleThreat(
     const d = Math.hypot(pawn.x - self.x, pawn.z - self.z);
     if (d > bestD) continue;
     const target = { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z };
-    if (!hasLineOfSight(eye, target, boxes)) continue;
+    if (!los(eye, target)) continue;
     best = pawn;
     bestD = d;
   }
@@ -1009,6 +1049,46 @@ export function threatWatchKey(session: BotSession, enemies?: ReadonlySet<number
 
 /** The last visible threat per session (the live `threatGone`). */
 const lastThreatBySession = new WeakMap<BotSession, number>();
+
+/**
+ * 401: the policy's health-crate observation (top six available, route-ranked).
+ * `reachable` is the same shared route check the seekHealth action's `at`
+ * place uses; the action's binding availability is the healthCrates list.
+ */
+export function healthCrateState(
+  session: BotSession,
+  ctx?: BotCtx,
+): { crates: CrateObs[]; count: number; reachable: boolean } {
+  const crates = crateRowsFor(session, "health", ctx);
+  return { crates, count: crates.length, reachable: crates.some((c) => c.reachable === true) };
+}
+
+function crateRowsFor(session: BotSession, kind: "health" | "ammo", ctx?: BotCtx): CrateObs[] {
+  const self = session.world.self();
+  const graph = session.world.sceneGraph();
+  const available = new Set(session.world.pickups());
+  const at = self ? session.world.placeOf(self)?.id ?? "" : "";
+  const rows: CrateObs[] = session.world.pickupPlacements()
+    .filter((item) => item.kind === kind && available.has(item.id))
+    .map((item) => {
+      const x = (item.minX + item.maxX) / 2;
+      const z = (item.minZ + item.maxZ) / 2;
+      const place = graph ? placeOfPickup(graph, item) : "";
+      const straight = self ? Math.hypot(x - self.x, z - self.z) : 0;
+      let d = straight;
+      let reachable = true;
+      if (self && place && ctx) {
+        const route = ctx.routeCost(at, place, { at } as WorldState);
+        d = Number.isFinite(route) ? route : straight + 10_000;
+        reachable = Number.isFinite(route);
+      }
+      return { id: item.id, place, straight, reachable, d };
+    })
+    .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
+    .slice(0, 6)
+    .map(({ id, place, straight, reachable }) => ({ id, place, straight, reachable }));
+  return rows;
+}
 
 /**
  * Observe one session for the policy: the vars, the crate bindings, and the
@@ -1027,67 +1107,52 @@ export function observeCombat(
   const self = session.world.self();
   const health = session.world.health?.();
   const hp = health?.hp ?? clock.hp;
-  const threats8 = threatCount(session, 8, opts.enemies);
-  const threats12 = threatCount(session, 12, opts.enemies);
-  const threat = visibleThreat(session, opts.enemies);
   const boxes = session.world.aabbs ?? [];
   const eye = self ? { x: self.x, y: self.y + EYE_HEIGHT, z: self.z } : undefined;
-  const available = new Set(session.world.pickups());
   const graph = session.world.sceneGraph();
-  const healthCrates: CrateObs[] = [];
-  const ammoCrates: CrateObs[] = [];
-  const crateRows = (kind: "health" | "ammo"): CrateObs[] => {
-    const me = self;
-    return session.world.pickupPlacements()
-      .filter((item) => item.kind === kind && available.has(item.id))
-      .map((item) => {
-        const x = (item.minX + item.maxX) / 2;
-        const z = (item.minZ + item.maxZ) / 2;
-        const place = graph ? placeOfPickup(graph, item) : "";
-        const straight = me ? Math.hypot(x - me.x, z - me.z) : 0;
-        let d = straight;
-        if (me && place && opts.ctx) {
-          const at = session.world.placeOf(me)?.id ?? "";
-          const route = opts.ctx.routeCost(at, place, { at } as WorldState);
-          d = Number.isFinite(route) ? route : straight + 10_000;
-        }
-        return { id: item.id, place, straight, d };
-      })
-      .sort((a, b) => a.d - b.d || (a.id < b.id ? -1 : 1))
-      .slice(0, 6)
-      .map(({ id, place, straight }) => ({ id, place, straight }));
-  };
-  healthCrates.push(...crateRows("health"));
-  ammoCrates.push(...crateRows("ammo"));
+  const dag = session.world.spatialDag();
+  const dynamic = shutDoorBoxes(session);
+  const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+    dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, boxes)
+  );
+  // 378: ONE all-hostile matrix per observation; the threat ring, the nearest
+  // visible threat, inCover and targetLos all read the same pair LOS.
+  const hostileRows = self === undefined
+    ? []
+    : hostiles(session, opts.enemies)
+      .map((pawn) => ({
+        pawn,
+        d: Math.hypot(pawn.x - self.x, pawn.z - self.z),
+        los: eye !== undefined && los(eye, { x: pawn.x, y: pawn.y + EYE_HEIGHT, z: pawn.z }),
+      }))
+      .sort((a, b) => a.d - b.d || a.pawn.id - b.pawn.id);
+  const threats8 = hostileRows.filter((row) => row.d <= 8 && row.los).length;
+  const threats12 = hostileRows.filter((row) => row.d <= 12 && row.los).length;
+  const threat = hostileRows.find((row) => row.d <= 30 && row.los)?.pawn;
+  const hostileLos = hostileRows.some((row) => row.los);
+  const healthCrates: CrateObs[] = crateRowsFor(session, "health", opts.ctx);
+  const ammoCrates: CrateObs[] = crateRowsFor(session, "ammo", opts.ctx);
   const missionPawn = opts.missionTarget !== undefined
     ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
     : undefined;
   const target = threat ?? missionPawn;
-  const targetLos = !!(target && eye && hasLineOfSight(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z }, boxes));
+  const targetLos = !!(target && eye && (
+    hostileRows.find((row) => row.pawn.id === target.id)?.los
+    ?? los(eye, { x: target.x, y: target.y + EYE_HEIGHT, z: target.z })
+  ));
   const targetDead = !!(target && session.world.healthOf?.(target.id)?.dead === true);
   const lastThreatId = lastThreatBySession.get(session);
   if (threat) lastThreatBySession.set(session, threat.id);
   const trackedThreatId = threat ? threat.id : lastThreatId;
-  const threatGone = trackedThreatId !== undefined && !hostiles(session, opts.enemies).some((pawn) => pawn.id === trackedThreatId);
-  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, boxes) : undefined;
+  const threatGone = trackedThreatId !== undefined && !hostileRows.some((row) => row.pawn.id === trackedThreatId);
+  // 384: the cover fact is the current nearest cover (the 379 behaviour); the
+  // 380 stance must not replace it with a stale previous-target point.
+  const cover = self && graph && threat ? nearestCoverPoint(session, threat, eye!, { x: threat.x, y: threat.y + EYE_HEIGHT, z: threat.z }, los) : undefined;
   // R5 314: the host's laser near-misses (the incoming fact); underFire = hp drop || incoming.
   const incoming = session.world.incoming?.(now);
   const away = self && graph && threat ? awayPoint(session, threat) : undefined;
   const placeOf = (p: { x: number; y: number; z: number }): string => (graph ? session.world.placeOf(p)?.id ?? "" : "");
-  const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id
-    ? session.world.others().find((pawn) => pawn.id === opts.missionTarget)
-    : undefined;
-  // 312: the nearest hostile within cover range (visible or not) — its sight line
-  // to the self's eye is what `inCover` reports as broken.
-  const nearestHostile = self === undefined
-    ? undefined
-    : hostiles(session, opts.enemies)
-      .map((pawn) => ({ pawn, d: Math.hypot(pawn.x - self.x, pawn.z - self.z) }))
-      .filter((row) => row.d <= 20)
-      .sort((a, b) => a.d - b.d)[0]?.pawn;
-  const hostileLos = nearestHostile !== undefined && eye !== undefined
-    ? hasLineOfSight({ x: nearestHostile.x, y: nearestHostile.y + EYE_HEIGHT, z: nearestHostile.z }, eye, boxes)
-    : false;
+  const named = opts.missionTarget !== undefined && opts.missionTarget !== threat?.id ? missionPawn : undefined;
   return {
     vars: {
       hp,
@@ -1109,12 +1174,15 @@ export function observeCombat(
       weapon: (session.world.weapon() ?? "").length > 0,
       ammo: session.world.ammo() > 0,
       healthCrate: healthCrates.length > 0,
+      healthReachable: healthCrates.some((c) => c.reachable === true),
       // 312: the cover fact was hardcoded false, so the JSON `cover` goal could
       // never be satisfied. The fact is: a nearby hostile's sight line to the
       // self is broken. (The proto required the self within 0.8 m of the nearest
       // sampled cover — a point ≥2 m away by construction — and used the *visible*
       // threat, whose LOS is clear by definition; either made it unfulfillable.)
-      inCover: !!(self && nearestHostile && !hostileLos),
+      // 387: the user's rule — ANY opposing bot (the target included) with LOS
+      // triggers the cover; inCover = no hostile LOS.
+      inCover: !!(self && hostileRows.length > 0 && !hostileLos),
       incoming: incoming !== undefined,
       underFire: now - clock.at < 1_500 || incoming !== undefined,
     },
@@ -1128,15 +1196,28 @@ export function observeCombat(
 }
 
 /** The nearest point that breaks the threat's sight line, sampled on the floor. */
-function nearestCoverPoint(
+/** 380: the persistent cover stance — the 379 target-selection cover point
+ * carried across the runAttack targets and into the hunt/approach. */
+export type CoverStance = { x: number; y: number; z: number; threatId: number; at: number };
+const coverStanceBySession = new WeakMap<BotSession, CoverStance>();
+export function coverStanceOf(session: BotSession): CoverStance | undefined { return coverStanceBySession.get(session); }
+export function setCoverStance(session: BotSession, stance: CoverStance): void { coverStanceBySession.set(session, stance); }
+
+const nearestCoverCache = new WeakMap<BotSession, { key: string; point: { x: number; y: number; z: number } | undefined }>();
+
+// 386: exported so the runAttack uses the same self-centric cover as inCover/cover/takeCover.
+export function nearestCoverPoint(
   session: BotSession,
   threat: { x: number; y: number; z: number },
   eye: { x: number; y: number; z: number },
   threatEye: { x: number; y: number; z: number },
-  boxes: Parameters<typeof hasLineOfSight>[2],
+  los: (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) => boolean,
 ): { x: number; y: number; z: number } | undefined {
   const self = session.world.self();
   if (!self) return undefined;
+  const key = `${self.x},${self.y},${self.z}|${threat.x},${threat.y},${threat.z}|${eye.x},${eye.y},${eye.z}|${threatEye.x},${threatEye.y},${threatEye.z}|${doorSignature(session)}`;
+  const cached = nearestCoverCache.get(session);
+  if (cached !== undefined && cached.key === key) return cached.point;
   let best: { x: number; y: number; z: number } | undefined;
   let bestD = 12;
   for (let step = 0; step < 16; step += 1) {
@@ -1146,12 +1227,17 @@ function nearestCoverPoint(
       const d = Math.hypot(point.x - self.x, point.z - self.z);
       if (d >= bestD) continue;
       if (!session.world.placeOf(point)) continue;
-      if (hasLineOfSight({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye, boxes)) continue;
+      // 388: holdable cover — reject a point whose capsule overlaps a wall/door box.
+      // 452: the world AABBs carry optional minY/maxY; the cover box test needs the full box.
+const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)] as Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }>;
+      if (boxes.some((box) => capsuleOverlapsAabb(point.x, point.y, point.z, session.world.pawnRadius, session.world.pawnHeight, box))) continue;
+      if (los({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye)) continue;
       best = point;
       bestD = d;
       break;
     }
   }
+  nearestCoverCache.set(session, { key, point: best });
   return best;
 }
 
