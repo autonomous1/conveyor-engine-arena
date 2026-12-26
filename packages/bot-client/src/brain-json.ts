@@ -1238,7 +1238,8 @@ export function nearestCoverPoint(
       if (d >= bestD) continue;
       if (!session.world.placeOf(point)) continue;
       // 388: holdable cover — reject a point whose capsule overlaps a wall/door box.
-      const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)];
+      // 452: the world AABBs carry optional minY/maxY; the cover box test needs the full box.
+      const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)] as Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }>;
       if (boxes.some((box) => capsuleOverlapsAabb(point.x, point.y, point.z, session.world.pawnRadius, session.world.pawnHeight, box))) continue;
       if (los({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye)) continue;
       best = point;

@@ -12,7 +12,7 @@
 // and never opens a door itself.
 import { MOVE_ACCEL, MOVE_DT, MOVE_IDLE, MOVE_SPEED } from "../../../../src/shared/movements.js";
 import type { DagGap, DagScan } from "./dag-sensor.js";
-import type { Pose } from "./types.js";
+import type { Pose } from "../../../../src/shared/nav/follow.js";
 
 /** The planner's typed status: go, no-gap, blocked, token-wait or arrived. */
 export type GapStatus = "go" | "no-gap" | "blocked" | "token-wait" | "arrived";
@@ -422,7 +422,7 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
       // the fan centre (the current heading) and ignored a goal behind the bot.
       let narrow = 1;
       if (!finalApproach) {
-        const scored: Array<{ gap: DagGap; target: number; targetRel: number; error: number; score: number }> = [];
+        const scored: Array<{ gap: DagGap; target: number; targetRel: number; error: number; score: number; width: number }> = [];
         for (const gap of gaps) {
           const fromRel = gap.from - pose.yaw;
           const toRel = gap.to - pose.yaw;
@@ -441,7 +441,7 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
           const lastRel = lastTarget !== undefined ? wrapRad(lastTarget - pose.yaw) : undefined;
           const containsLast = lastRel !== undefined && lastRel >= fromRel && lastRel <= toRel;
           const score = error + (containsLast ? -hysteresisRad : 0);
-          scored.push({ gap, target, targetRel, error, score });
+          scored.push({ gap, target, targetRel, error, score, width: gap.widthM });
         }
         scored.sort((a, b) => a.score - b.score || a.error - b.error || a.gap.from - b.gap.from);
         let best = scored[0]!;

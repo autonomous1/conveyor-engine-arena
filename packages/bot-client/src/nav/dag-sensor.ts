@@ -23,7 +23,7 @@ import { closestPointToPoint, nodeAt, raycastFirst, shapecast, type SpatialDAG }
 import { doorLeafBox } from "../../../../src/shared/doors.js";
 import { STEP_HEIGHT } from "../../../../src/shared/movements.js";
 import type { BotWorld } from "../world.js";
-import type { Pose } from "./types.js";
+import type { Pose } from "../../../../src/shared/nav/follow.js";
 
 /** The 412 sensor mode: full-fan, the sliding cache, or attention scheduling. */
 export type DagSensorMode = "full" | "sliding" | "attention";
@@ -358,7 +358,11 @@ export function createDagRangeSensor(world: BotWorld, opts: DagSensorOptions = {
       const invalidated = doorChanges.length > 0 ? invalidateDoors(doorChanges) : 0;
       const liftSignature = world
         .cabs()
-        .map((cab) => `${cab.id}@${cab.y.toFixed(1)}:${cab.stop}:${cab.doorsOpen ? 1 : 0}`)
+        .map((cab) => {
+          // 449: the 412 files predate the shared CabState's stop/doorsOpen.
+          const liveCab = cab as { stop?: boolean; doorsOpen?: boolean };
+          return `${cab.id}@${cab.y.toFixed(1)}:${liveCab.stop}:${liveCab.doorsOpen ? 1 : 0}`;
+        })
         .join("|");
       const liftChanged = liftSignature !== lastLiftSignature;
       lastLiftSignature = liftSignature;
