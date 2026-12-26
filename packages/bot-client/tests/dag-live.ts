@@ -14,6 +14,7 @@ import { planRoute } from "../../../src/shared/nav/route.ts";
 import { doorStand } from "../../../src/shared/nav/follow.ts";
 import { createNavCache } from "../../../src/shared/nav/legs.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const DEFAULT_URL = "ws://localhost:4173";
 const LOG = "plan/dsh-tasks/logs/72-dag-live.log";
@@ -62,73 +63,16 @@ const losNow = (targetId: number): boolean => {
   return hasLineOfSight(from, to, world.aabbs);
 };
 const walkToPoint = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = Date.now() + ms;
-  let last = Infinity;
-  let lastProgress = Date.now();
-  while (Date.now() < deadline) {
-    const me = world.self();
-    if (!me) return false;
-    const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= 0.6) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return true;
-    }
-    if (d < last - 0.2) { last = d; lastProgress = Date.now(); }
-    if (Date.now() - lastProgress > 3000) {
-      record(`${label}: no progress at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-      return false;
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-    await sleep(50);
-  }
-  return false;
+  const res = await routeWalk(session, target, { timeoutMs: ms });
+  if (!res.ok) record(`${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return res.ok;
 };
-// Stuck-aware walker: sidesteps/reverses when the capsule stops making progress.
+// Stuck-aware walker: the route nav (the brain stand: mission) replaces the old
+// straight wish/sidestep; a no-plan never falls back to a straight wish.
 const walkWithRecovery = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = Date.now() + ms;
-  let lastX = Number.NaN;
-  let lastZ = Number.NaN;
-  let lastProgress = Date.now();
-  let attempts = 0;
-  while (Date.now() < deadline) {
-    const me = world.self();
-    if (!me) return false;
-    const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= 0.6) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return true;
-    }
-    if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-      if (Date.now() - lastProgress > 1500) {
-        attempts += 1;
-        record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-        if (attempts > 4) return false;
-        const yaw = Math.atan2(target.x - me.x, target.z - me.z);
-        const side = attempts % 2 === 1 ? 1 : -1;
-        const sidePoint = { x: me.x + Math.cos(yaw) * side * 1.2, z: me.z - Math.sin(yaw) * side * 1.2 };
-        const until = Date.now() + 700;
-        while (Date.now() < until) {
-          const p2 = world.self();
-          if (!p2) break;
-          session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
-          await sleep(50);
-        }
-        lastX = Number.NaN;
-        lastProgress = Date.now();
-        continue;
-      }
-    } else {
-      lastX = me.x;
-      lastZ = me.z;
-      lastProgress = Date.now();
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-    await sleep(50);
-  }
-  record(`${label}: timeout`);
-  return false;
+  const res = await routeWalk(session, target, { timeoutMs: ms });
+  if (!res.ok) record(`${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return res.ok;
 };
 
 // Hitscan opportunity: a valid pawn inside the fire band with a clear line of sight.

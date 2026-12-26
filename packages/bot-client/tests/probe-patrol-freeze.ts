@@ -24,6 +24,7 @@ import { openNodeSocket } from "../src/node-socket.ts";
 import { runMission } from "../src/brain.ts";
 import { parseMission } from "../src/missions.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const args = new Map<string, string>();
 const argv = process.argv.slice(2);
@@ -197,17 +198,7 @@ async function patrol(s: BotSession, who: string): Promise<number | null> {
 
 /** Walk toward a point for at most `seconds`, stopping within 0.1 m. */
 async function walkTo(s: BotSession, target: { x: number; z: number }, seconds: number): Promise<void> {
-  const until = Date.now() + seconds * 1000;
-  while (Date.now() < until) {
-    const me = s.world.self();
-    if (!me) break;
-    const dx = target.x - me.x;
-    const dz = target.z - me.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.1) break;
-    s.input.sendInput({ moveX: dx / d, moveZ: dz / d, yaw: Math.atan2(dx, dz) });
-    await sleep(50);
-  }
+  await routeWalk(s, target, { timeoutMs: seconds * 1000 });
 }
 
 /** A → clean close → B rejoins on the inherited pose → the 140 patrol. */

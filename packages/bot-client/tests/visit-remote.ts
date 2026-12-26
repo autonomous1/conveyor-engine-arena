@@ -5,6 +5,7 @@ import { connectBot } from "../../../packages/bot-client/src/connection.ts";
 import { openNodeSocket } from "../../../packages/bot-client/src/node-socket.ts";
 import { INPUT_HZ } from "../../../src/shared/look.ts";
 import { wishTo, type Pose } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const STEP_MS = 1000 / INPUT_HZ;
 const URL_ = "ws://localhost:4173";
@@ -41,26 +42,9 @@ try {
   const target = { x: self.x + fx * 10, z: self.z + fz * 10 };
   log(`forward ${fx.toFixed(2)},${fz.toFixed(2)} target=${target.x.toFixed(2)},${target.z.toFixed(2)}`);
 
-  const deadline = Date.now() + 20_000;
-  let last = 0;
-  while (Date.now() < deadline) {
-    const p: Pose | undefined = (() => {
-      const s = world.self();
-      return s ? { x: s.x, y: s.y, z: s.z, vx: 0, vz: 0, yaw: s.yaw } : undefined;
-    })();
-    if (!p) {
-      await sleep(STEP_MS);
-      continue;
-    }
-    const d = Math.hypot(p.x - target.x, p.z - target.z);
-    if (d <= 0.6) break;
-    session.input.sendInput(wishTo(p, target, d < 1.5 ? 0.5 : 1));
-    if (Date.now() - last >= 500) {
-      last = Date.now();
-      log(`  t=${secs()}s self=${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)} d=${d.toFixed(2)}`);
-    }
-    await sleep(STEP_MS);
-  }
+  // 445: the forward walk is the production route nav (the brain stand:).
+  const walked = await routeWalk(session, target, { timeoutMs: 20_000 });
+  log(`forward walk ok=${walked.ok} code=${walked.code} d=${walked.d.toFixed(2)}`);
   await sleep(300);
   const end = world.self();
   const moved = end ? Math.hypot(end.x - self.x, end.z - self.z) : 0;

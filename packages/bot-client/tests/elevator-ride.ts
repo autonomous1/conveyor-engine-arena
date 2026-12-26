@@ -8,6 +8,7 @@ import { runMission } from "../../../packages/bot-client/src/brain.ts";
 import { reach } from "../../../src/shared/bots/goals.ts";
 import { INPUT_HZ } from "../../../src/shared/look.ts";
 import { wishTo, type Pose } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const STEP_MS = 1000 / INPUT_HZ;
 const token = readFileSync("/home/tim/.config/ce-arena/qa-token.pem", "utf8").trim();
@@ -32,25 +33,8 @@ const poseNow = (): Pose | undefined => {
 };
 
 async function walkTo(target: { x: number; z: number }, deadline: number): Promise<"arrived" | "stuck" | "timeout"> {
-  let lastDist = Infinity;
-  let lastProgress = Date.now();
-  while (Date.now() < deadline) {
-    const p = poseNow();
-    if (!p) {
-      await sleep(STEP_MS);
-      continue;
-    }
-    const d = Math.hypot(p.x - target.x, p.z - target.z);
-    if (d <= 0.45) return "arrived";
-    if (d < lastDist - 0.2) {
-      lastDist = d;
-      lastProgress = Date.now();
-    }
-    if (Date.now() - lastProgress > 2500) return "stuck";
-    session.input.sendInput(wishTo(p, target, d < 1.2 ? 0.4 : 1));
-    await sleep(STEP_MS);
-  }
-  return "timeout";
+  const res = await routeWalk(session, target, { timeoutMs: Math.max(1000, deadline - Date.now()) });
+  return res.ok ? "arrived" : res.code === 3 ? "timeout" : "stuck";
 }
 
 const DOOR = "brutalist-building-1-cbake.elevator-1-1.door-1-1-9-22";

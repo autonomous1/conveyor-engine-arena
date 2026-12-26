@@ -15,6 +15,7 @@ import { hasLineOfSight } from "../../../src/shared/hitscan.ts";
 import { EYE_HEIGHT, PITCH_LIMIT } from "../../../src/shared/look.ts";
 import { GRENADE_GRAVITY, GRENADE_SPEED, type GrenadePose } from "../../../src/shared/grenade.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 import { createNavCache } from "../../../src/shared/nav/legs.ts";
 import { planPath } from "../../../src/shared/nav/path.ts";
 
@@ -84,49 +85,9 @@ const armed = (): boolean => (world.weapon() ?? "") !== "" && world.ammo() > 0;
 // planner `stand:` arm-up churned (replan stuck/safety) and failed; this is the
 // path attack-run uses to collect the weapon without glitches.
 const walkRecover = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = Date.now() + ms;
-  let lastX = Number.NaN;
-  let lastZ = Number.NaN;
-  let lastProgress = Date.now();
-  let attempts = 0;
-  while (Date.now() < deadline) {
-    const me = world.self();
-    if (!me) return false;
-    const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= 0.6) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return true;
-    }
-    if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-      if (Date.now() - lastProgress > 1500) {
-        attempts += 1;
-        record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-        if (attempts > 4) return false;
-        const yaw = Math.atan2(target.x - me.x, target.z - me.z);
-        const side = attempts % 2 === 1 ? 1 : -1;
-        const sidePoint = { x: me.x + Math.cos(yaw) * side * 1.2, z: me.z - Math.sin(yaw) * side * 1.2 };
-        const until = Date.now() + 700;
-        while (Date.now() < until) {
-          const p2 = world.self();
-          if (!p2) break;
-          session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
-          await sleep(50);
-        }
-        lastX = Number.NaN;
-        lastProgress = Date.now();
-        continue;
-      }
-    } else {
-      lastX = me.x;
-      lastZ = me.z;
-      lastProgress = Date.now();
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-    await sleep(50);
-  }
-  record(`${label}: timeout`);
-  return false;
+  const res = await routeWalk(session, target, { timeoutMs: ms });
+  if (!res.ok) record(`${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return res.ok;
 };
 
 const armUp = async (): Promise<boolean> => {
@@ -387,33 +348,13 @@ const findCover = (attackers: NpcRow[], radii: readonly number[] = [3, 5, 8, 11]
   }
   return undefined;
 };
-// Point movement is a stateless wishTo walk (the `walk` method); the planner's
-// `stand:` is retired from this driver.
+// 445: the point movement is the production route nav (the brain stand:
+// mission); a no-plan is returned as such, never a straight wish at the wall.
 const walkToStand = async (point: Point, label: string): Promise<{ ok: boolean; d: number; how: string }> => {
-  const deadline = Date.now() + 8_000;
-  let last = { x: Number.NaN, z: Number.NaN };
-  let lastMove = Date.now();
-  while (Date.now() < deadline) {
-    const me = world.self();
-    if (!me) break;
-    const d = Math.hypot(me.x - point.x, me.z - point.z);
-    if (d <= 0.6) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return { ok: true, d, how: "wish" };
-    }
-    if (Number.isFinite(last.x) && Math.hypot(me.x - last.x, me.z - last.z) > 0.05) lastMove = Date.now();
-    last = { x: me.x, z: me.z };
-    if (Date.now() - lastMove > 900) {
-      record(`  ${label}: wish-wedged at ${me.x.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-      return { ok: d <= 1.8, d, how: "wish-wedged" };
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, { x: point.x, z: point.z }, 1));
-    await sleep(80);
-  }
-  const me = world.self();
-  const d = me ? Math.hypot(me.x - point.x, me.z - point.z) : Infinity;
-  return { ok: d <= 1.8, d, how: "wish-wedged" };
+  const res = await routeWalk(session, point, { timeoutMs: 8_000 });
+  if (!res.ok) record(`  ${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return { ok: res.ok, d: res.d, how: res.how };
+};
 };
 // v2: pre-check the cover point with the same planPath the brain uses, without
 // moving. A no-plan here is the 112 dependency.

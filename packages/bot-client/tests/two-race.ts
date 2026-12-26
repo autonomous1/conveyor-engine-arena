@@ -5,6 +5,7 @@ import { BotRejected, connectBot, type BotSession } from "../../../packages/bot-
 import { openNodeSocket } from "../../../packages/bot-client/src/node-socket.ts";
 import { INPUT_HZ } from "../../../src/shared/look.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const STEP_MS = 1000 / INPUT_HZ;
 const URL_ = "ws://localhost:4173";
@@ -44,25 +45,8 @@ try {
       const self = s.world.self()!;
       return { x: self.x + Math.sin(self.yaw) * 10, z: self.z + Math.cos(self.yaw) * 10, from: { x: self.x, z: self.z } };
     });
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      let all = true;
-      for (let i = 0; i < sessions.length; i += 1) {
-        const s = sessions[i]!;
-        const self = s.world.self();
-        if (!self) {
-          all = false;
-          continue;
-        }
-        const d = Math.hypot(self.x - targets[i]!.x, self.z - targets[i]!.z);
-        if (d > 0.6) {
-          all = false;
-          s.input.sendInput(wishTo({ x: self.x, y: self.y, z: self.z, vx: 0, vz: 0, yaw: self.yaw }, targets[i]!, d < 1.5 ? 0.5 : 1));
-        }
-      }
-      if (all) break;
-      await sleep(STEP_MS);
-    }
+    // 445: the race leg is the production route nav (the brain stand:) per seat.
+    await Promise.all(sessions.map((s, i) => routeWalk(s, targets[i]!, { timeoutMs: 20_000 })));
     for (let i = 0; i < sessions.length; i += 1) {
       const s = sessions[i]!;
       const self = s.world.self();

@@ -10,6 +10,7 @@ import { Vector3 } from "three";
 import { connectBot } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
 import { runMission } from "../src/brain.ts";
+import { resolveBrain } from "../src/brain-json.ts";
 import { parseMission } from "../src/missions.ts";
 import { hasLineOfSight } from "../../../src/shared/hitscan.ts";
 import { closestPointToPoint, type SpatialDAG } from "../../../src/shared/spatial-dag.ts";
@@ -17,6 +18,7 @@ import { shutDoorBoxes } from "../../../src/shared/bots/cover.ts";
 import { EYE_HEIGHT, PITCH_LIMIT } from "../../../src/shared/look.ts";
 import { GRENADE_GRAVITY, GRENADE_SPEED, type GrenadePose } from "../../../src/shared/grenade.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 import { createNavCache } from "../../../src/shared/nav/legs.ts";
 import { planPath } from "../../../src/shared/nav/path.ts";
 
@@ -41,6 +43,8 @@ const record = (line: string): void => {
   console.log(row);
 };
 
+// 445: the default brain's P1 policy for the runMission (the heal pickup).
+const brain = resolveBrain();
 const session = await connectBot({
   url: args.get("url") ?? "ws://localhost:4173",
   token,
@@ -114,64 +118,27 @@ const sampler = setInterval(() => {
   trace.push({ t: secs(), hp: hpAt(), x: me.x, y: me.y, z: me.z, place: world.placeOf(me)?.id ?? "?", weapon: world.weapon() ?? null, ammo: world.ammo(), npcs: visibleAttackers(), cycle: cycleNo, candidate: lastCandidate, score: lastScore, throw: lastThrow, hp0: lastHp0, hp1: lastHp1, coverS: lastCoverS, losBroken: lastLosBroken, nextMs: lastNextMs });
 }, 50);
 
-// --- arm-up / heal (straight wishTo + sidestep, from attack-run.ts) --------
+// 445: the 415/416 route nav (the brain stand: mission) replaces the old
+// straight wishTo + sidestep; a no-plan is returned as such, never a wall push.
 const walkRecover = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = Date.now() + ms;
-  let lastX = Number.NaN;
-  let lastZ = Number.NaN;
-  let lastProgress = Date.now();
-  let attempts = 0;
-  while (Date.now() < deadline) {
-    const me = world.self();
-    if (!me || !aliveNow()) return false;
-    const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= 0.6) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return true;
-    }
-    if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-      if (Date.now() - lastProgress > 1500) {
-        attempts += 1;
-        record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-        if (attempts > 6) return false;
-        const yaw = Math.atan2(target.x - me.x, target.z - me.z);
-        const side = attempts % 2 === 1 ? 1 : -1;
-        const sidePoint = { x: me.x + Math.cos(yaw) * side * 2.2, z: me.z - Math.sin(yaw) * side * 2.2 };
-        const until = Date.now() + 700;
-        while (Date.now() < until) {
-          const p2 = world.self();
-          if (!p2) break;
-          session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
-          await sleep(50);
-        }
-        lastX = Number.NaN;
-        lastProgress = Date.now();
-        continue;
-      }
-    } else {
-      lastX = me.x;
-      lastZ = me.z;
-      lastProgress = Date.now();
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-    await sleep(50);
-  }
-  record(`${label}: timeout`);
-  return false;
+  const res = await routeWalk(session, target, { timeoutMs: ms });
+  if (!res.ok) record(`${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return res.ok;
 };
 const armUp = async (): Promise<boolean> => {
   if (![...world.pickups()].includes("alien-weapon-1")) {
     record("arm-up: alien-weapon-1 is not on the map");
     return false;
   }
-  record("arm-up: east approach");
-  await walkRecover({ x: -13.9, z: 16.5 }, 60_000, "east");
-  record("arm-up: climb");
-  const climbed = await walkRecover({ x: -23.9, z: 16.5 }, 60_000, "climb");
-  record(`arm-up climb=${climbed} weapon=${world.weapon() ?? "none"} ammo=${world.ammo()}`);
-  const me = world.self();
-  if (me && me.y > 0.6) await walkRecover({ x: -14.0, z: 16.5 }, 30_000, "step-off");
+  // 445: the arm-up is the default brain's P1 policy + the DAG nav
+  // (`retrieve:alien-weapon-1@outside`), not the old straight walkRecover
+  // east/climb (which drove into the hall wall at -23.31,23.52).
+  record("arm-up: retrieve the weapon (default brain P1 policy; DAG nav)");
+  const mission = parseMission("retrieve:alien-weapon-1@outside");
+  const code = mission
+    ? await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 30_000, log: (l) => record(`  weapon ${l}`), error: (l) => record(`  weapon ERROR ${l}`) })
+    : 1;
+  record(`arm-up retrieve code=${code} weapon=${world.weapon() ?? "none"} ammo=${world.ammo()}`);
   return (world.weapon() ?? "") !== "";
 };
 const ensureWeapon = async (): Promise<boolean> => {
@@ -194,7 +161,7 @@ const healUp = async (): Promise<number> => {
     if (!crate) break;
     const mission = parseMission(`retrieve:${crate.id}@outside`);
     if (!mission) break;
-    const code = await runMission(session, mission, { timeoutMs: 45_000, log: (l) => record(`  heal ${l}`), error: (l) => record(`  heal ERROR ${l}`) });
+    const code = await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 45_000, log: (l) => record(`  heal ${l}`), error: (l) => record(`  heal ERROR ${l}`) });
     record(`heal code=${code} hp=${hpAt() ?? "?"}`);
     hp = hpAt() ?? hp;
   }
@@ -311,14 +278,12 @@ const probePath = (point: { x: number; z: number }): { ok: boolean; reason: stri
   const last = plan.points[plan.points.length - 1];
   return { ok: true, reason: null, end: last ? { x: last[0], z: last[2] } : point };
 };
-// wishTo-first: the arm-up proves the straight wish moves the pawn; the
-// `stand:` planner wedged at the start and burned 8 s before the fallback.
-// No routing here — wishTo aims at x,z and walkRecover sidesteps when stuck.
+// 445: the cover move is the 415/416 route nav (the brain stand: mission); the
+// old straight wishTo (the "No routing here") drove into the hall wall.
 const walkToStand = async (point: Point, label: string): Promise<{ ok: boolean; d: number; how: string }> => {
-  const ok = await walkRecover({ x: point.x, z: point.z }, 20_000, label);
-  const me = world.self();
-  const d = me ? Math.hypot(me.x - point.x, me.z - point.z) : Infinity;
-  return { ok: ok && d <= 1.6, d, how: ok ? "wish" : "wish-wedged" };
+  const res = await routeWalk(session, point, { timeoutMs: 8_000 });
+  if (!res.ok) record(`  ${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return { ok: res.ok, d: res.d, how: res.how };
 };
 
 // Diagnostic heartbeat: the pickup/ownership loss showed as a silent stop. Log

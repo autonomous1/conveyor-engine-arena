@@ -6,9 +6,11 @@ import { readFileSync } from "node:fs";
 import { connectBot } from "../../../packages/bot-client/src/connection.ts";
 import { openNodeSocket } from "../../../packages/bot-client/src/node-socket.ts";
 import { runMission } from "../../../packages/bot-client/src/brain.ts";
+import { resolveBrain } from "../../../packages/bot-client/src/brain-json.ts";
 import { parseMission } from "../../../packages/bot-client/src/missions.ts";
 import { hasLineOfSight } from "../../../src/shared/hitscan.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const token = (process.env.CE_TOKEN ?? "").trim() || readFileSync("/home/tim/.config/ce-arena/qa-token.pem", "utf8").trim();
 const args = new Map<string, string>();
@@ -33,31 +35,9 @@ const record = (line: string) => {
 };
 
 const walkToPoint = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = Date.now() + ms;
-  let last = Infinity;
-  let lastProgress = Date.now();
-  while (Date.now() < deadline) {
-    const me = world.self();
-    if (!me) return false;
-    const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= 0.6) {
-      world.self();
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return true;
-    }
-    if (d < last - 0.2) {
-      last = d;
-      lastProgress = Date.now();
-    }
-    if (Date.now() - lastProgress > 3000) {
-      record(`${label}: no progress at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-      return false;
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-    await sleep(50);
-  }
-  return false;
+  const res = await routeWalk(session, target, { timeoutMs: ms });
+  if (!res.ok) record(`${label}: route no-plan code=${res.code} d=${res.d.toFixed(2)}`);
+  return res.ok;
 };
 
 const losNow = (targetId: number): boolean => {
@@ -71,6 +51,8 @@ const losNow = (targetId: number): boolean => {
   );
 };
 
+// 445: the default brain's P1 policy for every runMission (the ammo/attack).
+const brain = resolveBrain();
 const session = await connectBot({ url: URL_, token, name: "bot-attack", role: "qa", openSocket: openNodeSocket, onLog: (l) => record(`[conn] ${l}`) });
 const world = session.world;
 let targetId: number | undefined;
@@ -142,7 +124,7 @@ try {
     const crate = crates[0];
     if (crate) {
       const mission = parseMission(`retrieve:${crate.id}@outside`);
-      const code = mission ? await runMission(session, mission, { timeoutMs: 90_000, log: (l) => record(`  ammo ${l}`), error: (l) => record(`  ammo ERROR ${l}`) }) : 1;
+      const code = mission ? await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 90_000, log: (l) => record(`  ammo ${l}`), error: (l) => record(`  ammo ERROR ${l}`) }) : 1;
       record(`ammo code=${code} ammo=${world.ammo()} weapon=${world.weapon() ?? "none"}`);
     }
   }
@@ -221,7 +203,7 @@ try {
       }
     })();
     const mission = parseMission(`attack:${targetId}`);
-    const code = mission ? await runMission(session, mission, { timeoutMs: 120_000, log: (l) => record(`  atk ${l}`), error: (l) => record(`  atk ERROR ${l}`) }) : 1;
+    const code = mission ? await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 120_000, log: (l) => record(`  atk ${l}`), error: (l) => record(`  atk ERROR ${l}`) }) : 1;
     sampling = false;
     await sampler;
     const tEnd = targetId === undefined ? undefined : world.healthOf?.(targetId);

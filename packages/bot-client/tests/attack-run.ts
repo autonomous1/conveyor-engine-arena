@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { connectBot } from "../../../packages/bot-client/src/connection.ts";
 import { openNodeSocket } from "../../../packages/bot-client/src/node-socket.ts";
 import { runMission } from "../../../packages/bot-client/src/brain.ts";
+import { resolveBrain } from "../../../packages/bot-client/src/brain-json.ts";
 import { parseMission } from "../../../packages/bot-client/src/missions.ts";
 import { hasLineOfSight } from "../../../src/shared/hitscan.ts";
 import { MOVE_SPEED } from "../../../src/shared/movements.ts";
@@ -43,6 +44,8 @@ const record = (line: string) => {
 };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+// 445: the default brain's P1 policy for every runMission (the arm/reload/health/key/attack).
+const brain = resolveBrain();
 const session = await connectBot({ url: URL_, token, name: "bot-attack", role: "qa", openSocket: openNodeSocket, onLog: (l) => record(`[conn] ${l}`) });
 const world = session.world;
 const selfId = () => world.self()?.id;
@@ -309,6 +312,8 @@ const standAtPoint = async (point: { x: number; z: number }, ms: number, label: 
   const mission = parseMission(`stand:${point.x.toFixed(2)},0,${point.z.toFixed(2)}`);
   if (!mission) return false;
   const code = await runMission(session, mission, {
+    doctrine: brain.doctrine,
+    policy: brain.policy,
     timeoutMs: ms,
     log: (l) => {
       if (/(plan done|no plan|replan|start )/.test(l)) record(`  ${label} ${l}`);
@@ -335,7 +340,7 @@ const armUp = async (): Promise<boolean> => {
     record("arm-up: retrieve the weapon");
     const mission = parseMission("retrieve:alien-weapon-1@outside");
     const code = mission
-      ? await runMission(session, mission, { timeoutMs: 30_000, log: (l) => record(`  weapon ${l}`), error: (l) => record(`  weapon ERROR ${l}`) })
+      ? await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 30_000, log: (l) => record(`  weapon ${l}`), error: (l) => record(`  weapon ERROR ${l}`) })
       : 1;
     record(`arm-up retrieve code=${code} weapon=${world.weapon() ?? "none"} ammo=${world.ammo()}`);
   }
@@ -365,7 +370,7 @@ const reload = async (): Promise<boolean> => {
   record(`reload: candidates ${crates.slice(0, 4).map((c) => `${c.id}(${c.d.toFixed(0)}m)`).join(" ") || "none"}`);
   if (!crate) return false;
   const mission = parseMission(`retrieve:${crate.id}@outside`);
-  const code = mission ? await runMission(session, mission, { timeoutMs: 90_000, log: (l) => record(`  ammo ${l}`), error: (l) => record(`  ammo ERROR ${l}`) }) : 1;
+  const code = mission ? await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 90_000, log: (l) => record(`  ammo ${l}`), error: (l) => record(`  ammo ERROR ${l}`) }) : 1;
   record(`reload code=${code} ammo=${world.ammo()}`);
   return world.ammo() > 0;
 };
@@ -506,7 +511,7 @@ const heal = async (): Promise<boolean> => {
     const mission = parseMission(`retrieve:${crate.id}@outside`);
     const hpBefore = world.health()?.hp ?? 0;
     if (mission) {
-      await runMission(session, mission, { timeoutMs: 60_000, log: (l) => record(`  heal ${l}`), error: (l) => record(`  heal ERROR ${l}`) });
+      await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: 60_000, log: (l) => record(`  heal ${l}`), error: (l) => record(`  heal ERROR ${l}`) });
     }
     const hpAfter = world.health()?.hp ?? 0;
     if (hpAfter >= 100) return true;
@@ -725,7 +730,7 @@ try {
       const t3 = world.others().find((q) => q.id === targetId);
       if (p && t3) session.input.sendInput({ moveX: 0, moveZ: 0, yaw: Math.atan2(t3.x - p.x, t3.z - p.z) });
     }, 100);
-    const code = mission ? await runMission(session, mission, { timeoutMs: Math.min(20_000, Math.max(5000, end - Date.now())), log: (l) => {
+    const code = mission ? await runMission(session, mission, { doctrine: brain.doctrine, policy: brain.policy, timeoutMs: Math.min(20_000, Math.max(5000, end - Date.now())), log: (l) => {
       if (l.includes("attack: fire")) {
         shots += 1;
         if (firstShotMs === undefined) firstShotMs = Date.now() - acquireAt;

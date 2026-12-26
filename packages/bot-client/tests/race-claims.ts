@@ -8,6 +8,7 @@ import { runMission } from "../../../packages/bot-client/src/brain.ts";
 import { parseMission } from "../../../packages/bot-client/src/missions.ts";
 import { INPUT_HZ } from "../../../src/shared/look.ts";
 import { wishTo } from "../../../src/shared/nav/follow.ts";
+import { routeWalk } from "./route-walk.ts";
 
 const URL_ = "ws://localhost:4173";
 const STEP_MS = 1000 / INPUT_HZ;
@@ -30,22 +31,8 @@ type Bot = { name: string; session: BotSession; samples: string[]; logs: string[
 const bots: Bot[] = [];
 
 const walkTo = async (session: BotSession, target: { x: number; z: number }, ms = 20_000): Promise<string> => {
-  const deadline = Date.now() + ms;
-  let last = Infinity;
-  while (Date.now() < deadline) {
-    const s = session.world.self();
-    if (!s) return "no-pawn";
-    const d = Math.hypot(s.x - target.x, s.z - target.z);
-    if (d <= 0.5) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: s.yaw });
-      await sleep(STEP_MS);
-      return "arrived";
-    }
-    if (d < last - 0.2) last = d;
-    session.input.sendInput(wishTo({ x: s.x, y: s.y, z: s.z, vx: 0, vz: 0, yaw: s.yaw }, target, d < 1.5 ? 0.4 : 1));
-    await sleep(STEP_MS);
-  }
-  return "timeout";
+  const res = await routeWalk(session, target, { timeoutMs: ms });
+  return res.ok ? "arrived" : res.code === 3 ? "timeout" : "stuck";
 };
 
 try {
