@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -42,6 +42,8 @@ const DEFAULTS = {
     teamSpreadM: 1.2,
     teamQueueM: 2,
     walkClearanceM: 0.06,
+    dewedgeM: 2.0,
+    brakeMarginM: 0.5,
     queueHoldMs: 12_000,
     queueArrivalM: 1,
     teamSpreadA: 0,
@@ -210,4 +212,34 @@ test("a_doctrine_reaches_the_handler_default_and_the_predictor", () => {
   const blended = tower(0.5);
   const base = tower(DEFAULT_DOCTRINE.predict.blend);
   assert.notEqual(blended?.x, base?.x, "predict.blend 0.5 must move the pose");
+});
+
+test("the_403_409_movement_keys_parse_and_the_default_brain_loads", () => {
+  // The 442's default brain/base failed on doctrine.movement.dewedgeM (the 403)
+  // and would then fail brakeMarginM (the 409); both are in the proto schema.
+  const base = loadBrain("brains/base.json");
+  assert.equal(base.doctrine.movement.dewedgeM, 2.0, "the 403 dewedgeM default 2.0");
+  assert.equal(base.doctrine.movement.brakeMarginM, 0.5, "the 409 brakeMarginM default 0.5");
+  const soldier = loadBrain("brains/soldier-default.json");
+  assert.equal(soldier.doctrine.movement.dewedgeM, 2.0);
+  assert.equal(soldier.doctrine.movement.brakeMarginM, 0.5);
+  const searchText = readFileSync("brains/brain-search.json", "utf8");
+  assert.doesNotThrow(() => JSON.parse(searchText), "brain-search.json parses");
+  assert.ok(searchText.includes('"path": "doctrine.movement.dewedgeM"'));
+  assert.ok(searchText.includes('"path": "doctrine.movement.brakeMarginM"'));
+
+  const dir = mkdtempSync(path.join(tmpdir(), "brain-json-"));
+  const file = (name: string, body: unknown): string => {
+    const target = path.join(dir, name);
+    writeFileSync(target, JSON.stringify(body));
+    return target;
+  };
+  try {
+    const custom = loadBrain(file("movement.json", { v: 1, doctrine: { movement: { dewedgeM: 3, brakeMarginM: 0.8 } } }));
+    assert.equal(custom.doctrine.movement.dewedgeM, 3);
+    assert.equal(custom.doctrine.movement.brakeMarginM, 0.8);
+    assert.equal(custom.doctrine.movement.walkClearanceM, 0.06, "the other movement defaults stay");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
