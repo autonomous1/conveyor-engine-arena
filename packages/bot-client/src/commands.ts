@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { resolve as resolvePath, sep } from "node:path";
 import type { BotSession } from "./connection.js";
-import { runAttack, runBrain, runMission } from "./brain.js";
+import { runAttack as runAttackRaw, runBrain as runBrainRaw, runMission as runMissionRaw } from "./brain.js";
 import { DEFAULT_DOCTRINE, canonicalJson, observeCombat, policyFacts, policyGoals, policyOrder, resolveBrain, resolveBrainFile, type BrainDoctrine, type BrainPolicy } from "./brain-json.js";
 import { parseMission } from "./missions.js";
 import { createBotContext } from "../../../src/shared/bots/actions.js";
@@ -44,7 +44,6 @@ import { GRENADE_BLAST_MIN_PERCENT, GRENADE_BLAST_RADIUS, GRENADE_GRAVITY, GRENA
 import { MAX_HP } from "../../../src/shared/health.js";
 import { createNavCache } from "../../../src/shared/nav/legs.js";
 import { planPath } from "../../../src/shared/nav/path.js";
-import { wishTo } from "../../../src/shared/nav/follow.js";
 
 const TASK_TIMEOUT_MS = 180_000;
 /** The packed status is capped for the host's text frame. */
@@ -569,6 +568,36 @@ export function createCommandHost(options: CreateCommandHostOptions): CommandHos
   const abortTick = (): void => {
     if (abortRequested) throw new AbortMission("aborted");
   };
+  /** 391: a yaw-only stop, so the host cannot retain the last movement wish past a command/mission. */
+  const stopMovement = (): void => {
+    const me = world.self();
+    if (me) {
+      record(`STOP at=${secs()}s pose=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${me.yaw.toFixed(2)} moveX=0 moveZ=0`);
+      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
+    }
+  };
+  /** 391: the mission/attack wrappers stop at every internal boundary, not only at dispatch end. */
+  const runMission = async (...args: Parameters<typeof runMissionRaw>): Promise<number> => {
+    try {
+      return await runMissionRaw(...args);
+    } finally {
+      stopMovement();
+    }
+  };
+  const runBrain = async (...args: Parameters<typeof runBrainRaw>): Promise<number> => {
+    try {
+      return await runBrainRaw(...args);
+    } finally {
+      stopMovement();
+    }
+  };
+  const runAttack = async (...args: Parameters<typeof runAttackRaw>): Promise<number> => {
+    try {
+      return await runAttackRaw(...args);
+    } finally {
+      stopMovement();
+    }
+  };
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 /**
@@ -606,62 +635,9 @@ function buildStatus(id: string): CommandStatus {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/**
- * Walk to a target with the side-step recovery.
- * @why The guard inside the loop is the mission's cooperative abort: a thrown
- *      `AbortMission` cannot cross the `wishTo` loop, so the walk returns false
- *      and the handler maps it to `aborted`.
- */
-const walkWithRecovery = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const deadline = clock() + ms;
-  let lastX = Number.NaN;
-  let lastZ = Number.NaN;
-  let lastProgress = clock();
-  let attempts = 0;
-  while (clock() < deadline) {
-    if (abortRequested) return false;
-    const me = world.self();
-    if (!me) return false;
-    const d = Math.hypot(me.x - target.x, me.z - target.z);
-    if (d <= doctrine.movement.arrivalM) {
-      session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-      await sleep(120);
-      return true;
-    }
-    if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-      if (clock() - lastProgress > 1500) {
-        attempts += 1;
-        record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-        if (attempts > 6) return false;
-        const yaw = Math.atan2(target.x - me.x, target.z - me.z);
-        const side = attempts % 2 === 1 ? 1 : -1;
-        const sidePoint = { x: me.x + Math.cos(yaw) * side * 2.2, z: me.z - Math.sin(yaw) * side * 2.2 };
-        const until = clock() + 700;
-        while (clock() < until) {
-          const p2 = world.self();
-          if (!p2) break;
-          session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
-          await sleep(50);
-        }
-        lastX = Number.NaN;
-        lastProgress = clock();
-        continue;
-      }
-    } else {
-      lastX = me.x;
-      lastZ = me.z;
-      lastProgress = clock();
-    }
-    session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-    await sleep(50);
-  }
-  record(`${label}: timeout`);
-  return false;
-};
-
-// Task 155: the arm's point walks plan (the 151 POC); the `stand` command keeps its 132 wishTo.
-const standAtPoint = async (point: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-  const mission = parseMission(`stand:${point.x.toFixed(2)},0,${point.z.toFixed(2)}`);
+// 391: every point command goes through the planned stand walk; no direct wish.
+const standAtPoint = async (point: { x: number; z: number }, ms: number, label: string, y = 0): Promise<boolean> => {
+  const mission = parseMission(`stand:${point.x.toFixed(2)},${y.toFixed(2)},${point.z.toFixed(2)}`);
   if (!mission) return false;
   let noPlan: string | null = null;
   try {
@@ -792,9 +768,7 @@ const gotoHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): 
   return runMissionTask(`reach:${place}`, "goto", opts?.claim, opts?.operatorId);
 };
 
-// Task 132: a point destination is a wishTo walk, not a `stand:` plan. The
-// planner's `stand:` is retired from this driver; `goto:<place>` is the step
-// when a door is in the way.
+// 391: a point destination is a planned `stand:` walk, not a direct wish.
 const standHandler = async (a: Record<string, unknown>): Promise<CommandResult> => {
   const x = Number(a.x);
   const y = Number(a.y);
@@ -804,11 +778,11 @@ const standHandler = async (a: Record<string, unknown>): Promise<CommandResult> 
   if (a.yaw !== undefined && !Number.isFinite(yawArg)) return { ok: false, code: 1, why: "bad-args" };
   const me = world.self();
   if (!me) return { ok: false, code: 1, why: "no-self" };
-  // wishTo is planar: never walk to a point on another floor.
+  // 391: the planned stand walk is still floor-bound; never cross floors.
   if (Math.abs(me.y - y) > 0.75) return { ok: false, code: 1, why: "wrong-floor" };
   if (abortRequested) return { ok: false, code: 4, why: "aborted" };
   record(`STAND start x=${x} z=${z} yaw=${yawArg ?? "keep"}`);
-  const ok = await walkWithRecovery({ x, z }, doctrine.executors.stand.missionMs, "stand");
+  const ok = await standAtPoint({ x, z }, doctrine.executors.stand.missionMs, "stand", y);
   if (abortRequested) return { ok: false, code: 4, why: "aborted" };
   if (!ok) {
     const at = world.self();
@@ -825,7 +799,7 @@ const standHandler = async (a: Record<string, unknown>): Promise<CommandResult> 
   return { ok: true, code: 0, data: { x, z, yaw: finalYaw } };
 };
 
-// Task 149: the planned twin of `stand`; 132 keeps `stand` on wishTo.
+// Task 149: the planned twin of `stand`; 391 makes the point stand planned too.
 const pathHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
   const x = Number(a.x);
   const y = Number(a.y);
@@ -1031,26 +1005,15 @@ record(`MATCH ${JSON.stringify({ schema: "match-v2", brain: { id: brainId, hash:
       // when the policy's heal goal is actually offered (the variant's heal
       // priority adds `canHeal` = healthReachable). The base brain keeps the
       // old priority so this same shell can re-take the 4s baseline.
-      // The observation is a full BotWorld read; a session that does not expose
-      // its port (the minimal test fixtures) cannot rank routes. In that case
-      // keep the 445 behaviour and launch the heal: a failed heal is already a
-      // fact, never an abort.
-      let healPriority = 1;
-      let gateLine = `HEAL gate hp=${hpNow} unavailable`;
-      try {
-        const gateObs = observeCombat(session, { hp: hpNow, at: -Infinity }, clock(), { enemies, ctx: gateCtx });
-        const factsNow = policyFacts(policy, gateObs);
-        const stateNow = { ...factsNow, at: session.world.placeOf(me)?.id ?? "" } as WorldState;
-        const healGoal = policyGoals(policy, stateNow, undefined, gateObs).find((g) => g.id === "heal");
-        healPriority = healGoal?.priority(stateNow) ?? 0;
-        const gateCrates = gateObs.healthCrates;
-        const gateReachable = gateObs.vars.healthReachable === true;
-        const sites = gateCrates.map((c) => `${c.id}@${c.place}${c.reachable === false ? "-" : "+"}`).join(",");
-        gateLine = `HEAL gate hp=${hpNow} healthCrates=${gateCrates.length} healthReachable=${gateReachable ? 1 : 0} healGoal=${healPriority} crates=${sites}`;
-      } catch (err) {
-        gateLine = `HEAL gate hp=${hpNow} unavailable why=${err instanceof Error ? err.message : String(err)}`;
-      }
-      record(gateLine);
+      const gateObs = observeCombat(session, { hp: hpNow, at: -Infinity }, clock(), { enemies, ctx: gateCtx });
+      const factsNow = policyFacts(policy, gateObs);
+      const stateNow = { ...factsNow, at: session.world.placeOf(me)?.id ?? "" } as WorldState;
+      const healGoal = policyGoals(policy, stateNow, undefined, gateObs).find((g) => g.id === "heal");
+      const healPriority = healGoal?.priority(stateNow) ?? 0;
+      const gateCrates = gateObs.healthCrates;
+      const gateReachable = gateObs.vars.healthReachable === true;
+      const sites = gateCrates.map((c) => `${c.id}@${c.place}${c.reachable === false ? "-" : "+"}`).join(",");
+      record(`HEAL gate hp=${hpNow} healthCrates=${gateCrates.length} healthReachable=${gateReachable ? 1 : 0} healGoal=${healPriority} crates=${sites}`);
       if (healPriority <= 0) {
         record(`HEAL skip hp=${hpNow} why=no-heal-goal`);
         await sleep(400);
@@ -1298,9 +1261,8 @@ const getkeyHandler = async (_a: Record<string, unknown>, opts?: DispatchOptions
   return { ok: false, code: 1, why: `no-key(${failures.join(",")})` };
 };
 
-// The point planner's `stand` wedges on the wall between the south pad and the key
-// (steps=1, stuck forever); the arm handler's raw walker does not. Expose it so the
-// test can route by waypoints: {"points":[{"x":-13.9,"z":16.5},{"x":-7.1,"z":27.6}]}.
+// 391: each walk leg is a planned point stand. The old raw walker bypassed the
+// wall planner; the planned route is the only movement authority now.
 const walkHandler = async (a: Record<string, unknown>): Promise<CommandResult> => {
   const raw = Array.isArray(a.points)
     ? a.points
@@ -1313,7 +1275,7 @@ const walkHandler = async (a: Record<string, unknown>): Promise<CommandResult> =
     if (abortRequested) return { ok: false, code: 4, why: "aborted" };
     const p = points[i]!;
     record(`WALK leg=${i + 1}/${points.length} to=${p.x},${p.z}`);
-    const ok = await walkWithRecovery(p, doctrine.executors.walk.legMs, `walk${i + 1}`);
+    const ok = await standAtPoint(p, doctrine.executors.walk.legMs, `walk${i + 1}`, world.self()?.y ?? 0);
     const me = world.self();
     record(`WALK leg=${i + 1} ok=${ok} at=${me ? `${me.x.toFixed(1)},${me.y.toFixed(1)},${me.z.toFixed(1)}` : "?"} hp=${world.healthOf(selfId)?.hp ?? null}`);
     if (!ok) return { ok: false, code: 3, why: `stuck:${p.x},${p.z}` };
@@ -1492,52 +1454,33 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
     return me ? { x: me.x, y: me.y + EYE_HEIGHT, z: me.z } : undefined;
   };
 
-  // --- movement: the projectile's wishTo walker (1.2 m side-step, 4 tries) --
-  const walkWithRecovery = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
-    const deadline = clock() + ms;
-    let lastX = Number.NaN;
-    let lastZ = Number.NaN;
-    let lastProgress = clock();
-    let attempts = 0;
-    while (clock() < deadline) {
+  // --- movement: 391 — the projectile point legs are planned stand walks ---
+  const walkPlanned = async (target: { x: number; z: number }, ms: number, label: string): Promise<boolean> => {
+    const y = world.self()?.y ?? 0;
+    const mission = parseMission(`stand:${target.x.toFixed(2)},${y.toFixed(2)},${target.z.toFixed(2)}`);
+    if (!mission) return false;
+    try {
+      const code = await runMission(session, mission, {
+        timeoutMs: ms,
+        doctrine,
+        policy,
+        onTick: () => {
+          if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
+        },
+        log: (line) => {
+          record(`  ${label} ${line}`);
+        },
+        error: (line) => record(`  ${label} ERROR ${line}`),
+      });
+      if (code === 0) return true;
+      record(`${label}: plan-failed code=${code}`);
+      return false;
+    } catch (e) {
+      if (e instanceof ProjectileEnd) throw e;
       if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
-      const me = world.self();
-      if (!me) return false;
-      const d = Math.hypot(me.x - target.x, me.z - target.z);
-      if (d <= doctrine.movement.arrivalM) {
-        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-        await sleep(120);
-        return true;
-      }
-      if (Number.isFinite(lastX) && Math.hypot(me.x - lastX, me.z - lastZ) < 0.15) {
-        if (clock() - lastProgress > 1500) {
-          attempts += 1;
-          record(`${label}: STUCK #${attempts} at ${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} d=${d.toFixed(2)}`);
-          if (attempts > 4) return false;
-          const yaw = Math.atan2(target.x - me.x, target.z - me.z);
-          const side = attempts % 2 === 1 ? 1 : -1;
-          const sidePoint = { x: me.x + Math.cos(yaw) * side * 1.2, z: me.z - Math.sin(yaw) * side * 1.2 };
-          const until = clock() + 700;
-          while (clock() < until) {
-            const p2 = world.self();
-            if (!p2) break;
-            session.input.sendInput(wishTo({ x: p2.x, y: p2.y, z: p2.z, vx: 0, vz: 0, yaw: p2.yaw }, sidePoint, 1));
-            await sleep(50);
-          }
-          lastX = Number.NaN;
-          lastProgress = clock();
-          continue;
-        }
-      } else {
-        lastX = me.x;
-        lastZ = me.z;
-        lastProgress = clock();
-      }
-      session.input.sendInput(wishTo({ x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw }, target, 1));
-      await sleep(50);
+      record(`${label}: ERROR ${e instanceof Error ? e.message : String(e)}`);
+      return false;
     }
-    record(`${label}: timeout`);
-    return false;
   };
 
   // --- trial trace + reachability probe (task 112) -------------------------
@@ -1621,6 +1564,7 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       view: { aabbs: [...world.aabbs], doors: doors as any, pawnRadius: world.pawnRadius, pawnHeight: world.pawnHeight },
       cache: planCache,
       regions: world.regions(),
+      clearance: doctrine.movement.walkClearanceM,
     });
     return plan.ok ? { ok: true, reason: null } : { ok: false, reason: plan.reason };
   };
@@ -1716,30 +1660,17 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
       sampleTarget();
       lastNoPlan = null;
       planNow = "wish";
-      const ok = await walkWithRecovery(cand, Math.min(8000, Math.max(1000, deadline - clock())), `band${band}`);
+      const ok = await walkPlanned(cand, Math.min(8000, Math.max(1000, deadline - clock())), `band${band}`);
       const end = world.self();
       const endT = targetId === undefined ? undefined : poseOf(targetId);
       let fallback = "none";
-      if (!ok && FALLBACK === "straight") {
-        fallback = "straight";
-        const until = clock() + 2000;
-        while (clock() < until) {
-          if (aborted()) finish({ ok: false, code: 4, why: "aborted" });
-          const m2 = world.self();
-          if (!m2) break;
-          const d2 = Math.hypot(cand.x - m2.x, cand.z - m2.z);
-          if (d2 <= 0.6) break;
-          session.input.sendInput(wishTo({ x: m2.x, y: m2.y, z: m2.z, vx: 0, vz: 0, yaw: m2.yaw }, { x: cand.x, z: cand.z }, 1));
-          await sleep(80);
-        }
-      }
       const stats = spanStats(from);
       const endD = end && endT ? Math.hypot(endT.x - end.x, endT.z - end.z) : null;
       const reached = endD !== null && Math.abs(endD - band) <= 1.2 && hasLosNow() ? endD : null;
       const reason = noPlanReason() ? noPlanReason()!.replace(/^no plan:\s*/, "") : ok ? null : "walk-failed";
       record(`  band move ${ok ? "done" : "failed"} d=${endD === null ? "?" : endD.toFixed(2)} los=${hasLosNow()} fallback=${fallback} slide=${stats.slide.toFixed(1)}s stuck=${stats.stuck.toFixed(1)}s`);
       attempts.push({ t: secs(), band, offset: cand.offset, point: `${cand.x.toFixed(2)},${cand.z.toFixed(2)}`, place, los: true, pathOk, pathReason, code: ok ? 0 : reason === "walk-failed" ? 3 : 2, reason, fallback, ...stats, bandReached: reached, timeToBand: reached === null ? null : (clock() - started) / 1000, dt: (clock() - started) / 1000 });
-      if (!ok && FALLBACK !== "straight") tried.add(cand.offset);
+      if (!ok) tried.add(cand.offset);
     }
     const m = world.self();
     const t = targetId === undefined ? undefined : poseOf(targetId);
@@ -2296,6 +2227,7 @@ const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptio
         ? { ok: false, code: 4, why: "aborted" }
         : { ok: false, code: 1, why: `error:${err instanceof Error ? err.message : String(err)}` };
     }
+    stopMovement();
     busy = undefined;
     abortRequested = false;
     onLine = undefined;

@@ -403,10 +403,10 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
       stale: () => client.metrics.staleSnapshots,
       frames: () => frames,
     },
-    // The 441 live-read fix (the 443 `src` getter): the fields must be getters.
-    // Returning the local `blockedBy`/`welcomeBlockedBy` by value copies the
-    // connect-time value, so the snapshot handler's later updates never reach
-    // the session (the 436/438/441 `-` with the host's field present).
+    // The 441 live-read fix: the fields must be getters. Returning the local
+    // `blockedBy`/`welcomeBlockedBy` by value copies the connect-time value, so
+    // the snapshot handler's later updates never reach the session (the 436/
+    // 438/441 `-` with the host's field present).
     get blockedBy() {
       return blockedBy;
     },

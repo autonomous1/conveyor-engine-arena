@@ -338,12 +338,7 @@ export function createDagRangeSensor(world: BotWorld, opts: DagSensorOptions = {
       const invalidated = doorChanges.length > 0 ? invalidateDoors(doorChanges) : 0;
       const liftSignature = world
         .cabs()
-        .map((cab) => {
-          // 449: the 412 files predate the shared CabState's stop/doorsOpen;
-          // the safe merge keeps the type-only access (the world.ts residual).
-          const liveCab = cab as { stop?: boolean; doorsOpen?: boolean };
-          return `${cab.id}@${cab.y.toFixed(1)}:${liveCab.stop}:${liveCab.doorsOpen ? 1 : 0}`;
-        })
+        .map((cab) => `${cab.id}@${cab.y.toFixed(1)}:${cab.stop}:${cab.doorsOpen ? 1 : 0}`)
         .join("|");
       const liftChanged = liftSignature !== lastLiftSignature;
       lastLiftSignature = liftSignature;

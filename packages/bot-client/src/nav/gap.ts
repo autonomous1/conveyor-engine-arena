@@ -14,8 +14,6 @@ export type GapStatus = "go" | "no-gap" | "blocked" | "token-wait" | "arrived";
 export type GapOrcaStats = { constraints: number; contacts: number; adjusted: boolean };
 export type GapCommand = {
   status: GapStatus;
-  /** 412: the gap/opening width used by the gym/telemetry (the 412 unique). */
-  width?: number;
   gap?: DagGap;
   speedScale: number;
   moveX: number;
@@ -408,7 +406,7 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
       // the fan centre (the current heading) and ignored a goal behind the bot.
       let narrow = 1;
       if (!finalApproach) {
-        const scored: Array<{ gap: DagGap; target: number; targetRel: number; error: number; score: number; width: number }> = [];
+        const scored: Array<{ gap: DagGap; target: number; targetRel: number; error: number; score: number }> = [];
         for (const gap of gaps) {
           const fromRel = gap.from - pose.yaw;
           const toRel = gap.to - pose.yaw;
@@ -427,7 +425,7 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
           const lastRel = lastTarget !== undefined ? wrapRad(lastTarget - pose.yaw) : undefined;
           const containsLast = lastRel !== undefined && lastRel >= fromRel && lastRel <= toRel;
           const score = error + (containsLast ? -hysteresisRad : 0);
-          scored.push({ gap, target, targetRel, error, score, width: gap.widthM });
+          scored.push({ gap, target, targetRel, error, score });
         }
         scored.sort((a, b) => a.score - b.score || a.error - b.error || a.gap.from - b.gap.from);
         let best = scored[0]!;

@@ -24,8 +24,7 @@ import { plan } from "../../../../src/shared/bots/goap.js";
 import { reach } from "../../../../src/shared/bots/goals.js";
 import type { PortalPreference } from "../../../../src/shared/nav/route.js";
 import type { Stand } from "../../../../src/shared/nav/stand.js";
-import type { SceneGraph, ScenePortal } from "../../../../src/shared/scene-graph.js";
-import { canonPlace } from "../brain.js";
+import type { SceneGraph } from "../../../../src/shared/scene-graph.js";
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine, BrainPolicy, HpClock } from "../brain-json.js";
 import { policyActions, policyFacts, policyGoals } from "../brain-json.js";
@@ -239,22 +238,8 @@ export function groundMission(input: GroundMissionInput): { actions: Action<BotC
       }
     }
   }
-  // 446/447: the live DoorState lock only for the outside hall door (the 419
-  // press opens a shut leaf the graph still shows locked); the inner doors keep
-  // the graph lock so the 416 safety's inner goToDoor is not filtered.
-  const outsideHallLocked = (portal: ScenePortal): boolean => {
-    const id = portal.door ?? portal.id;
-    const live = session.world.door(id);
-    return live ? live.locked === true : portal.locked === true;
-  };
   const lockedDoors = new Set(
-    graph.portals
-      .filter((portal) => {
-        if (portal.kind !== "door") return false;
-        const outside = canonPlace(portal.a) === "outside" || canonPlace(portal.b) === "outside";
-        return outside ? outsideHallLocked(portal) : portal.locked === true;
-      })
-      .map((portal) => portal.door ?? portal.id),
+    graph.portals.filter((portal) => portal.kind === "door" && portal.locked === true).map((portal) => portal.door ?? portal.id),
   );
   const doorActions = groundActions(graph, placements, undefined, undefined, portalPrefer)
     .filter((act) => act.id.startsWith("goToDoor:") && !lockedDoors.has(act.id.slice("goToDoor:".length).split(":")[0]!));

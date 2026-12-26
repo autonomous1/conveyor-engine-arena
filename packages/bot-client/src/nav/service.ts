@@ -25,19 +25,19 @@ import type { BrainDoctrine } from "../brain-json.js";
 import { navigateCrossPortal, pressDoor, type NavContext } from "./navigate.js";
 import { createVelocityBook } from "./velocity.js";
 import type { FollowInput, Pose } from "../../../../src/shared/nav/follow.js";
-import { wishTo } from "../../../../src/shared/nav/follow.js";
 import type { Gate } from "../../../../src/shared/nav/route.js";
 import type { ScenePortal } from "../../../../src/shared/scene-graph.js";
 import { placeAt, stopOf } from "../../../../src/shared/scene-graph.js";
 import type { Stand } from "../../../../src/shared/nav/stand.js";
 import type { Plan, WorldState } from "../../../../src/shared/bots/goap.js";
-import { moveIntent } from "../../../../src/shared/look.js";
-import { pickupBoxSource, capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
+import { pickupBoxSource, capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import type { createNavCache } from "../../../../src/shared/nav/legs.js";
+import { navBoxes } from "../../../../src/shared/nav/grid.js";
 import {
   createDoorThread,
   createWalker,
   landingStand,
+  navView,
   shutNearStand,
   standFree,
   cabCentre,
@@ -47,6 +47,10 @@ import {
   type LowLevelState,
 } from "./move.js";
 import type { Running, TickStatus, UseState, Walk } from "./types.js";
+
+/** 403: a walk returned by the 402 planWedge carries its body-radius first leg. */
+type WedgeWalk = Walk & { wedge?: true; clearance?: number };
+const isWedge = (walked: Walk | undefined): boolean => walked !== undefined && (walked as WedgeWalk).wedge === true;
 
 /** The current goal's stand (the 338 boundary; the R1c-2a stand state). */
 export type NavStand = { key: string; x: number; y: number; z: number; yaw: number };
@@ -101,6 +105,55 @@ export type LowLevelNav = NavContext & {
   landingStand: typeof landingStand;
   shutNearStand: typeof shutNearStand;
 };
+
+/**
+ * 400: a safe pickup/retrieve stand. The arm/reload items sit against wall
+ * faces; the item centre can be inside the follower clearance. Search the
+ * item's reach region (capsule radius, no extra clearance), require clearance
+ * at pawnRadius + walkClearanceM against the planner's omitted-item view, and
+ * choose the clear point with the deepest touch (the point nearest the item).
+ * The bot then touches before the follower's 0.2 m arrival tolerance; a point
+ * with no clear touching stand returns undefined (the pickup fails rather than
+ * walking into the wall).
+ */
+function pickupSafeStand(
+  session: BotSession,
+  item: PickupPlacement,
+  pose: Pose,
+  omit: ReadonlySet<string>,
+  clearance: number,
+): { x: number; z: number; touch: number } | undefined {
+  const graph = session.world.sceneGraph();
+  if (!graph) return undefined;
+  const view = navView(session, omit);
+  const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
+  const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
+  const boxes = navBoxes(inflated, graph, shut, session.world.cabs?.() ?? []);
+  const radius = session.world.pawnRadius;
+  const height = session.world.pawnHeight;
+  const blocked = (x: number, z: number): boolean =>
+    boxes.some((box) => capsuleOverlapsAabb(x, pose.y, z, inflated.pawnRadius, inflated.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+      minY: box.minY ?? -1e9,
+      maxY: box.maxY ?? 1e9,
+    }));
+  const step = 0.05;
+  let best: { x: number; z: number; touch: number } | undefined;
+  for (let x = item.minX - radius; x <= item.maxX + radius + 1e-9; x += step) {
+    for (let z = item.minZ - radius; z <= item.maxZ + radius + 1e-9; z += step) {
+      if (!capsuleOverlapsAabb(x, pose.y, z, radius, height, item)) continue;
+      if (blocked(x, z)) continue;
+      const dx = Math.max(item.minX - x, 0, x - item.maxX);
+      const dz = Math.max(item.minZ - z, 0, z - item.maxZ);
+      const touch = radius - Math.hypot(dx, dz);
+      if (best === undefined || touch > best.touch + 1e-9) best = { x, z, touch };
+    }
+  }
+  return best;
+}
 
 /**
  * Build the low-level service for one brain run. `state` is the low-level subset
@@ -245,7 +298,9 @@ export function createNavigator(state: NavState): Navigator {
     // back to the mission stand point (the spread is unchanged for a single-bot/no-team run).
     if (!walked && (spread.x !== stand.x || spread.z !== stand.z)) walked = navCtx.walkPoint(pose, stand, new Set());
     if (!walked) return undefined;
+    const wedge0 = isWedge(walked);
     // 223: the walk targets the member's own vertex — never the shared point.
+    // A wedge is only the start escape, not the resolved stand.
     // 228: the ARRIVAL TEST and the STAND fact must be the same reachable point
     // (the 151 invariant above). 223 made the arrival test the spread vertex
     // while `state.resolvedStand` (the fact) stayed the walk's snapped last point; when
@@ -254,7 +309,7 @@ export function createNavigator(state: NavState): Navigator {
     // restarts it (goap-tasks-19: 69 `replan threat` in the 47.63 order, 33-43 s
     // settles; the threat-free 71.31 order settled in 6.7-9.7 s). The seat may
     // stop up to the snap (~1 m) off its vertex; the vertex distinction stands.
-    state.resolveStand?.(walked);
+    if (!wedge0) state.resolveStand?.(walked);
     let goal = state.resolvedStand ?? spread;
     // At the goal's XZ but off its floor: no walk can finish here. Fail the
     // start so the brain's fail streak returns the mission instead of spinning.
@@ -286,7 +341,7 @@ export function createNavigator(state: NavState): Navigator {
           retried = true;
           walked = navCtx.walkPoint(current, spread, new Set());
           if (!walked) return "failed";
-          state.resolveStand?.(walked);
+          if (!isWedge(walked)) state.resolveStand?.(walked);
           // 228: the re-walk may snap elsewhere; the arrival test follows the fact.
           goal = state.resolvedStand ?? goal;
           follow = navCtx.followFor(walked);
@@ -336,15 +391,16 @@ export function createNavigator(state: NavState): Navigator {
     const stand = state.stand;
     if (!stand || stand.key !== key) return undefined;
     const alt = { x: target.x, y: target.y, z: target.z, yaw: target.yaw };
-    const walked = navCtx.walkPoint(pose, alt, new Set());
+    let walked = navCtx.walkPoint(pose, alt, new Set());
     if (!walked) return undefined;
-    state.resolveStand?.(walked);
-    const goal = state.resolvedStand ?? alt;
+    if (!isWedge(walked)) state.resolveStand?.(walked);
+    let goal = state.resolvedStand ?? alt;
     const here0 = session.world.self();
     if (here0 && Math.hypot(here0.x - goal.x, here0.z - goal.z) <= D.movement.standToleranceM &&
         Math.abs(here0.y - goal.y) > D.movement.standGoalY) return undefined;
-    const follow = navCtx.followFor(walked);
+    let follow = navCtx.followFor(walked);
     let stopped = false;
+    let retried = false;
     return {
       id: `standAlt:${key}`,
       kind: "standAlt",
@@ -365,6 +421,16 @@ export function createNavigator(state: NavState): Navigator {
         send(step.input);
         if (step.status === "stuck") return "stuck";
         if (step.status === "arrived") {
+          if (isWedge(walked)) {
+            if (retried) return "failed";
+            retried = true;
+            walked = navCtx.walkPoint(current, alt, new Set());
+            if (!walked) return "failed";
+            if (!isWedge(walked)) state.resolveStand?.(walked);
+            goal = state.resolvedStand ?? goal;
+            follow = navCtx.followFor(walked);
+            return "running";
+          }
           if (!stopped) {
             stopped = true;
             send({ moveX: 0, moveZ: 0, yaw: goal.yaw });
@@ -549,18 +615,28 @@ export function createNavigator(state: NavState): Navigator {
     const stand = navCtx.standFor(doorId, navCtx.here(), pose);
     const face = stand ?? { x: body.position[0], y: pose.y, z: body.position[2] };
     const use: UseState = { started: clock(), sent: false, second: false, secondAt: 0 };
+    const walked = navCtx.walkPoint(pose, { x: face.x, y: face.y, z: face.z }, new Set());
+    const follow = walked ? navCtx.followFor(walked) : undefined;
     let armed = false;
     return {
       id: `unlock:${doorId}`,
       kind: "unlock",
       arg: doorId,
-      moving: false,
+      moving: follow !== undefined,
       started: clock(),
-      tick(current, _tick, now) {
+      tick(current, nowTick, now) {
         const self = session.world.self();
         const near = !!self && Math.hypot(self.x - face.x, self.z - face.z) <= 0.35;
         if (!near) {
-          send(wishTo(current, face, 1));
+          // 391: no direct wish. The approach is the planned walk; if it
+          // cannot plan, hold and let the step time out/fail.
+          if (follow) {
+            const step = follow.step(current, otherPawns(session), nowTick);
+            send(step.input);
+            if (step.status === "stuck") return "stuck";
+          } else {
+            send({ moveX: 0, moveZ: 0, yaw: Math.atan2(face.x - current.x, face.z - current.z) });
+          }
           if (now - use.started > 8_000) return "failed";
           return "running";
         }
@@ -576,23 +652,26 @@ export function createNavigator(state: NavState): Navigator {
   const beginPickup = (pickupId: string, pose: Pose): Running | undefined => {
     const item = session.world.pickupPlacements().find((row) => row.id === pickupId);
     if (!item) return undefined;
-    const center = {
-      x: (item.minX + item.maxX) / 2,
-      y: pose.y,
-      z: (item.minZ + item.maxZ) / 2,
-    };
     const omit = new Set([pickupBoxSource(pickupId), pickupId]);
-    const walked = navCtx.walkPoint(pose, center, omit);
+    const stand = pickupSafeStand(session, item, pose, omit, D.movement.walkClearanceM);
+    if (!stand) {
+      log(`pickup: no safe stand for ${pickupId} at=${item.minX.toFixed(2)}..${item.maxX.toFixed(2)},${item.minZ.toFixed(2)}..${item.maxZ.toFixed(2)}`);
+      return undefined;
+    }
+    log(`pickup: safe stand id=${pickupId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} touch=${stand.touch.toFixed(2)}`);
+    let walked = navCtx.walkPoint(pose, { x: stand.x, y: pose.y, z: stand.z }, omit);
     if (!walked) return undefined;
     const last = walked.points[walked.points.length - 1];
     // @why A plan ending below the item's box (or with the feet above its top)
     //      can never take it; fail now instead of pressing under it for 30 s.
-    if (last && (last[1] + session.world.pawnHeight < item.minY || last[1] > item.maxY)) {
+    // A wedge ends at the clear start, not the pickup; the target re-plan checks it.
+    if (!isWedge(walked) && last && (last[1] + session.world.pawnHeight < item.minY || last[1] > item.maxY)) {
       log(`pickup: no floor for ${pickupId} (plan ends y=${last[1].toFixed(2)}, item y=${item.minY.toFixed(2)}..${item.maxY.toFixed(2)})`);
       return undefined;
     }
-    const follow = navCtx.followFor(walked);
+    let follow = navCtx.followFor(walked);
     let waitStart = 0;
+    let retried = false;
     return {
       id: `pickup:${pickupId}`,
       kind: "pickup",
@@ -604,15 +683,30 @@ export function createNavigator(state: NavState): Navigator {
         state.sticky = `pickup:${pickupId}`;
       },
       tick(current, nowTick, now) {
-        if (pickupTaken(session, item)) return "done";
         const self = session.world.self();
         const touching = !!self && capsuleOverlapsAabb(
           self.x, self.y, self.z, session.world.pawnRadius, session.world.pawnHeight, item,
         );
         const step = follow.step(current, otherPawns(session), nowTick);
+        // 408: the gear fact alone is not the settled arrival; the pickup step is
+        // done only when the follower has settled on the safe stand. The mission
+        // boundary waits for this (brain.ts).
+        if (pickupTaken(session, item) && step.status === "arrived" && !isWedge(walked)) {
+          log(`pickup: settled id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)}`);
+          return "done";
+        }
+        if (step.status === "arrived" && isWedge(walked)) {
+          if (retried) return "failed";
+          retried = true;
+          walked = navCtx.walkPoint(current, { x: stand.x, y: pose.y, z: stand.z }, omit);
+          if (!walked) return "failed";
+          follow = navCtx.followFor(walked);
+          waitStart = 0;
+          return "running";
+        }
         if (step.status === "arrived" || touching) {
           if (waitStart === 0) waitStart = now;
-          send(wishTo(current, center, touching ? 0.35 : 1));
+          send({ moveX: 0, moveZ: 0, yaw: current.yaw });
           if (now - waitStart > D.movement.pickupWaitMs) return "failed";
           return step.status === "stuck" ? "stuck" : "running";
         }
@@ -666,6 +760,15 @@ export function createNavigator(state: NavState): Navigator {
         send(step.input);
         if (step.status === "stuck") return "stuck";
         if (step.status === "arrived") {
+          if (isWedge(walked)) {
+            if (retried) return "failed";
+            retried = true;
+            walked = navCtx.walkPoint(current, target, new Set());
+            if (!walked) return "failed";
+            follow = navCtx.followFor(walked);
+            doorId = walked.door?.id;
+            return "running";
+          }
           if (doorId) {
             phase = "press";
             return "running";
@@ -688,7 +791,7 @@ export function createNavigator(state: NavState): Navigator {
         }
         case "crossPortal": {
           const arg = target.place === "" ? target.door : `${target.door}:${target.place}`;
-          return navigateCrossPortal(navCtx, `crossPortal:${arg}`, arg, pose);
+          return navigateCrossPortal(navCtx, `crossPortal:${arg}`, arg, pose, state.operatorId);
         }
         case "standAt":
           return beginStand(target.key, pose);

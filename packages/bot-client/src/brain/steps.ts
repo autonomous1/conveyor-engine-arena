@@ -7,48 +7,65 @@
  * or routes.
  */
 // ARCHITECTURE: the step adapters (targetFor/bind/STEP_BINDERS/begin, the returnFire
-//   adapter) and the attack/pursuit helpers (wallAhead/slideYaw/interceptPoint/planPursuit/
+//   adapter) and the attack/pursuit helpers (wallAhead/interceptPoint/planPursuit/
 //   planToPoint/clampClearEnd/runAttack); the nav service owns movement, the runtime owns the
 //   step lifecycle, the brain owns the mission loop.
 // Wiring: brain.ts builds one StepBinding per run (createStepBinding) with the Navigator and
 //   the alternative-stand target; the loop calls begin(id); the attack helpers are exported for
 //   the brain's tests; the runtime wraps the Running a binder returns.
 // Order: targetFor -> bind -> STEP_BINDERS -> begin; the runAttack/returnFire path calls
-//   planPursuit/planToPoint -> createFollower; the attack ticks at 1000/INPUT_HZ with the
-//   passed `now` and reads the T0 tunables through D.tactics.*/policy.params.
+//   planPursuit/planToPoint -> createBotFollower; the attack ticks at 1000/INPUT_HZ with the
+//   passed `now` and reads the T0 tunables through D.tactics.*/policy.params. The T1 live
+//   caller computes reactToContact each tick, emits TACTICS react/overwatch/suppress/bound/
+//   hold, and gates the assault's forward bound on the overwatchFor result; the base-of-fire
+//   cover/peek/pursuit stays ungated (the scoped gate after the 312 regression). 312b adds
+//   the cover-fire tempo/trigger: coverProactive (the experiment), the nearest-hostile cover
+//   point with the far/unreachable guard, and the existing coverPoint reuse. The
+//   target-not-visible base-of-fire no-LOS cover hold was removed (374 fix).
+//   The mate-ammo fact is not in the client world; the live pump assumes a mate is loaded.
 // Invariants: each plan-step kind has one binder (test: plan_step_map_covers_every_kind);
 //   the attack clock is the passed `now` and the tick is the fixed INPUT_HZ
 //   (test: tactics_attack_clock_and_tunables); a step's kind/arg are set by its binder,
 //   never re-parsed from the id; the step adapters choose no stand/door/route (the shared
-//   standAlt is the only alternative action); the src shutDoorBoxes is the shared
-//   host doorLeafBox shape (test: srcShutDoorBoxes_matches_the_shared_doorLeafBox);
-//   no Math.random/Date.now additions (the brain's clock is passed in).
+//   standAlt is the only alternative action); no Math.random/Date.now additions (the brain's
+//   clock is passed in).
 import type { BrainOptions } from "../brain.js";
 import type { BotSession } from "../connection.js";
-import { DEFAULT_DOCTRINE, type BrainDoctrine } from "../brain-json.js";
+import { DEFAULT_DOCTRINE, coverStanceOf, doorSignature, hostiles, nearestCoverPoint, setCoverStance, shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import { INPUT_HZ } from "../../../../src/shared/look.js";
 import type { Navigator, NavTarget } from "../nav/service.js";
 import type { Running, Triple } from "../nav/types.js";
-import { EYE_HEIGHT, moveIntent } from "../../../../src/shared/look.js";
+import { EYE_HEIGHT } from "../../../../src/shared/look.js";
 import { MOVE_SPEED } from "../../../../src/shared/movements.js";
-import { createFollower, type Pose } from "../../../../src/shared/nav/follow.js";
+
+export { shutDoorBoxes };
+import type { Pose } from "../../../../src/shared/nav/follow.js";
+import { createBotFollower } from "../nav/follow.js";
 import { createNavCache } from "../../../../src/shared/nav/legs.js";
 import { planPath } from "../../../../src/shared/nav/path.js";
 import type { Grid } from "../../../../src/shared/nav/grid.js";
 import { capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
 import { hasLineOfSightDag } from "../../../../src/shared/hitscan.js";
-import { nearestCover, shutDoorBoxes as sharedShutDoorBoxes } from "../../../../src/shared/bots/cover.js";
+import { nearestCover } from "../../../../src/shared/bots/cover.js";
 import {
   APPROACH_GRID_CELL,
   bakedRegions,
+  collisionBoxes,
   doorGate,
   gridFor,
   navView,
   otherPawns,
   placeY,
   pursuitStalled,
+  standFree,
   triple,
 } from "../nav/move.js";
+import {
+  boundPoint,
+  reactToContact,
+  type TacticsPawn,
+  type TacticsRole,
+} from "../tactics.js";
 
 /** Walk speed the follower's inputs produce: `wishTo`/`moveIntent` scale 1 at the host's MOVE_SPEED. */
 const PURSUE_SPEED = MOVE_SPEED;
@@ -103,30 +120,6 @@ export function wallAhead(session: BotSession, at: { x: number; y: number; z: nu
   return false;
 }
 
-/**
- * The first yaw offset that is clear ahead, or 0 (cornered).
- * @internal Exported for test/bot-brain-team.test.ts.
- * @post A clear yaw is returned unchanged; a cornered pawn keeps the input yaw
- *       (it may still contact).
- * @why 247: the slide is a sub-guard, not the outside-combat fix; a cornered
- *      pawn still walks straight and may still contact.
- * @invariant The slide is a sub-guard: a clear yaw is returned unchanged and a
- *            cornered pawn still walks straight (test: slideYaw_keeps_a_cornered_yaw).
- */
-export function slideYaw(
-  session: BotSession,
-  at: { x: number; y: number; z: number },
-  yaw: number,
-  dist: number,
-  offsets: readonly number[],
-): number {
-  if (!wallAhead(session, at, yaw, dist)) return yaw;
-  for (const side of offsets) {
-    if (!wallAhead(session, at, yaw + side, dist)) return yaw + side;
-  }
-  return yaw;
-}
-
 /** The last finished door step, for the crossing guard. */
 
 export function playerOnSegment(
@@ -150,41 +143,25 @@ export function playerOnSegment(
 }
 
 /**
- * The closed doors' world AABBs (the attack's wall/probe geometry): the shared
- * host `doorLeafBox` shape from the live door state.
- * @invariant The src boxes equal the shared host doorLeafBox for every shut
- *            leaf; this src duplicate has no doorSignature cache (the proto
- *            copy's cache is the 422).
- *            (test: srcShutDoorBoxes_matches_the_shared_doorLeafBox)
- * @post Every box has minY = position[1] and the yaw/hinge footprint.
+ * 376: the cover trigger's exposure fact — any hostile with a DAG sight line to
+ * the self at the low self/hostile eye heights. Kept as one exported helper so
+ * the live attack and the 377 truth probe read the same predicate.
  */
-export function shutDoorBoxes(session: BotSession): Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }> {
-  const doors: Array<{
-    open: boolean;
-    position: [number, number, number];
-    yaw: number;
-    hinge: "left" | "right";
-    size: [number, number, number];
-  }> = [];
-  for (const door of session.world.doors()) {
-    const body = session.world.doorBody(door.id);
-    if (!body) continue;
-    doors.push({
-      open: door.open,
-      position: body.position,
-      yaw: body.yaw,
-      hinge: body.hinge,
-      size: body.size,
-    });
-  }
-  return sharedShutDoorBoxes(doors).map((box) => ({
-    minX: box.minX,
-    maxX: box.maxX,
-    minY: box.minY ?? 0,
-    maxY: box.maxY ?? 0,
-    minZ: box.minZ,
-    maxZ: box.maxZ,
-  }));
+export function exposedTo(
+  session: BotSession,
+  me: { x: number; y: number; z: number },
+  enemies?: ReadonlySet<number>,
+  dag = session.world.spatialDag(),
+  dynamic = shutDoorBoxes(session),
+): boolean {
+  const eye = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
+  // 387: the user's rule — ANY opposing bot (the target included) with LOS
+  // triggers the cover (the 376 rule restored).
+  return hostiles(session, enemies).some((pawn) => hasLineOfSightDag(dag, eye, {
+    x: pawn.x,
+    y: pawn.y + EYE_HEIGHT,
+    z: pawn.z,
+  }, dynamic));
 }
 
 
@@ -229,21 +206,22 @@ export function interceptPoint(
  *      the follower is commanded across it (the 281 after's `pursue` slam had
  *      `wish=0.07,1.00 dot=1.00`); the grid's cell margin cannot stop the goal.
  *      Keep the last clear point and let the attack re-plan from there.
- * @post The first point is always kept; when even it is blocked the original list
- *       comes back and `clear=0` is logged (the de-wedge case is `beginDoor`'s).
+ * @post The first point is clear at `pawnRadius + clearance`; when it is not,
+ *       the clamp returns undefined and logs `clear=0` (the caller holds/re-picks).
+ *       The end is trimmed to the last clear point.
  * @internal Exported for test/bot-brain-team.test.ts.
- * @invariant The clamp keeps the first point and trims only the end
+ * @invariant The clamp keeps a clear first point and trims only the end
  *            (test: clampClearEnd_trims_the_end_at_a_wall).
- * @invariant A blocked first point returns the original list
- *            (test: clampClearEnd_keeps_the_original_when_the_first_point_is_blocked).
+ * @invariant A blocked first point returns no plan, never the original list
+ *            (the 396 proto invariant; the production test follows the coder migration).
  */
 export function clampClearEnd(
   session: BotSession,
   points: readonly Triple[],
   trace: ((line: string) => void) | undefined,
   clearance: number,
-): Triple[] {
-  if (points.length <= 1) return [...points];
+): Triple[] | undefined {
+  if (points.length === 0) return [];
   const radius = session.world.pawnRadius + clearance;
   const height = session.world.pawnHeight;
   const boxes = [
@@ -261,8 +239,9 @@ export function clampClearEnd(
   const seat = me?.id ?? "?";
   if (!clear(points[0]!)) {
     trace?.(`CLAMP seat=${seat} n=${points.length}->${points.length} at=${points[0]![0].toFixed(2)},${points[0]![2].toFixed(2)} clear=0`);
-    return [...points];
+    return undefined;
   }
+  if (points.length === 1) return [...points];
   let kept = points.length;
   while (kept > 1 && !clear(points[kept - 1]!)) kept -= 1;
   if (kept < points.length) {
@@ -295,16 +274,18 @@ export function planPursuit(
     view: navView(session, new Set()),
     cache,
     regions: bakedRegions(session),
+    clearance,
   });
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
+  if (points === undefined) return undefined;
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance), intercept };
 }
 
 /**
- * Plan a walk to one point and return its points/grid for `createFollower`.
+ * Plan a walk to one point and return its points/grid for `createBotFollower`.
  * @why Task 177: the retreat picks one escape/cover point and walks it once;
- *      this is `planPursuit`'s `planPath` → `createFollower` shape without the
+ *      this is `planPursuit`'s `planPath` → `createBotFollower` shape without the
  *      interception prediction.
  */
 export function planToPoint(
@@ -321,10 +302,81 @@ export function planToPoint(
     view: navView(session, new Set()),
     cache,
     regions: bakedRegions(session),
+    clearance,
   });
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
+  if (points === undefined) return undefined;
   return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance) };
+}
+
+/** How long a timed-out/failed cover point is skipped by the 390 re-pick. */
+const COVER_REJECT_MS = 20_000;
+
+/** The 390: cover points that timed out or failed to plan, by session. */
+const coverRejections = new WeakMap<BotSession, Map<string, number>>();
+
+const coverPointKey = (x: number, z: number): string => `${x.toFixed(2)},${z.toFixed(2)}`;
+
+function activeCoverRejections(session: BotSession, now: number): Map<string, number> {
+  let map = coverRejections.get(session);
+  if (map === undefined) {
+    map = new Map();
+    coverRejections.set(session, map);
+  }
+  for (const [key, at] of map) if (now - at >= COVER_REJECT_MS) map.delete(key);
+  return map;
+}
+
+/**
+ * 390: the holdable self-centric cover, skipping covers that just timed out or
+ * failed to plan. The 386/388 selector stays the primary; this only scans the
+ * same 2-10 m ring for the next holdable/occluded point when the primary is on
+ * cooldown. A rejected point is not reused until the cooldown expires.
+ */
+function pickHoldableCover(
+  session: BotSession,
+  threat: { x: number; y: number; z: number },
+  eye: { x: number; y: number; z: number },
+  threatEye: { x: number; y: number; z: number },
+  los: (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) => boolean,
+  now: number,
+): { x: number; y: number; z: number } | undefined {
+  const primary = nearestCoverPoint(session, threat, eye, threatEye, los);
+  const rejections = activeCoverRejections(session, now);
+  if (primary !== undefined && !rejections.has(coverPointKey(primary.x, primary.z))) return primary;
+  const self = session.world.self();
+  if (!self) return undefined;
+  // The 388 holdable filter: the candidate capsule must not overlap a wall or
+  // a shut-door box, and it must be on a place. Scan the same ring as the 386
+  // selector so a rejected primary has an alternative.
+  const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)].map((box) => ({
+    minX: box.minX,
+    maxX: box.maxX,
+    minY: box.minY ?? 0,
+    maxY: box.maxY ?? 0,
+    minZ: box.minZ,
+    maxZ: box.maxZ,
+  }));
+  let best: { x: number; y: number; z: number } | undefined;
+  let bestD = 12;
+  for (let step = 0; step < 16; step += 1) {
+    const angle = (step / 16) * Math.PI * 2;
+    for (const dist of [2, 4, 6, 8, 10]) {
+      const point = { x: self.x + Math.sin(angle) * dist, y: self.y, z: self.z + Math.cos(angle) * dist };
+      const d = Math.hypot(point.x - self.x, point.z - self.z);
+      if (d >= bestD) continue;
+      if (!session.world.placeOf(point)) continue;
+      if (rejections.has(coverPointKey(point.x, point.z))) continue;
+      if (boxes.some((box) => capsuleOverlapsAabb(point.x, point.y, point.z, session.world.pawnRadius, session.world.pawnHeight, box))) continue;
+      const pointEye = { x: point.x, y: point.y + EYE_HEIGHT, z: point.z };
+      if (los(pointEye, threatEye)) continue;
+      best = point;
+      bestD = d;
+      break;
+    }
+  }
+  return best;
 }
 
 /**
@@ -446,7 +498,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
         candidates.push({ x: me.x + Math.sin(a) * distance, z: me.z + Math.cos(a) * distance, kind: "away" });
       }
     }
-    interface RetreatPlan { follower: ReturnType<typeof createFollower>; point: { x: number; z: number }; kind: "cover" | "away" }
+    interface RetreatPlan { follower: ReturnType<typeof createBotFollower>; point: { x: number; z: number }; kind: "cover" | "away" }
     const cache = createNavCache();
     const tried = new Set<string>();
     let plan: RetreatPlan | undefined;
@@ -461,7 +513,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           continue;
         }
         plan = {
-          follower: createFollower(planned.points, planned.grid, { radius: session.world.pawnRadius }),
+          follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
           point: c,
           kind: c.kind,
         };
@@ -486,13 +538,13 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       if (nearest > D.attack.retreatEscapeM) return;
       const step = plan!.follower.step(pose(), otherPawns(session), ++tick);
-      session.input.sendInput(step.input);
+      sendMove(step.input);
       if (step.status !== "running") {
         if (step.status === "arrived" && plan!.kind === "cover") {
           // The cover test picked the point; verify the attacker's sight line
           // from where the bot actually stopped.
           const eye = { x: nowSelf.x, y: nowSelf.y + EYE_HEIGHT, z: nowSelf.z };
-          const broken = !hasLineOfSightDag(dag, { x: attacker.x, y: attacker.y + EYE_HEIGHT, z: attacker.z }, eye);
+          const broken = !hasLineOfSightDag(dag, { x: attacker.x, y: attacker.y + EYE_HEIGHT, z: attacker.z }, eye, shutDoorBoxes(session));
           log(`attack: retreat cover reached los=${broken ? "no" : "yes"}`);
           if (broken) return;
         } else if (step.status === "arrived") {
@@ -518,14 +570,23 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let facing = false;
   /** Chosen cover point while wounded; `broken` samples the target's LOS. */
   let coverHold: { x: number; z: number; broken: boolean | undefined } | undefined;
+  /** 390: the one planned walk in flight (cover/peek/straight/standoff/wounded). */
+  let walk: { key: string; follower: ReturnType<typeof createBotFollower> } | undefined;
+  /** 390: the standoff back-off point chosen once per standoff episode. */
+  let standoffPoint: { x: number; z: number; y?: number } | undefined;
+  /** 390: whether the peek candidate had the target's LOS when it was chosen. */
+  let peekLos = false;
   let tick = 0;
   // 312: the cover-fire cycle — HOLD behind the nearest cover, PEEK out, BURST,
   // return. The knobs are policy params (the brain JSON), no new doctrine key.
   const coverFire = (opts.policy?.params.coverFire ?? 0) > 0;
+  const coverProactive = (opts.policy?.params.coverProactive ?? 0) > 0;
   const burstMs = opts.policy?.params.burstMs ?? 700;
   const peekOutM = opts.policy?.params.peekOutM ?? D.tactics.coverM;
   const coverHoldMs = opts.policy?.params.coverHoldMs ?? 1500;
   let coverPhase: "hold" | "peek" | "burst" = "hold";
+  // 384: the cover point is the 379 per-target selection (the current target),
+  // not a stale stance point.
   let coverPoint: { x: number; y: number; z: number } | undefined;
   let coverAt = 0;
   let peekPoint: { x: number; z: number } | undefined;
@@ -537,13 +598,98 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
   let hurtAt = 0;
   let nextCoverLog = 0;
   const seen: Array<{ x: number; z: number; at: number }> = [];
-  let pursuit: { follower: ReturnType<typeof createFollower>; target: { x: number; z: number }; at: number } | undefined;
+  let pursuit: { follower: ReturnType<typeof createBotFollower>; target: { x: number; z: number }; at: number } | undefined;
   let fallbackLogged = false;
   // 307: the path/net window — 6 s, >3 m walked, <1.5 m net means a corner slide.
   // 310: the samples keep their (x, z, at) shape, and the prune horizon is LONGER
   // than the check window (7 s vs 6 s): the audit found the old prune (>6 s) removed
   // the boundary sample a tick before the check (>=6 s) could use it — 0 fires.
   const progressSamples: Array<{ x: number; z: number; at: number }> = [];
+  // T1 live drill state: the current contact role/flank/overwatch, the support
+  // suppress window, the assault bound follower, and the scoped no-mover gate.
+  let currentRole: TacticsRole | undefined;
+  let lastTacticsKey = "";
+  let lastHoldLog = 0;
+  let suppressStartedAt = 0;
+  let suppressDone = false;
+  let bound: { follower: ReturnType<typeof createBotFollower>; to: { x: number; z: number }; at: number } | undefined;
+  let lastCloseKey = "";
+  let hadTactics = false;
+  // 378: the T1 reactToContact/pickFlank cache (same inputs -> same contact).
+  let lastTacticsCache: { key: string; tactics: ReturnType<typeof reactToContact> } | undefined;
+  const rawSend = session.input.sendInput.bind(session.input);
+  /**
+   * Movement is not globally gated: the 312 cover/peek/pursuit/retreat stays
+   * ungated. The assault's forward bound branch below carries the scoped
+   * overwatchFor gate (and its own TACTICS hold log). The mate-ammo fact is not
+   * in the client world; the live pump assumes a mate is loaded (mateAmmo=assumed).
+   */
+  const sendMove = (command: Parameters<typeof session.input.sendInput>[0]): void => {
+    rawSend(command);
+  };
+  /** 390: clear the host's retained movement wish. */
+  const stopMove = (yaw?: number): void => {
+    const meNow = session.world.self();
+    sendMove({ moveX: 0, moveZ: 0, yaw: yaw ?? meNow?.yaw ?? 0 });
+  };
+  /** 390: put a cover point on the re-pick cooldown. */
+  const rejectCover = (point: { x: number; z: number }, at: number): void => {
+    activeCoverRejections(session, at).set(coverPointKey(point.x, point.z), at);
+  };
+  /**
+   * 390: one planned walk to a point through the navigator's grid/follower.
+   * The follower is reused until the point changes or it reports a terminal
+   * status; every displacement in the attack goes through this helper (or the
+   * pursuit/retreat followers) so no direct point-to-point wish is sent.
+   */
+  const followPoint = (
+    key: string,
+    point: { x: number; z: number; y?: number },
+    pose: Pose,
+  ): "running" | "arrived" | "stuck" | "no-plan" => {
+    const k = `${key}:${point.x.toFixed(2)},${point.z.toFixed(2)}`;
+    if (walk === undefined || walk.key !== k) {
+      const planned = planToPoint(session, pose, point, cache, log, D.movement.walkClearanceM);
+      if (!planned) {
+        walk = undefined;
+        return "no-plan";
+      }
+      walk = {
+        key: k,
+        follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
+      };
+    }
+    const step = walk.follower.step(pose, otherPawns(session), ++tick);
+    sendMove(step.input);
+    if (step.status !== "running") {
+      const status = step.status;
+      walk = undefined;
+      return status;
+    }
+    return "running";
+  };
+  /** The live squad: alive team players; the self carries its real ammo, mates are assumed loaded. */
+  const squadActors = (): TacticsPawn[] => {
+    const selfNow = session.world.self();
+    if (!selfNow) return [];
+    const team = session.world.teamOf?.(selfNow.id);
+    const out: TacticsPawn[] = [];
+    for (const id of session.world.playerIds()) {
+      if (id === opts.operatorId) continue;
+      if (team !== undefined && session.world.teamOf?.(id) !== team) continue;
+      const pose = id === selfNow.id ? selfNow : session.world.others().find((pawn) => pawn.id === id);
+      if (!pose || session.world.healthOf(id)?.dead === true) continue;
+      out.push({
+        id,
+        x: pose.x,
+        y: pose.y,
+        z: pose.z,
+        yaw: pose.yaw,
+        ammo: id === selfNow.id ? session.world.ammo() : 1,
+      });
+    }
+    return out;
+  };
   log("attack: acquire");
   while (clock() < deadline) {
     opts.onTick?.();
@@ -552,6 +698,9 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     if (!me) return 2;
     const target = session.world.others().find((pawn) => pawn.id === targetId);
     if (!target) {
+      if (hadTactics) log(`TACTICS clear target=${targetId} why=lost`);
+      walk = undefined;
+      stopMove();
       log("attack: lost");
       return 2;
     }
@@ -563,10 +712,15 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       ? { x: ((target.x - oldest.x) * 1000) / windowMs, z: ((target.z - oldest.z) * 1000) / windowMs }
       : { x: 0, z: 0 };
     if (session.world.healthOf(targetId)?.dead === true) {
+      if (hadTactics) log(`TACTICS clear target=${targetId} why=dead`);
+      walk = undefined;
+      stopMove();
       log("attack: dead");
       return 0;
     }
     if (session.world.health()?.dead === true) {
+      walk = undefined;
+      stopMove();
       log("attack: died");
       return 2;
     }
@@ -574,12 +728,100 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     if (health !== undefined && lastHp !== undefined && health.hp < lastHp) hurtAt = now;
     lastHp = health?.hp;
     const underFire = now - hurtAt < D.tactics.hurtWindowMs || session.world.incoming?.(now) !== undefined;
-    const eye = { x: me.x, y: me.y + session.world.pawnHeight * 0.8, z: me.z };
-    const targetPoint = { x: target.x, y: target.y + session.world.pawnHeight * 0.75, z: target.z };
+    const eye = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
+    const targetPoint = { x: target.x, y: target.y + EYE_HEIGHT, z: target.z };
     const dx = targetPoint.x - eye.x;
     const dz = targetPoint.z - eye.z;
     const range = Math.hypot(dx, dz);
-    const los = hasLineOfSightDag(dag, eye, targetPoint);
+    const dynamic = shutDoorBoxes(session);
+    const los = hasLineOfSightDag(dag, eye, targetPoint, dynamic);
+    // 376: the all-hostile LOS matrix — is any opposing pawn looking at us?
+    const exposed = exposedTo(session, me, opts.enemies, dag, dynamic);
+    // T1 live caller: the leader's flank, roles and overwatchFor coverage over the
+    // current team and target. The teammate ammo fact is not in the client world;
+    // mates are assumed loaded in the live pump (the fixture keeps the ammo-0 case).
+    const squad = squadActors();
+    const threatPawn: TacticsPawn = { id: targetId, x: target.x, y: target.y, z: target.z, yaw: target.yaw };
+    const tacticsBoxes = [...session.world.aabbs, ...dynamic] as unknown as Parameters<typeof reactToContact>[2];
+    // 377: the T1 uses the one authoritative DAG+dynamic 1.6 sight line.
+    const tacticsLos = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+      hasLineOfSightDag(dag, from, to, dynamic)
+    );
+    const tacticsKey = squad.length >= 2
+      ? JSON.stringify([squad, threatPawn, underFire, D.tactics, D.movement.walkClearanceM, doorSignature(session)])
+      : "no-squad";
+    let tacticsNow: ReturnType<typeof reactToContact>;
+    if (lastTacticsCache !== undefined && lastTacticsCache.key === tacticsKey) {
+      tacticsNow = lastTacticsCache.tactics;
+    } else {
+      tacticsNow = squad.length >= 2
+        ? reactToContact(
+          squad,
+          threatPawn,
+          tacticsBoxes,
+          D.tactics,
+          {
+            underFire,
+            pointOk: (point) => standFree(session, point.x, point.z, point.y, D.movement.walkClearanceM),
+            los: tacticsLos,
+          },
+        )
+        : undefined;
+      lastTacticsCache = { key: tacticsKey, tactics: tacticsNow };
+    }
+    currentRole = tacticsNow?.roles.get(me.id);
+    if (tacticsNow !== undefined) {
+      const role = currentRole ?? "assault";
+      const overwatch = tacticsNow.overwatchers.get(me.id);
+      const flankText = tacticsNow.flank === undefined
+        ? "-"
+        : `${tacticsNow.flank.x.toFixed(2)},${tacticsNow.flank.z.toFixed(2)}`;
+      const key = [
+        tacticsNow.leaderId,
+        role,
+        overwatch ?? "-",
+        tacticsNow.overwatchId ?? "-",
+        tacticsNow.flank === undefined ? "-" : `${tacticsNow.flank.x.toFixed(0)},${tacticsNow.flank.z.toFixed(0)}`,
+        underFire ? "1" : "0",
+      ].join(":");
+      if (key !== lastTacticsKey) {
+        lastTacticsKey = key;
+        log(`TACTICS react seat=${me.id} role=${role} leader=${tacticsNow.leaderId} threat=${targetId} flank=${flankText} overwatch=${overwatch ?? "-"} overwatchRole=${tacticsNow.overwatchId ?? "-"} underFire=${underFire ? 1 : 0} mateAmmo=assumed`);
+        log(`TACTICS overwatch mover=${me.id} by=${overwatch ?? "-"} threat=${targetId} role=${role} mateAmmo=assumed`);
+        // 380: the covering fire is sustained — the support AND the base-of-fire
+        // overwatch start it, and it stays active while the role holds instead of
+        // ending at the 4 s counter. The 375/376 cover-fire roles keep firing.
+        if ((role === "support" || role === "overwatch") && suppressStartedAt === 0) {
+          suppressStartedAt = now;
+          suppressDone = false;
+          log(`TACTICS suppress by=${me.id} target=${targetId} seconds=${D.tactics.suppressSeconds} until=${now + D.tactics.suppressSeconds * 1000}`);
+        }
+      }
+      // 380: the initial suppression interval still logs its done/fire-shift, but
+      // the covering fire is sustained — the over/support role keeps firing/covering
+      // across the target and role changes (no suppress reset while the role holds).
+      if ((role === "support" || role === "overwatch") && suppressStartedAt > 0 && !suppressDone && now - suppressStartedAt >= D.tactics.suppressSeconds * 1000) {
+        suppressDone = true;
+        log(`TACTICS suppress done by=${me.id} target=${targetId}`);
+        log(`TACTICS fire-shift by=${me.id} target=${targetId}`);
+      }
+      if (role === "assault" && range <= D.attack.fireMaxM && los) {
+        const closeKey = `${targetId}`;
+        if (lastCloseKey !== closeKey) {
+          lastCloseKey = closeKey;
+          bound = undefined;
+          log(`TACTICS close mover=${me.id} role=assault threat=${targetId} range=${range.toFixed(1)} los=1`);
+        }
+      }
+    } else {
+      lastTacticsKey = "";
+      bound = undefined;
+      lastCloseKey = "";
+      suppressStartedAt = 0;
+      suppressDone = false;
+    }
+    if (tacticsNow === undefined || currentRole !== "assault") bound = undefined;
+    hadTactics = tacticsNow !== undefined;
     // Fight or flee before trading: a nearly dead or surrounded bot breaks contact.
     const threats = threatsNear(me, D.attack.retreatThreatM);
     if (health && (health.hp < D.attack.retreatHp || threats >= D.attack.retreatThreats)) {
@@ -592,21 +834,26 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     // Wounded: reach the cover point once, then hold it without firing.
     if (health && health.hp < 50) {
       if (!coverHold) {
-        const cover = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic: shutDoorBoxes(session) });
+        const cover = pickHoldableCover(session, target, eye, targetPoint, (from, to) => hasLineOfSightDag(dag, from, to, dynamic), now);
         if (cover) coverHold = { x: cover.x, z: cover.z, broken: undefined };
       }
       const hold = coverHold;
       if (hold) {
         attackLine("cover", 0, range, los);
         if (Math.hypot(hold.x - me.x, hold.z - me.z) > D.attack.coverReachM) {
-          const yaw = Math.atan2(hold.x - me.x, hold.z - me.z);
-          const slide = slideYaw(session, me, yaw, D.attack.standoffProbeM, D.attack.slideOffsetsRad);
-          session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
+          // 390: the wounded cover walk is a planned path, not a direct wish.
+          const status = followPoint("wounded", hold, { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw });
+          if (status === "no-plan" || status === "stuck") {
+            rejectCover(hold, now);
+            log(`attack: cover re-pick reason=${status} at=${hold.x.toFixed(2)},${hold.z.toFixed(2)}`);
+            coverHold = undefined;
+          }
         } else {
           // 280: the hold is a non-moving phase; the host keeps the last input
           // frame, so a silent branch keeps the previous walk pressing.
-          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
-          const broken = !hasLineOfSightDag(dag, eye, targetPoint);
+          walk = undefined;
+          stopMove(me.yaw);
+          const broken = !hasLineOfSightDag(dag, eye, targetPoint, dynamic);
           if (broken !== hold.broken) {
             hold.broken = broken;
             log(`attack: cover hold hp=${health.hp} broken=${broken}`);
@@ -619,11 +866,213 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       coverHold = undefined;
     }
     if (session.world.ammo() <= 0) {
+      walk = undefined;
+      stopMove();
       log("attack: no_ammo");
       return 2;
     }
+    // 385: the fused cover phase is independent of the target's current range.
+    const aimYaw = Math.atan2(dx, dz);
+    const pitch = Math.atan2(targetPoint.y - eye.y, range);
+    // 312: cover fire — walk to cover, hold, peek toward the target, burst.
+    // 376: any hostile LOS (exposed) or under fire -> cover, unless the role
+    // is providing cover fire (overwatch/support); the cover-fire roles keep
+    // firing/suppressing. The unhit seats still burn when not exposed.
+    // 385: the firing bot is providing cover fire while it peeks; only the
+    // overwatch/support (the T1 base of fire) are exempt from the cover.
+    const coverFireRole = currentRole === "overwatch" || currentRole === "support";
+    if (coverFire && !coverFireRole && !exposed && !underFire && !coverProactive && coverPhase !== "burst") {
+      coverPhase = "burst";
+      burstAt = now;
+      burstShots = 0;
+    }
+    if (coverFire && !coverFireRole && (exposed || underFire || coverProactive) && coverPhase !== "burst") {
+      // Pick once per cycle; the 5 s refresh reset the hold timer before it
+      // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
+      // re-picked after a burst (coverPoint cleared below) or a lost target.
+      if (coverPoint === undefined) {
+        // 312b fix: the cover point is selected against the nearest hostile
+        // (the same rule as the inCover fact), not the current target only.
+        // Reject far/unreachable points instead of walking across the map.
+        // 379: the cover point is picked against the nearest hostile (the
+        // 374 selection); the 377 exposed truth still decides whether to
+        // take cover at all.
+        // 379: select the cover against the current target (the 374 rule,
+        // which held cover 5 times) not the nearest hostile (the 377/379
+        // 312b selection, which left the 312 in the open).
+        // 386: the bot's OWN cover (the self-centric 2-10 m selector, the same
+        // one the inCover/cover/takeCover use), not the target's cover 40-61 m away.
+        const point = pickHoldableCover(session, target, eye, targetPoint, (from, to) => hasLineOfSightDag(dag, from, to, dynamic), now);
+        if (point) {
+          coverPoint = { x: point.x, y: point.y, z: point.z };
+          coverAt = now;
+          coverPhase = "hold";
+          peekPoint = undefined;
+          peekLos = false;
+          walk = undefined;
+          // 380: persist the stance so the point survives the target/runAttack.
+          setCoverStance(session, { x: point.x, y: point.y, z: point.z, threatId: targetId, at: now });
+        }
+      }
+      if (coverPoint !== undefined) {
+        if (coverPhase === "hold") {
+          const dCover = Math.hypot(me.x - coverPoint.x, me.z - coverPoint.z);
+          // The cover point is behind a wall; 1.2 m is the closest the capsule
+          // reliably gets (0.7 m made the approach never finish).
+          if (dCover > D.tactics.coverM) {
+            // 390: the cover walk is the planned follower, not a direct wish.
+            const status = followPoint("cover", coverPoint, { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw });
+            if (status === "no-plan" || status === "stuck") {
+              rejectCover(coverPoint, now);
+              log(`attack: cover re-pick reason=${status} at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
+              coverPoint = undefined;
+              peekPoint = undefined;
+              walk = undefined;
+              coverPhase = "hold";
+            } else if (now >= nextCoverLog) {
+              nextCoverLog = now + 500;
+              log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+          // 386: search the cover edge once for the firing point. The 390 hold
+          // faces that firing line when the target itself is not visible; the
+          // old aimYaw-at-the-wall facing is gone.
+          if (peekPoint === undefined) {
+            const pdx = target.x - coverPoint.x;
+            const pdz = target.z - coverPoint.z;
+            const plen = Math.hypot(pdx, pdz) || 1;
+            const baseP = Math.atan2(pdx, pdz);
+            let found: { x: number; z: number } | undefined;
+            for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0]) {
+              for (const dist of [peekOutM, peekOutM * 1.5, 2.5, 3.5]) {
+                const c = { x: coverPoint.x + Math.sin(baseP + off) * dist, z: coverPoint.z + Math.cos(baseP + off) * dist };
+                if (hasLineOfSightDag(dag, { x: c.x, y: eye.y, z: c.z }, targetPoint, dynamic)) { found = c; break; }
+              }
+              if (found) break;
+            }
+            peekPoint = found ?? { x: coverPoint.x + (pdx / plen) * peekOutM, z: coverPoint.z + (pdz / plen) * peekOutM };
+            peekLos = found !== undefined;
+          }
+          if (now - coverAt < coverHoldMs) {
+            const peekYaw = Math.atan2(peekPoint.x - me.x, peekPoint.z - me.z);
+            stopMove(los ? aimYaw : peekYaw);
+            walk = undefined;
+            if (now >= nextCoverLog) {
+              nextCoverLog = now + 500;
+              log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0 face=${los ? "target" : "peek"}`);
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+          coverPhase = "peek";
+          log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} los=${peekLos ? 1 : 0}`);
+        }
+        if (coverPhase === "peek") {
+          const p = peekPoint ?? { x: coverPoint.x, z: coverPoint.z };
+          const dPeek = Math.hypot(me.x - p.x, me.z - p.z);
+          const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint, dynamic);
+          if (dPeek > 0.5 && !losPeek) {
+            const status = followPoint("peek", p, { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw });
+            if (status === "no-plan" || status === "stuck") {
+              rejectCover(coverPoint, now);
+              log(`attack: cover re-pick reason=peek-${status} at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
+              coverPoint = undefined;
+              peekPoint = undefined;
+              walk = undefined;
+              coverPhase = "hold";
+              coverAt = now;
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+          walk = undefined;
+          coverPhase = "burst";
+          burstAt = now;
+          burstShots = 0;
+          log(`attack: burst range=${range.toFixed(1)} los=${losPeek ? 1 : 0}`);
+        }
+      }
+    }
+    if (coverFire && coverPhase === "burst" && now - burstAt > burstMs) {
+      if (underFire || coverProactive) {
+        // Stay on the same cover point — re-picking per cycle added travel.
+        // The proactive experiment returns to HOLD too; the reaction mode
+        // only when under fire (an unhit seat keeps bursting from position).
+        coverPhase = "hold";
+        coverAt = now;
+        peekPoint = undefined;
+        log(`attack: burst done shots=${burstShots}`);
+      } else {
+        burstAt = now;
+        burstShots = 0;
+      }
+      continue;
+    }
     if (range > D.attack.fireMaxM || !los) {
       const pose: Pose = { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw };
+      if (tacticsNow !== undefined && currentRole === "assault" && tacticsNow.flank !== undefined) {
+        const tacticalOverwatch = tacticsNow.overwatchers.get(me.id);
+        const flankDistance = Math.hypot(me.x - tacticsNow.flank.x, me.z - tacticsNow.flank.z);
+        if (tacticalOverwatch === undefined) {
+          if (now - lastHoldLog > 500) {
+            lastHoldLog = now;
+            log(`TACTICS hold mover=${me.id} role=assault threat=${targetId} why=no-overwatch`);
+          }
+          walk = undefined;
+          sendMove({ moveX: 0, moveZ: 0, yaw: me.yaw });
+          await delay(1000 / INPUT_HZ);
+          continue;
+        }
+        if (flankDistance <= 1.5) bound = undefined;
+        if (flankDistance > 1.5) {
+          pursuit = undefined;
+          if (bound === undefined) {
+            const next = boundPoint(
+              { id: me.id, x: me.x, y: me.y, z: me.z, yaw: me.yaw, ammo: session.world.ammo() },
+              tacticsNow.flank,
+              threatPawn,
+              squad,
+              tacticsBoxes,
+              { flank: D.tactics.flankWeight, spread: D.tactics.spreadWeight, move: D.tactics.moveWeight, minSpacingM: D.tactics.formationSpacingM },
+              {
+                pointOk: (point) => standFree(session, point.x, point.z, point.y, D.movement.walkClearanceM),
+                los: tacticsLos,
+              },
+            );
+            if (next !== undefined) {
+              const planned = planToPoint(session, pose, next, cache, log, D.movement.walkClearanceM);
+              if (planned) {
+                bound = {
+                  follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
+                  to: { x: next.x, z: next.z },
+                  at: now,
+                };
+                log(`TACTICS bound mover=${me.id} from=${me.x.toFixed(2)},${me.z.toFixed(2)} to=${next.x.toFixed(2)},${next.z.toFixed(2)} cover=${next.covered ? 1 : 0} overwatch=${tacticalOverwatch} target=${targetId}`);
+              } else {
+                log(`TACTICS hold mover=${me.id} role=assault threat=${targetId} why=no-bound-plan`);
+              }
+            }
+          }
+          if (bound !== undefined) {
+            walk = undefined;
+            tick += 1;
+            const step = bound.follower.step(pose, otherPawns(session), tick);
+            sendMove(step.input);
+            if (step.status !== "running") {
+              log(`TACTICS bound done mover=${me.id} to=${bound.to.x.toFixed(2)},${bound.to.z.toFixed(2)}`);
+              bound = undefined;
+            }
+            if (!approached) {
+              approached = true;
+              log("attack: approach");
+            }
+            await delay(1000 / INPUT_HZ);
+            continue;
+          }
+        }
+      }
       const stale = pursuit === undefined
         || now - pursuit.at >= D.pursuit.replanMs
         || Math.hypot(pursuit.target.x - target.x, pursuit.target.z - target.z) >= D.pursuit.driftM;
@@ -633,7 +1082,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           // Stamp after planning so the 200 ms cadence starts when the plan exists.
           const plannedAt = clock();
           pursuit = {
-            follower: createFollower(planned.points, planned.grid, { radius: session.world.pawnRadius }),
+            follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
             target: { x: target.x, z: target.z },
             at: plannedAt,
           };
@@ -645,27 +1094,21 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       attackLine(pursuit ? "pursue" : "straight", pursuit ? 1 : 0, range, los);
       if (pursuit) {
+        walk = undefined;
         tick += 1;
         const step = pursuit.follower.step(pose, otherPawns(session), tick);
-        session.input.sendInput(step.input);
+        sendMove(step.input);
         if (step.status !== "running") pursuit = undefined;
       } else {
-        const yaw = Math.atan2(dx, dz);
-        // 247: no-plan straight steering must not walk perpendicular into a box.
-        const slide = slideYaw(session, me, yaw, D.attack.straightProbeM, D.attack.slideOffsetsRad);
-        if (slide !== yaw) {
-          if (lastAttackPhase !== "straight-slide") log(`attack: straight slide at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${yaw.toFixed(2)}->${slide.toFixed(2)}`);
-          session.input.sendInput({ ...moveIntent(slide, 1, 0), yaw: slide });
-        } else if (wallAhead(session, me, yaw, D.attack.straightProbeM)) {
-          // 280: cornered — every slide is blocked, so holding beats pressing
-          // the face. Re-plans continue each tick until a route appears.
+        // 390: the no-plan fallback is a planned point walk (or a hold when it
+        // cannot plan). The 247 slide/straight direct wishes are removed.
+        const status = followPoint(`straight:${targetId}`, target, pose);
+        if (status === "no-plan" || status === "stuck") {
           if (now >= nextStraightHoldLog) {
             nextStraightHoldLog = now + 500;
-            log(`attack: straight hold at=${me.x.toFixed(2)},${me.z.toFixed(2)}`);
+            log(`attack: straight hold at=${me.x.toFixed(2)},${me.z.toFixed(2)} why=${status}`);
           }
-          session.input.sendInput({ moveX: 0, moveZ: 0, yaw });
-        } else {
-          session.input.sendInput({ ...moveIntent(yaw, 1, 0), yaw });
+          stopMove(Math.atan2(dx, dz));
         }
         if (!fallbackLogged) {
           fallbackLogged = true;
@@ -690,11 +1133,11 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           path += Math.hypot(progressSamples[k]!.x - progressSamples[k - 1]!.x, progressSamples[k]!.z - progressSamples[k - 1]!.z);
         }
         log(`attack: pursue noprogress at=${last.x.toFixed(2)},${last.z.toFixed(2)} path=${path.toFixed(1)} net=${Math.hypot(last.x - first.x, last.z - first.z).toFixed(1)} win=6.0`);
+        walk = undefined;
+        stopMove();
         return 2;
       }
     } else {
-      const aimYaw = Math.atan2(dx, dz);
-      const pitch = Math.atan2(targetPoint.y - eye.y, range);
       attackLine("face", pursuit ? 1 : 0, range, los);
       // The body turns before the shot: the fire frame's yaw is authoritative, so
       // the shot leaves a sideways pawn unless the yaw settles first.
@@ -703,123 +1146,42 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           facing = true;
           log(`attack: face yaw=${aimYaw.toFixed(2)} pose=${me.yaw.toFixed(2)}`);
         }
-        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        walk = undefined;
+        sendMove({ moveX: 0, moveZ: 0, yaw: aimYaw });
         await delay(D.attack.faceSettleMs);
         continue;
       }
       if (range < D.attack.fireMinM) {
         attackLine("standoff", 1, range, los);
-        // 280: the back-off is a movement wish; a wall behind the pawn used to
-        // keep pressing. Probe it, slide along the wall, or hold when cornered.
-        const back = aimYaw + Math.PI;
-        const blocked = wallAhead(session, me, back, D.attack.standoffProbeM);
-        let side = 0;
-        if (blocked) {
-          for (const cand of D.attack.slideOffsetsRad) {
-            if (!wallAhead(session, me, back + cand, D.attack.standoffProbeM)) {
-              side = cand;
-              break;
-            }
-          }
+        // 390: back off to a planned point behind the pawn; cornered/no-plan
+        // holds instead of steering or sliding into the wall.
+        if (standoffPoint === undefined) {
+          const back = aimYaw + Math.PI;
+          const dist = Math.max(1, D.attack.fireMinM - range + 0.5);
+          standoffPoint = { x: me.x + Math.sin(back) * dist, y: me.y, z: me.z + Math.cos(back) * dist };
         }
-        if (!blocked) {
-          session.input.sendInput({ ...moveIntent(aimYaw, -1, 0), yaw: aimYaw });
-        } else if (side !== 0) {
-          session.input.sendInput({ ...moveIntent(back + side, 1, 0), yaw: aimYaw });
-        } else {
-          session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        const standPose: Pose = { x: me.x, y: me.y, z: me.z, vx: 0, vz: 0, yaw: me.yaw };
+        const status = followPoint("standoff", standoffPoint, standPose);
+        if (status === "no-plan" || status === "stuck") {
+          if (now >= nextStandoffLog) {
+            nextStandoffLog = now + STANDOFF_LOG_MS;
+            log(`attack: standoff hold at=${me.x.toFixed(2)},${me.z.toFixed(2)} why=${status}`);
+          }
+          stopMove(aimYaw);
+        } else if (status === "arrived" && range < D.attack.fireMinM) {
+          standoffPoint = undefined;
         }
         if (now >= nextStandoffLog) {
           nextStandoffLog = now + STANDOFF_LOG_MS;
           log(`attack: standoff range=${range.toFixed(1)}`);
-          if (blocked) log(`attack: standoff wall at=${me.x.toFixed(2)},${me.z.toFixed(2)} yaw=${back.toFixed(2)}${side !== 0 ? ` slide=${(back + side).toFixed(2)}` : " hold"}`);
         }
       } else {
-        // 312: cover fire — walk to cover, hold, peek toward the target, burst.
-        // Only while under fire: an unhit seat keeps firing from position.
-        if (coverFire && !underFire && coverPhase !== "burst") {
-          coverPhase = "burst";
-          burstAt = now;
-          burstShots = 0;
-        }
-        if (coverFire && underFire && coverPhase !== "burst") {
-          // Pick once per cycle; the 5 s refresh reset the hold timer before it
-          // could ever elapse (312-cover: 296 holds, 0 peeks). The cover is only
-          // re-picked after a burst (coverPoint cleared below) or a lost target.
-          if (coverPoint === undefined) {
-            const point = nearestCover(dag, session.world.sceneGraph(), me, target, { dynamic: shutDoorBoxes(session) });
-            if (point) {
-              coverPoint = { x: point.x, y: point.y, z: point.z };
-              coverAt = now;
-              coverPhase = "hold";
-              peekPoint = undefined;
-            }
-          }
-          if (coverPoint !== undefined) {
-            if (coverPhase === "hold") {
-              const dCover = Math.hypot(me.x - coverPoint.x, me.z - coverPoint.z);
-              // The cover point is behind a wall; 1.2 m is the closest the capsule
-              // reliably gets (0.7 m made the approach never finish).
-              if (dCover > D.tactics.coverM) {
-                const yawC = Math.atan2(coverPoint.x - me.x, coverPoint.z - me.z);
-                session.input.sendInput({ ...moveIntent(yawC, 1, 0), yaw: yawC });
-                if (now >= nextCoverLog) {
-                  nextCoverLog = now + 500;
-                  log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=${dCover.toFixed(1)}`);
-                }
-                await delay(1000 / INPUT_HZ);
-                continue;
-              }
-              if (now - coverAt < coverHoldMs) {
-                session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
-                if (now >= nextCoverLog) {
-                  nextCoverLog = now + 500;
-                  log(`attack: cover hold at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)} d=0.0`);
-                }
-                await delay(1000 / INPUT_HZ);
-                continue;
-              }
-              const pdx = target.x - coverPoint.x;
-              const pdz = target.z - coverPoint.z;
-              const plen = Math.hypot(pdx, pdz) || 1;
-              peekPoint = { x: coverPoint.x + (pdx / plen) * peekOutM, z: coverPoint.z + (pdz / plen) * peekOutM };
-              coverPhase = "peek";
-              log(`attack: peek at=${peekPoint.x.toFixed(2)},${peekPoint.z.toFixed(2)} from=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
-            }
-            if (coverPhase === "peek") {
-              const p = peekPoint ?? { x: coverPoint.x, z: coverPoint.z };
-              const dPeek = Math.hypot(me.x - p.x, me.z - p.z);
-              const losPeek = hasLineOfSightDag(dag, { x: me.x, y: eye.y, z: me.z }, targetPoint);
-              if (dPeek > 0.5 && !losPeek) {
-                const yawP = Math.atan2(p.x - me.x, p.z - me.z);
-                session.input.sendInput({ ...moveIntent(yawP, 1, 0), yaw: yawP });
-                await delay(1000 / INPUT_HZ);
-                continue;
-              }
-              coverPhase = "burst";
-              burstAt = now;
-              burstShots = 0;
-              log(`attack: burst range=${range.toFixed(1)} los=${losPeek ? 1 : 0}`);
-            }
-          }
-        }
-        if (coverFire && coverPhase === "burst" && now - burstAt > burstMs) {
-          if (underFire) {
-            // Stay on the same cover point — re-picking per cycle added travel.
-            coverPhase = "hold";
-            coverAt = now;
-            peekPoint = undefined;
-            log(`attack: burst done shots=${burstShots}`);
-          } else {
-            burstAt = now;
-            burstShots = 0;
-          }
-          continue;
-        }
         // 280: a fire frame carries no movement, and the host keeps applying the
         // last input, so the previous pursue/standoff wish would keep walking the
         // pawn into the wall while it fires. Zero it for the whole fire band.
-        session.input.sendInput({ moveX: 0, moveZ: 0, yaw: aimYaw });
+        standoffPoint = undefined;
+        walk = undefined;
+        stopMove(aimYaw);
         if (now >= nextFire) {
           attackLine("fire", 1, range, los);
           // 305: a foe is the legal target, not a corridor blocker. Block on the
@@ -850,6 +1212,15 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
     await delay(1000 / INPUT_HZ);
   }
   attackLine("timeout", 0, 0, false);
+  const timeoutAt = clock();
+  if (coverPoint !== undefined) {
+    rejectCover(coverPoint, timeoutAt);
+    log(`attack: cover re-pick reason=timeout at=${coverPoint.x.toFixed(2)},${coverPoint.z.toFixed(2)}`);
+  }
+  if (coverHold !== undefined) rejectCover(coverHold, timeoutAt);
+  walk = undefined;
+  standoffPoint = undefined;
+  stopMove();
   log("attack: timeout");
   return 3;
 }
@@ -914,6 +1285,10 @@ export function createStepBinding(ctx: StepBindingContext): StepBinding {
     void pose;
     let outcome: "running" | "done" | "failed" = "running";
     let stopped = false;
+    const stopMove = (): void => {
+      const me = session.world.self();
+      if (me) session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
+    };
     void runAttack(session, targetId, {
       log,
       error,
@@ -929,12 +1304,15 @@ export function createStepBinding(ctx: StepBindingContext): StepBinding {
     })
       .then((code) => {
         outcome = code === 0 ? "done" : "failed";
+        stopMove();
       })
       .catch(() => {
         outcome = "failed";
+        stopMove();
       });
     setStopAttack(() => {
       stopped = true;
+      stopMove();
     });
     return {
       id,
