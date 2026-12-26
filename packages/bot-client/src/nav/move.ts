@@ -450,6 +450,13 @@ export function collisionBoxes(session: BotSession): FollowerBox[] {
   return out;
 }
 
+/**
+ * The walk grid's start floor for a pose: the place base or the pawn's feet,
+ * whichever is higher.
+ * @why 154: a crate-top pickup must start the grid on the feet, not the place's
+ *      base (0), or the walk steps off the crate.
+ * @post The result is >= the place base and >= the pose's y.
+ */
 export function placeY(graph: SceneGraph, pose: Pose): number {
   // @why The grid must start on the pawn's feet, not the place's base: a
   //      crate-top pickup solved from the outside base (0) walks off the crate.

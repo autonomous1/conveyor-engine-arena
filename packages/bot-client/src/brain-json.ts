@@ -1200,12 +1200,22 @@ export function observeCombat(
  * carried across the runAttack targets and into the hunt/approach. */
 export type CoverStance = { x: number; y: number; z: number; threatId: number; at: number };
 const coverStanceBySession = new WeakMap<BotSession, CoverStance>();
+/** The persistent 380 cover stance for a session, if one is set. */
 export function coverStanceOf(session: BotSession): CoverStance | undefined { return coverStanceBySession.get(session); }
+/** Set the persistent 380 cover stance for a session. */
 export function setCoverStance(session: BotSession, stance: CoverStance): void { coverStanceBySession.set(session, stance); }
 
 const nearestCoverCache = new WeakMap<BotSession, { key: string; point: { x: number; y: number; z: number } | undefined }>();
 
-// 386: exported so the runAttack uses the same self-centric cover as inCover/cover/takeCover.
+/**
+ * The self-centric cover point (386): the nearest floor point within 12 m that
+ * breaks the threat's sight line and whose capsule clears the walls/doors.
+ * @why 386: exported so the runAttack reads the same self-centric cover as
+ *      inCover/cover/takeCover, rather than a second point.
+ * @post A sampled point inside the current place; undefined when none is found.
+ * @invariant The cached point is keyed by the self/threat/eye poses and the
+ *            door signature (the 388 holdable-cover check).
+ */
 export function nearestCoverPoint(
   session: BotSession,
   threat: { x: number; y: number; z: number },
