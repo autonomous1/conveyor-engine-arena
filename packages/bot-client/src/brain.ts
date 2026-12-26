@@ -840,7 +840,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       // far side is the plan's destination is legal; with none, the plan is
       // left to planPath. The rewrite only fires inside the hall, so a crossing
       // is not re-stepped from outside.
-      if (plan && opts.claim !== false) {
+      // 447: the 835 rewrite is for the outside GOAL/mission (reach/retrieve/stand:door),
+      // not the arm's outside-point standAt/east plan (standTarget.kind === "point").
+      if (plan && opts.claim !== false && (standTarget === undefined || standTarget.kind === "door")) {
         const first = plan.steps[0] ?? "";
         const selfNow = session.world.self();
         const hall = selfNow ? session.world.placeOf(selfNow)?.id : undefined;

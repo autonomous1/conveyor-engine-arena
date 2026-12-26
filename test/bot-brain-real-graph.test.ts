@@ -164,7 +164,7 @@ const HALL_POSE = { x: -28.99, y: 0, z: 27.0, yaw: 0 };
 /** The 158 run-4 pose: in the inner `-4` leaf's doorway after the unlock landed. */
 const INNER_DOORWAY = { x: -36.07, y: 0, z: 15.15 };
 
-type MovingPawn = { x: number; y: number; z: number; vx: number; vz: number; yaw: number };
+type MovingPawn = { id?: number; x: number; y: number; z: number; vx: number; vz: number; yaw: number };
 
 /**
  * One 20 Hz host step: the wish, the host's acceleration, and the axis rejection
@@ -1069,7 +1069,7 @@ function outsideDoorSession(speed = 2.5) {
   }
   const bodies = new Map(doors.map((door) => [door.id, door]));
   const claims = fakeClaims(undefined);
-  const pawn: MovingPawn = { ...HALL_POSE, vx: 0, vz: 0, yaw: 0 };
+  const pawn: MovingPawn = { ...HALL_POSE, id: 1, vx: 0, vz: 0, yaw: 0 };
   const radius = loaded.view.pawnRadius;
   const height = loaded.view.pawnHeight;
   const hits = (x: number, z: number): boolean => {
