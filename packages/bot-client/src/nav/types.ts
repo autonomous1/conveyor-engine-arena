@@ -5,6 +5,7 @@
 import type { Grid } from "../../../../src/shared/nav/grid.js";
 import type { Passage } from "../../../../src/shared/nav/follow.js";
 import type { Pose } from "../../../../src/shared/nav/follow.js";
+export type { Pose };
 import type { NavFailureReason } from "./failures.js";
 
 /** A world-space point (x, y, z). */

@@ -8,13 +8,13 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (16 files, 7506 lines)
+packages/bot-client/src/ (16 files, 7514 lines)
   brain-genome.ts 141L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1440L 36x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
   brain.ts 1099L 13x — 20 Hz executor.
   cli.ts 369L 1x — `ce-bot` — connect and idle, or run a mission.
   commands.ts 2277L 18x — The bot command layer: twenty-two typed handlers over a connected BotSession.
-  connection.ts 509L 8x — Headless arena client.
+  connection.ts 517L 8x — Headless arena client.
   input.ts 117L 4x — Player-equivalent frames.
   mailbox.ts 154L 6x — The bot file mailbox: commands in `<dir>/inbox.ndjson`, events out `<dir>/outbox.ndjson`, `status.json`, `transcript.ndjson`, `notes.md`, a…
   missions.ts 82L 2x — CLI mission text.
@@ -31,13 +31,15 @@ packages/bot-client/src/brain/ (5 files, 1944 lines)
   runtime.ts 222L 8x — Task 331 R3 — the typed step runtime.
   sense.ts 237L 12x — Task 332 R4 — the sense layer.
   steps.ts 1041L 14x — Task 332 R4 — the steps layer: the action-id -> step adapters and the attack pursuer.
-packages/bot-client/src/nav/ (7 files, 2869 lines)
+packages/bot-client/src/nav/ (9 files, 4076 lines)
+  dag-sensor.ts 693L 13x
   failures.ts 32L 3x
   follow.ts 629L 9x
+  gap.ts 513L 10x
   move.ts 882L 32x
   navigate.ts 432L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
   service.ts 718L 7x
-  types.ts 86L 7x
+  types.ts 87L 8x
   velocity.ts 90L 5x
 src/ (6 files, 441 lines)
   app.ts 254L 3x
@@ -433,7 +435,7 @@ pkgs: node:crypto, node:fs, node:path
   `@post` The projectile's trace/attempts/rows come back on the result's `artifact`; the host never writes a file.
   calls: `AbortMission`, `armCandidate`, `availableProps`, `canonicalJson`, `createNavCache`, `hasLineOfSight`, `nextReloadCandidate`, `parseCommand`, `parseMission`, `planPath`, `policyOrder`, `reloadVerdict`, `resolveBrain`, `resolveBrainFile`, `runBrain`, `runMission`, `teamAssignedCrate`, `wishTo`
 
-### packages/bot-client/src/connection.ts (509)
+### packages/bot-client/src/connection.ts (517)
 Headless arena client.
 imports: packages/bot-client/src/input.ts, packages/bot-client/src/socket.ts, packages/bot-client/src/world.ts, src/shared/arena-view.ts, src/shared/bot-protocol.ts, src/shared/wire.ts
 pkgs: conveyor-engine-client
@@ -458,16 +460,16 @@ used by: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts
 - `connectBot` async fn :141 `(o: ConnectBotOptions): Promise<BotSession>` — Open and welcome one bot session.
   `@post` The returned session owns a pawn; the caller must close it. By default a close aborts the session (`reconnect: "abort"`); `"auto"` keeps retrying.
   calls: `BotAuthRejected`, `BotRejected`, `applyArenaText`, `asSnapshot`, `closeInfo`, `createAckCoalescer`, `createBotInput`, `createBotWorld`, `frameText`, `helloFrame`, `httpOf`, `parseWelcomeExtras`, `revive`, `wsOf`
-- `helloFrame` fn (local) :419 `(view: ArenaHelloView, o: ConnectBotOptions, token: string | undefined, model: string | undefined): Record<string, unknown>` — Same fields as `connectLive` in `src/client/net.ts`, plus optional `name`.
-- `applyArenaText` fn (local) :439 `(world: BotWorld, text: string, onLog?: (line: string) => void): void`
+- `helloFrame` fn (local) :427 `(view: ArenaHelloView, o: ConnectBotOptions, token: string | undefined, model: string | undefined): Record<string, unknown>` — Same fields as `connectLive` in `src/client/net.ts`, plus optional `name`.
+- `applyArenaText` fn (local) :447 `(world: BotWorld, text: string, onLog?: (line: string) => void): void`
   calls: `parseArenaFrame`
-- `frameText` fn (local) :463 `(data: unknown): string`
-- `closeInfo` fn (local) :470 `(ev: { code?: number; reason?: unknown }): { code?: number; reason: string }`
+- `frameText` fn (local) :471 `(data: unknown): string`
+- `closeInfo` fn (local) :478 `(ev: { code?: number; reason?: unknown }): { code?: number; reason: string }`
   calls: `reasonText`
-- `reasonText` fn (local) :477 `(reason: unknown): string`
-- `httpOf` fn :486 `(url: string): URL` — HTTP URL for `/arena.json`, with the WebSocket scheme mapped to http(s).
-- `wsOf` fn :497 `(url: string): string` — WebSocket URL for hello, with http(s) mapped to ws(s).
-- `defaultOpen` fn (local) :505 `(url: string): SocketLike`
+- `reasonText` fn (local) :485 `(reason: unknown): string`
+- `httpOf` fn :494 `(url: string): URL` — HTTP URL for `/arena.json`, with the WebSocket scheme mapped to http(s).
+- `wsOf` fn :505 `(url: string): string` — WebSocket URL for hello, with http(s) mapped to ws(s).
+- `defaultOpen` fn (local) :513 `(url: string): SocketLike`
 
 ### packages/bot-client/src/input.ts (117)
 Player-equivalent frames.
@@ -624,7 +626,7 @@ used by: packages/bot-client/src/cli.ts
 ### packages/bot-client/src/world.ts (635)
 Arena world model for a connected bot.
 imports: src/shared/arena-view.ts, src/shared/bot-protocol.ts, src/shared/grenade.ts, src/shared/hitscan.ts, src/shared/look.ts, src/shared/nav/regions.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
-used by: packages/bot-client/src/connection.ts
+used by: packages/bot-client/src/connection.ts, packages/bot-client/src/nav/dag-sensor.ts
 - `PawnPose` type :23 `= { id: number; x: number; y: number; z: number; yaw: number; kind: string; radius?: number; }` — One replicated pawn: feet, yaw, id, and the kernel entity kind, plus the host pawn view's effective collision radius when the snapshot carr…
 - `DoorState` type :36 `= { id: string; open: boolean; locked: boolean }` — Open/locked bits for one door id.
 - `ElevatorCab` type :41 `= { id: string; y: number; doorsOpen: boolean; stop: number }` — Last-arrived stop, floor y, and door state for one cab.
@@ -793,6 +795,36 @@ used by: packages/bot-client/src/brain.ts
   `@see`
   calls: `runAttack`
 
+### packages/bot-client/src/nav/dag-sensor.ts (693)
+imports: packages/bot-client/src/nav/types.ts, packages/bot-client/src/world.ts, src/shared/doors.ts, src/shared/movements.ts, src/shared/spatial-dag.ts
+pkgs: three
+used by: packages/bot-client/src/nav/gap.ts
+- `DagSensorMode` type :24 `= "full" | "sliding" | "attention"`
+- `DagCacheScope` type :25 `= "per-bot" | "shared"`
+- `DagHitKind` type :26 `= "static" | "door" | "lift" | "prop" | "pawn" | "free"`
+- `DagHit` type :27 `= { angle: number; distance: number; kind: DagHitKind }`
+- `DagGap` type :28 `= { from: number; to: number; centre: number; widthM: number; minDistM: number; boundaryM: number; }`
+- `DagGlance` type :36 `= DagHit & { tick: number }`
+- `DagCacheStats` type :38 `= { scope: DagCacheScope; size: number; hits: number; misses: number; hitRate: number; invalidated: number; falseFreeBins: number; cells: number; }`
+- `DagCalls` type :49 `= { raycast: number; shapecast: number; closest: number; }`
+- `DagScan` type :55 `= { mode: DagSensorMode; fanRays: number; rays: number; rayBudget: number; hits: DagHit[]; free: DagGap[]; goalBearing: number; goalRelative: number; goalClear…`
+- `DagSensorScanOptions` type :94 `= { speedMps?: number; plannedHeading?: number; contact?: boolean; }`
+- `DagSensorOptions` type :103 `= { mode?: DagSensorMode; cacheScope?: DagCacheScope; rays?: number; fovDeg?: number; rangeM?: number; chestM?: number; lowM?: number; clearanceM?: number; loo…`
+- `GoalPoint` type :130 `= { x: number; z: number }`
+- `Surface` type (local) :132 `= { x: number; y: number; z: number; nodeId: string; tick: number }`
+- `Cache` type (local) :134 `= { surfaces: Map<string, Surface>; tick: number }`
+- `SHARED_CACHES` const (local) :137 `= new Map(…)` — Shared caches are per static DAG hash; the gym measures this variant.
+- `Box` type (local) :140 `= { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }` — A collision box in the two-dimensional fan view (a host AABB or a door leaf).
+- `DynBox` type (local) :142 `= { box: Box; kind: "door" | "lift" | "prop"; id: string }`
+- `FULL_RAYS` const (local) :145 `= 24` — The fan default: 24 rays over 200 deg, the full-fan baseline inside the research's 16-32.
+- `wrapRad` fn (local) :147 `(a: number): number`
+- `clamp` fn (local) :153 `(v: number, lo: number, hi: number): number`
+- `rayAabb` fn (local) :158 `(ox: number, oz: number, dx: number, dz: number, box: Box, pawnY: number, pawnHeight: number, maxDist: number): number | undefined` — A 2D ray against an AABB footprint, with the pawn's vertical (step) filter.
+- `rayCapsule` fn (local) :189 `(ox: number, oz: number, dx: number, dz: number, px: number, pz: number, radius: number, maxDist: number): number | undefined`
+- `boxDistance` fn (local) :206 `(px: number, pz: number, box: Box): number` — The 2D distance from a point to an AABB footprint (the prefilter).
+- `createDagRangeSensor` fn :212 `(world: BotWorld, opts: DagSensorOptions = {})`
+  calls: `boxDistance`, `clamp`, `closestPointToPoint`, `doorLeafBox`, `nodeAt`, `rayAabb`, `rayCapsule`, `raycastFirst`, `shapecast`, `wrapRad`
+
 ### packages/bot-client/src/nav/failures.ts (32)
 used by: packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/types.ts
 - `NavFailureReason` type :13 `= | "no-path" | "blocked" | "busy" | "timeout" | "door-shut" | "token-timeout"` — Task 329 R1 — the typed navigation failures.
@@ -851,6 +883,38 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/nav/move.ts, 
 - `cellBlocked` fn (local) :314 `(grid: Grid, x: number, z: number): boolean` — The shared follower's raster probe (R2d): a blocked cell or off-grid is blocked.
 - `createBotFollower` fn :327 `(pathIn: readonly BotPathPoint[], grid: Grid, opts: BotFollowerOptions = {}): BotFollower` — Build the bot-local follower for one walk.
   calls: `cellBlocked`, `computeOrca`, `createVelocityBook`, `hold`, `moveIntent`, `segmentDistance`, `shouldYield`, `vec`, `wishTo`, `xz`
+
+### packages/bot-client/src/nav/gap.ts (513)
+imports: packages/bot-client/src/nav/dag-sensor.ts, packages/bot-client/src/nav/types.ts, src/shared/movements.ts
+- `GapStatus` type :13 `= "go" | "no-gap" | "blocked" | "token-wait" | "arrived"`
+- `GapOrcaStats` type :14 `= { constraints: number; contacts: number; adjusted: boolean }`
+- `GapCommand` type :15 `= { status: GapStatus; width?: number; gap?: DagGap; speedScale: number; moveX: number; moveZ: number; yaw: number; reason: string; targetHeading?: number; ter…`
+- `GapWedge` type :38 `= { ok: boolean; reason?: string; points?: ReadonlyArray<readonly [number, number, number]>; clear?: { x: number; z: number }; target?: { x: number; z: number …` — 415: the shared 402/403 `planWedge` result the gym supplies (the gap planner does not re-derive the wedge; the gym calls the shared helper …
+- `GapEscape` type :47 `= (pose: Pose) => GapWedge | undefined`
+- `GapPlannerOptions` type :48 `= { commitTicks?: number; narrowM?: number; slowM?: number; arriveM?: number; hysteresisRad?: number; minGapM?: number; peerM?: number; timeHorizonS?: number; …`
+- `GapPeer` type :73 `= { x: number; z: number; id?: number; vx?: number; vz?: number; radius?: number }`
+- `GapGoal` type :74 `= { x: number; z: number }`
+- `GapPlanOptions` type :75 `= { tokenWait?: boolean; speedMps?: number; selfVx?: number; selfVz?: number; escapeNow?: boolean; }`
+- `Vec` type (local) :86 `= { x: number; z: number }`
+- `OrcaLine` type (local) :87 `= { point: Vec; direction: Vec }`
+- `RVO_EPSILON` const (local) :88 `= 1e-5`
+- `vec` fn (local) :89 `(x: number, z: number): Vec`
+- `absSq` fn (local) :90 `(a: Vec): number`
+- `det` fn (local) :91 `(a: Vec, b: Vec): number`
+- `normalize` fn (local) :92 `(a: Vec): Vec`
+  calls: `absSq`, `vec`
+- `linearProgram1` fn (local) :97 `(lines: readonly OrcaLine[], lineNo: number, radius: number, optVelocity: Vec, directionOpt: boolean): Vec | undefined`
+  calls: `absSq`, `det`, `vec`
+- `linearProgram2` fn (local) :130 `(lines: readonly OrcaLine[], radius: number, optVelocity: Vec, directionOpt: boolean): { velocity: Vec; lineFail: number }`
+  calls: `absSq`, `det`, `linearProgram1`, `normalize`, `vec`
+- `linearProgram3` fn (local) :149 `(lines: readonly OrcaLine[], beginLine: number, radius: number, optVelocity: Vec, directionOpt: boolean, result: Vec): { velocity: Vec; lineFail: number; used:…`
+  calls: `det`, `linearProgram2`, `normalize`, `vec`
+- `computeOrca` fn (local) :198 `(pose: Pose, selfVelocity: Vec, peers: readonly GapPeer[], preferred: Vec, radius: number, maxSpeed: number, neighborDist: number, timeHorizon: number, timeSte…` — A compact ORCA (the same half-plane LP as the 392 follower) against the peers.
+  calls: `absSq`, `det`, `linearProgram2`, `linearProgram3`, `normalize`, `vec`
+- `wrapRad` fn (local) :260 `(a: number): number`
+- `clamp` fn (local) :266 `(v: number, lo: number, hi: number): number`
+- `createGapPlanner` fn :270 `(opts: GapPlannerOptions = {})`
+  calls: `clamp`, `computeOrca`, `vec`, `wrapRad`
 
 ### packages/bot-client/src/nav/move.ts (882)
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/nav/velocity.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/path.ts, src/shared/nav/regions.ts, src/shared/nav/route.ts, src/shared/pickups.ts, src/shared/scene-graph.ts
@@ -966,16 +1030,17 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/steps.t
 - `createNavigator` fn :143 `(state: NavState): Navigator` — Build the R1c-2a Navigator for one brain run.
   calls: `cabCentre`, `capsuleOverlapsAabb`, `createLowLevelNav`, `navigateCrossPortal`, `otherPawns`, `pickupBoxSource`, `pickupTaken`, `rideExitTarget`, `stopOf`, `wishTo`
 
-### packages/bot-client/src/nav/types.ts (86)
+### packages/bot-client/src/nav/types.ts (87)
 imports: packages/bot-client/src/nav/failures.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts
-used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/runtime.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/service.ts
-- `Triple` type :11 `= [number, number, number]` — A world-space point (x, y, z).
-- `TickStatus` type :14 `= "running" | "done" | "failed" | "stuck"` — The one step-result vocabulary.
-- `Running` type :17 `= { id: string; kind: string; arg: string; moving: boolean; started: number; tick(pose: Pose, tick: number, now: number): TickStatus; onDone?: () => void; onGo…` — One active navigation step: its identity, tick and the goal/abort/failure hooks.
-- `Walk` type :35 `= { points: Triple[]; grid: Grid; doorId?: string; door?: { id: string; target: { x: number; y: number; z: number; }; }; passages?: Passage[]; thread?: DoorThr…` — A planned walk: the path points, grid, door and the optional passage/thread data.
-- `UseState` type :48 `= { started: number; sent: boolean; second: boolean; secondAt: number; }` — The use-press state machine (one press, then the optional second press).
-- `DoorThreadGeometry` type :56 `= { doorId: string; gap: number; half: number; ax: number; az: number; ux: number; uz: number; nx: number; nz: number; wallX: number; wallZ: number; side: 1 | …` — The 267 door-thread corridor geometry (the wall normal, gap and side).
-- `DoorThreadStep` type :75 `= { entered: boolean; done: boolean; failed?: string; moveX: number; moveZ: number; yaw: number; lat: number; strafe: number; scale: number; rethread: number; }` — One thread tick's input and diagnostics.
+used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/runtime.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/nav/dag-sensor.ts, packages/bot-client/src/nav/gap.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/service.ts
+- `Pose` export :8
+- `Triple` type :12 `= [number, number, number]` — A world-space point (x, y, z).
+- `TickStatus` type :15 `= "running" | "done" | "failed" | "stuck"` — The one step-result vocabulary.
+- `Running` type :18 `= { id: string; kind: string; arg: string; moving: boolean; started: number; tick(pose: Pose, tick: number, now: number): TickStatus; onDone?: () => void; onGo…` — One active navigation step: its identity, tick and the goal/abort/failure hooks.
+- `Walk` type :36 `= { points: Triple[]; grid: Grid; doorId?: string; door?: { id: string; target: { x: number; y: number; z: number; }; }; passages?: Passage[]; thread?: DoorThr…` — A planned walk: the path points, grid, door and the optional passage/thread data.
+- `UseState` type :49 `= { started: number; sent: boolean; second: boolean; secondAt: number; }` — The use-press state machine (one press, then the optional second press).
+- `DoorThreadGeometry` type :57 `= { doorId: string; gap: number; half: number; ax: number; az: number; ux: number; uz: number; nx: number; nz: number; wallX: number; wallZ: number; side: 1 | …` — The 267 door-thread corridor geometry (the wall normal, gap and side).
+- `DoorThreadStep` type :76 `= { entered: boolean; done: boolean; failed?: string; moveX: number; moveZ: number; yaw: number; lat: number; strafe: number; scale: number; rethread: number; }` — One thread tick's input and diagnostics.
 
 ### packages/bot-client/src/nav/velocity.ts (90)
 used by: packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/service.ts
@@ -2820,7 +2885,7 @@ used by: src/client/scene-map.ts, src/server/game-manifest.ts, src/shared/arena-
 ### src/shared/doors.ts (274)
 Hinged doors.
 imports: src/shared/pickups.ts
-used by: packages/bot-client/src/input.ts, src/client/boot.ts, src/client/door-sound.ts, src/client/info-probe.ts, src/client/net.ts, src/server/doors.ts, src/server/game.ts, src/shared/bot-protocol.ts, src/shared/bots/cover.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts
+used by: packages/bot-client/src/input.ts, packages/bot-client/src/nav/dag-sensor.ts, src/client/boot.ts, src/client/door-sound.ts, src/client/info-probe.ts, src/client/net.ts, src/server/doors.ts, src/server/game.ts, src/shared/bot-protocol.ts, src/shared/bots/cover.ts, src/shared/nav/follow.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts
 - `DOOR_GAP_DEPTH_M` const :24 `= 2` — Inward depth of the stamped doorway, in meters.
   `@why` The leaf does not fill this.
 - `DOOR_USE_OUTWARD_M` const :28 `= 0.75` — Meters outside the hinge plane where a pawn in front of the leaf can still use it.
@@ -3282,7 +3347,7 @@ used by: src/client/net.ts, src/server/arena-host.ts
   `@post` Other frames are ignored.
 
 ### src/shared/movements.ts (717)
-used by: packages/bot-client/src/brain/sense.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/predict.ts, src/client/arena-scene.ts, src/client/boot.ts, src/client/pawn-feet.ts, src/client/presentation.ts, src/server/arena-host.ts, src/server/doors.ts, src/server/game-manifest.ts, src/server/game.ts, src/server/grenade.ts, src/server/load-game.ts, src/server/world-loader.ts, src/shared/arena-view.ts, src/shared/hitscan.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts
+used by: packages/bot-client/src/brain/sense.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/nav/dag-sensor.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/gap.ts, packages/bot-client/src/predict.ts, src/client/arena-scene.ts, src/client/boot.ts, src/client/pawn-feet.ts, src/client/presentation.ts, src/server/arena-host.ts, src/server/doors.ts, src/server/game-manifest.ts, src/server/game.ts, src/server/grenade.ts, src/server/load-game.ts, src/server/world-loader.ts, src/shared/arena-view.ts, src/shared/hitscan.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/regions.ts
 - `MOVEMENTS` const :13 `= … as const` — Locomotion and emote names the wander loop and the character clips share.
 - `Movement` type :18 `= (typeof MOVEMENTS)[number]` — Movement type.
 - `DEFAULT_MOVEMENT_SPEED` const :23 `: Record<Movement, number>` — Used when an animation entry omits speed.
@@ -3495,7 +3560,7 @@ used by: src/client/arena-scene.ts, src/server/game-manifest.ts, src/shared/aren
 
 ### src/shared/spatial-dag.ts (240)
 pkgs: three, three-mesh-bvh
-used by: packages/bot-client/src/world.ts, src/server/bot-brain.ts, src/server/bot-sense.ts, src/server/fire.ts, src/server/game-manifest.ts, src/server/game.ts, src/server/grenade.ts, src/server/world-loader.ts, src/shared/bots/cover.ts, src/shared/grenade.ts, src/shared/hitscan.ts, src/shared/nav/path.ts
+used by: packages/bot-client/src/nav/dag-sensor.ts, packages/bot-client/src/world.ts, src/server/bot-brain.ts, src/server/bot-sense.ts, src/server/fire.ts, src/server/game-manifest.ts, src/server/game.ts, src/server/grenade.ts, src/server/world-loader.ts, src/shared/bots/cover.ts, src/shared/grenade.ts, src/shared/hitscan.ts, src/shared/nav/path.ts
 - `ElevatorLiftBounds` type :19 `= { id: string; bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }; polygon?: ReadonlyArray<readonly [number, number]>; }` — The elevator/lift bounds needed to select its dynamic overlay.
 - `elevatorDynamicBoxes` fn :38 `<T extends { id: number; minX: number; maxX: number; minZ: number; maxZ: number }>(elevators: readonly ElevatorLiftBounds[], aabbs: readonly T[], margin = 0.25…` — The elevator/lift dynamic AABBs: the host collision boxes around each elevator's bounds (the landing/door frame), selected from the static …
   `@invariant` The raw DAG stays static; the lift boxes are the host AABBs (the 1,654 collision set) and the host collision is unchanged; the 412/430 sensor composes them as dynamic. (test: elevator_dynamic_overlay_composes_the_a_hall_elevator)
@@ -4367,6 +4432,7 @@ used by: src/util/bake-map-page.ts
 `AbortMission` packages/bot-client/src/commands.ts:320 class
 `absPath` src/server/auth/token-cli.ts:35 fn
 `absSq` packages/bot-client/src/nav/follow.ts:100 fn
+`absSq` packages/bot-client/src/nav/gap.ts:90 fn
 `ACK_COALESCE_MS` packages/bot-client/src/connection.ts:45 const
 `ACT_S` src/shared/bots/actions.ts:38 const
 `Action` src/shared/bots/goap.ts:9 type
@@ -4403,7 +4469,7 @@ used by: src/util/bake-map-page.ts
 `appendPoints` src/server/game.ts:836 fn
 `apply` src/shared/bots/goap.ts:32 fn
 `apply` src/shared/building-profile.ts:332 fn
-`applyArenaText` packages/bot-client/src/connection.ts:439 fn
+`applyArenaText` packages/bot-client/src/connection.ts:447 fn
 `applyDoorLock` src/shared/scene-graph.ts:403 fn
 `applyDoorSwing` src/client/arena-scene.ts:402 fn
 `applyHostNoclip` src/shared/movements.ts:620 fn
@@ -4574,9 +4640,11 @@ used by: src/util/bake-map-page.ts
 `boundsArea` src/shared/nav/grid.ts:652 fn
 `boundsObject` src/server/game-manifest.ts:952 fn
 `boundsOverlap` src/shared/nav/grid.ts:669 fn
+`Box` packages/bot-client/src/nav/dag-sensor.ts:140 type
 `Box` src/server/wander-debug.ts:27 type
 `Box` src/shared/nav/regions.ts:118 type
 `box` src/shared/spatial-dag.ts:123 fn
+`boxDistance` packages/bot-client/src/nav/dag-sensor.ts:206 fn
 `boxFloorTop` src/shared/movements.ts:451 fn
 `BoxIndex` src/shared/nav/grid.ts:74 type
 `BRAIN_KEYS` packages/bot-client/src/team-json.ts:58 const
@@ -4619,6 +4687,7 @@ used by: src/util/bake-map-page.ts
 `cabStamp` src/shared/nav/legs.ts:359 fn
 `CabState` src/shared/scene-graph.ts:125 type
 `cabStates` packages/bot-client/src/world.ts:592 fn
+`Cache` packages/bot-client/src/nav/dag-sensor.ts:134 type
 `cache` src/shared/movements.ts:269 const
 `cached` src/server/load-game.ts:22 let
 `cachedBrain` packages/bot-client/src/brain-json.ts:1333 let
@@ -4680,6 +4749,8 @@ used by: src/util/bake-map-page.ts
 `ClaimRow` src/shared/bot-protocol.ts:125 type
 `Claims` src/server/auth/tokens.ts:42 type
 `ClaimsFrame` src/shared/bot-protocol.ts:129 type
+`clamp` packages/bot-client/src/nav/dag-sensor.ts:153 fn
+`clamp` packages/bot-client/src/nav/gap.ts:266 fn
 `clamp` src/shared/nav/regions.ts:459 fn
 `clampClearEnd` packages/bot-client/src/brain/steps.ts:240 fn
 `clampHealth` src/shared/health.ts:66 fn
@@ -4698,7 +4769,7 @@ used by: src/util/bake-map-page.ts
 `cloneDoorPiece` src/client/arena-scene.ts:501 fn
 `CLOSE` src/shared/nav/funnel.ts:19 const
 `CLOSED` src/client/solo.ts:9 const
-`closeInfo` packages/bot-client/src/connection.ts:470 fn
+`closeInfo` packages/bot-client/src/connection.ts:478 fn
 `closeInfo` src/client/net.ts:119 fn
 `closeLine` src/server/arena-host.ts:79 fn
 `closerFloorHit` src/shared/grenade.ts:403 fn
@@ -4735,6 +4806,7 @@ used by: src/util/bake-map-page.ts
 `COMPOSED` src/client/placements.ts:19 const
 `CompressorLike` src/client/audio.ts:35 type
 `computeOrca` packages/bot-client/src/nav/follow.ts:236 fn
+`computeOrca` packages/bot-client/src/nav/gap.ts:198 fn
 `configDir` src/server/auth/token-cli.ts:45 fn
 `configureClip` src/client/presentation.ts:15 fn
 `connectBot` packages/bot-client/src/connection.ts:141 async fn
@@ -4779,6 +4851,7 @@ used by: src/util/bake-map-page.ts
 `createClientDiag` src/client/diag.ts:172 fn
 `createCommandHost` packages/bot-client/src/commands.ts:484 fn
 `CreateCommandHostOptions` packages/bot-client/src/commands.ts:132 type
+`createDagRangeSensor` packages/bot-client/src/nav/dag-sensor.ts:212 fn
 `createDoorBlockers` src/server/doors.ts:68 fn
 `createDoorSounds` src/client/door-sound.ts:51 fn
 `createDoorThread` packages/bot-client/src/nav/move.ts:447 fn
@@ -4790,6 +4863,7 @@ used by: src/util/bake-map-page.ts
 `createExplosionFx` src/client/explosion.ts:394 fn
 `createFireDebugLog` src/shared/fire-debug.ts:103 fn
 `createFollower` src/shared/nav/follow.ts:201 fn
+`createGapPlanner` packages/bot-client/src/nav/gap.ts:270 fn
 `createGrenadeProps` src/client/grenade.ts:59 fn
 `createHeldInputs` src/server/game.ts:94 fn
 `createHitMarker` src/client/hit-marker.ts:40 fn
@@ -4838,6 +4912,17 @@ used by: src/util/bake-map-page.ts
 `crossingGridArea` src/shared/nav/grid.ts:105 fn
 `crossingGuard` packages/bot-client/src/brain.ts:275 fn
 `d` src/run.ts:19 const
+`DagCacheScope` packages/bot-client/src/nav/dag-sensor.ts:25 type
+`DagCacheStats` packages/bot-client/src/nav/dag-sensor.ts:38 type
+`DagCalls` packages/bot-client/src/nav/dag-sensor.ts:49 type
+`DagGap` packages/bot-client/src/nav/dag-sensor.ts:28 type
+`DagGlance` packages/bot-client/src/nav/dag-sensor.ts:36 type
+`DagHit` packages/bot-client/src/nav/dag-sensor.ts:27 type
+`DagHitKind` packages/bot-client/src/nav/dag-sensor.ts:26 type
+`DagScan` packages/bot-client/src/nav/dag-sensor.ts:55 type
+`DagSensorMode` packages/bot-client/src/nav/dag-sensor.ts:24 type
+`DagSensorOptions` packages/bot-client/src/nav/dag-sensor.ts:103 type
+`DagSensorScanOptions` packages/bot-client/src/nav/dag-sensor.ts:94 type
 `DamageCause` src/shared/health.ts:28 type
 `DamageNote` src/shared/health.ts:54 type
 `DAY_S` src/server/auth/token-cli.ts:17 const
@@ -4865,7 +4950,7 @@ used by: src/util/bake-map-page.ts
 `default` src/client/node-stub.ts:13 export
 `defaultContext` src/client/audio.ts:134 fn
 `defaultFetch` src/client/audio.ts:140 async fn
-`defaultOpen` packages/bot-client/src/connection.ts:505 fn
+`defaultOpen` packages/bot-client/src/connection.ts:513 fn
 `Deferred` src/util/bake-map.ts:396 type
 `deferred` src/util/bake-map.ts:398 fn
 `DEG` src/shared/bots/aim.ts:9 const
@@ -4876,6 +4961,7 @@ used by: src/util/bake-map-page.ts
 `despawnSeat` src/server/seats.ts:16 fn
 `DespawnTiming` src/client/character-fx.ts:60 type
 `det` packages/bot-client/src/nav/follow.ts:101 fn
+`det` packages/bot-client/src/nav/gap.ts:91 fn
 `DiagFields` src/client/diag.ts:19 type
 `DiagRecord` src/client/diag.ts:57 type
 `DiagReport` src/client/diag.ts:47 type
@@ -4949,8 +5035,8 @@ used by: src/util/bake-map-page.ts
 `doorStraight` src/shared/nav/legs.ts:173 fn
 `doorSwingRadians` src/client/arena-scene.ts:386 fn
 `doorThreadGeometry` packages/bot-client/src/nav/move.ts:402 fn
-`DoorThreadGeometry` packages/bot-client/src/nav/types.ts:56 type
-`DoorThreadStep` packages/bot-client/src/nav/types.ts:75 type
+`DoorThreadGeometry` packages/bot-client/src/nav/types.ts:57 type
+`DoorThreadStep` packages/bot-client/src/nav/types.ts:76 type
 `DoorUseResult` src/server/doors.ts:101 type
 `doorUseVolume` src/shared/doors.ts:109 fn
 `DoorUseVolume` src/shared/doors.ts:65 type
@@ -4965,6 +5051,7 @@ used by: src/util/bake-map-page.ts
 `DT_MAX` src/client/follow-camera.ts:45 const
 `dynamicBoxes` src/shared/movements.ts:267 const
 `dynamicEpoch` src/shared/movements.ts:268 let
+`DynBox` packages/bot-client/src/nav/dag-sensor.ts:142 type
 `EchoDedupe` src/client/audio.ts:527 interface
 `Effect` src/client/audio.ts:124 type
 `elementInner` src/shared/building-profile.ts:312 fn
@@ -5168,7 +5255,7 @@ used by: src/util/bake-map-page.ts
 `Found` src/shared/nav/route.ts:77 type
 `Frame` src/client/elevator-room.ts:22 type
 `frameFromGamepad` src/client/input.ts:141 fn
-`frameText` packages/bot-client/src/connection.ts:463 fn
+`frameText` packages/bot-client/src/connection.ts:471 fn
 `freeCellNear` src/shared/nav/path.ts:308 fn
 `freePort` src/util/bake-map.ts:380 fn
 `freshFireGate` src/shared/hitscan.ts:161 fn
@@ -5176,6 +5263,7 @@ used by: src/util/bake-map-page.ts
 `freshGroundSpeed` src/shared/anim-speed.ts:64 fn
 `fromAabb` src/shared/info-probe.ts:575 fn
 `fromCorners` src/shared/info-probe.ts:579 fn
+`FULL_RAYS` packages/bot-client/src/nav/dag-sensor.ts:145 const
 `funnel` src/shared/nav/funnel.ts:75 fn
 `GainLike` src/client/audio.ts:33 type
 `GAIT_HYSTERESIS` src/shared/anim-speed.ts:94 const
@@ -5191,6 +5279,15 @@ used by: src/util/bake-map-page.ts
 `gamepadPlanar` src/shared/look.ts:318 fn
 `gamepadProfileFromStored` src/shared/look.ts:272 fn
 `GamepadProfileName` src/shared/look.ts:193 type
+`GapCommand` packages/bot-client/src/nav/gap.ts:15 type
+`GapEscape` packages/bot-client/src/nav/gap.ts:47 type
+`GapGoal` packages/bot-client/src/nav/gap.ts:74 type
+`GapOrcaStats` packages/bot-client/src/nav/gap.ts:14 type
+`GapPeer` packages/bot-client/src/nav/gap.ts:73 type
+`GapPlannerOptions` packages/bot-client/src/nav/gap.ts:48 type
+`GapPlanOptions` packages/bot-client/src/nav/gap.ts:75 type
+`GapStatus` packages/bot-client/src/nav/gap.ts:13 type
+`GapWedge` packages/bot-client/src/nav/gap.ts:38 type
 `Gate` src/shared/nav/route.ts:30 type
 `gateFor` src/shared/bots/actions.ts:438 fn
 `gateKey` src/shared/bots/actions.ts:760 fn
@@ -5208,6 +5305,7 @@ used by: src/util/bake-map-page.ts
 `Goal` src/shared/bots/goap.ts:20 type
 `GoalId` src/shared/bots/arbiter.ts:41 type
 `goalPlace` src/shared/bots/actions.ts:723 fn
+`GoalPoint` packages/bot-client/src/nav/dag-sensor.ts:130 type
 `goTo` src/shared/bots/actions.ts:209 fn
 `goToDoor` src/shared/bots/actions.ts:232 fn
 `GRENADE_ARMING_S` src/shared/grenade.ts:76 const
@@ -5272,7 +5370,7 @@ used by: src/util/bake-map-page.ts
 `HeldInput` src/server/game.ts:66 type
 `HeldInputs` src/server/game.ts:80 interface
 `HelloAuth` src/server/auth/gate.ts:23 type
-`helloFrame` packages/bot-client/src/connection.ts:419 fn
+`helloFrame` packages/bot-client/src/connection.ts:427 fn
 `helloModel` src/shared/model-choice.ts:8 fn
 `HELP` packages/bot-client/src/cli.ts:16 const
 `heuristicFor` packages/bot-client/src/brain/planner.ts:62 fn
@@ -5304,7 +5402,7 @@ used by: src/util/bake-map-page.ts
 `hostSnapPath` src/server/host-path.ts:47 fn
 `HostSocketPaths` src/server/host-path.ts:68 type
 `HpClock` packages/bot-client/src/brain-json.ts:951 type
-`httpOf` packages/bot-client/src/connection.ts:486 fn
+`httpOf` packages/bot-client/src/connection.ts:494 fn
 `Hud` src/client/hud.ts:27 interface
 `HURT_MS` src/shared/bots/arbiter.ts:67 const
 `ID_RE` src/server/placements-file.ts:11 const
@@ -5449,8 +5547,11 @@ used by: src/util/bake-map-page.ts
 `LIGHT_COLOR` src/server/game-manifest.ts:1035 const
 `lightItems` src/server/game-manifest.ts:1381 fn
 `linearProgram1` packages/bot-client/src/nav/follow.ts:111 fn
+`linearProgram1` packages/bot-client/src/nav/gap.ts:97 fn
 `linearProgram2` packages/bot-client/src/nav/follow.ts:151 fn
+`linearProgram2` packages/bot-client/src/nav/gap.ts:130 fn
 `linearProgram3` packages/bot-client/src/nav/follow.ts:183 fn
+`linearProgram3` packages/bot-client/src/nav/gap.ts:149 fn
 `lineClear` src/shared/nav/grid.ts:529 fn
 `LineOfSightOpts` src/shared/hitscan.ts:277 type
 `list` src/server/auth/token-cli.ts:277 fn
@@ -5665,6 +5766,7 @@ used by: src/util/bake-map-page.ts
 `nonEmpty` packages/bot-client/src/team-json.ts:78 fn
 `noPlanReason` packages/bot-client/src/brain.ts:1059 fn
 `normalize` packages/bot-client/src/nav/follow.ts:102 fn
+`normalize` packages/bot-client/src/nav/gap.ts:92 fn
 `normalize` src/client/node-stub.ts:33 const
 `NOSE_MOUNT` src/client/grenade.ts:20 const
 `NOSE` src/client/grenade.ts:18 const
@@ -5707,6 +5809,7 @@ used by: src/util/bake-map-page.ts
 `OptionsModel` src/client/options.ts:71 type
 `Opts` src/server/auth/token-cli.ts:20 type
 `OrcaLine` packages/bot-client/src/nav/follow.ts:95 type
+`OrcaLine` packages/bot-client/src/nav/gap.ts:87 type
 `OrcaResult` packages/bot-client/src/nav/follow.ts:97 type
 `orient` src/shared/nav/regions.ts:413 fn
 `orientDoorFrame` src/client/arena-scene.ts:724 fn
@@ -5986,6 +6089,7 @@ used by: src/util/bake-map-page.ts
 `PortalTicket` packages/bot-client/src/portal-queue.ts:12 type
 `posA` src/run.ts:20 const
 `posB` src/run.ts:21 const
+`Pose` packages/bot-client/src/nav/types.ts:8 export
 `Pose` src/shared/nav/follow.ts:75 type
 `PoseSnapshot` packages/bot-client/src/world.ts:121 type
 `positive` src/server/placements-file.ts:211 fn
@@ -6063,7 +6167,9 @@ used by: src/util/bake-map-page.ts
 `RateSample` src/client/rates.ts:15 type
 `rateText` src/client/rates.ts:99 fn
 `RateWindow` src/client/rates.ts:27 interface
+`rayAabb` packages/bot-client/src/nav/dag-sensor.ts:158 fn
 `rayAabb` src/shared/hitscan.ts:623 fn
+`rayCapsule` packages/bot-client/src/nav/dag-sensor.ts:189 fn
 `rayCapsule` src/shared/hitscan.ts:654 fn
 `raycastFirst` src/shared/spatial-dag.ts:178 fn
 `rayEnter` src/shared/info-probe.ts:545 fn
@@ -6101,7 +6207,7 @@ used by: src/util/bake-map-page.ts
 `readUnderWeb` src/server/game-files-node.ts:66 fn
 `readVec3` src/shared/scene-graph.ts:689 fn
 `readXZ` src/shared/nav/grid.ts:623 fn
-`reasonText` packages/bot-client/src/connection.ts:477 fn
+`reasonText` packages/bot-client/src/connection.ts:485 fn
 `receiveRoomLights` src/client/arena-scene.ts:125 fn
 `rectAreaLightsReady` src/client/arena-scene.ts:549 let
 `refusedWelcome` src/server/arena-host.ts:932 fn
@@ -6209,9 +6315,10 @@ used by: src/util/bake-map-page.ts
 `runBrainInner` packages/bot-client/src/brain.ts:412 async fn
 `runCli` packages/bot-client/src/cli.ts:156 async fn
 `runMission` packages/bot-client/src/brain.ts:177 async fn
-`Running` packages/bot-client/src/nav/types.ts:17 type
+`Running` packages/bot-client/src/nav/types.ts:18 type
 `runtime` src/client/elevator-room.ts:183 fn
 `RVO_EPSILON` packages/bot-client/src/nav/follow.ts:92 const
+`RVO_EPSILON` packages/bot-client/src/nav/gap.ts:88 const
 `SAFE_DISTANCE_M` src/shared/bots/arbiter.ts:94 const
 `SAFE_HOLD_MS` src/shared/bots/arbiter.ts:80 const
 `SAFE_QUIET_MS` src/shared/bots/arbiter.ts:75 const
@@ -6322,6 +6429,7 @@ used by: src/util/bake-map-page.ts
 `shaftBlocks` src/shared/nav/grid.ts:123 fn
 `shaftStopArea` src/shared/nav/grid.ts:647 fn
 `shapecast` src/shared/spatial-dag.ts:195 fn
+`SHARED_CACHES` packages/bot-client/src/nav/dag-sensor.ts:137 const
 `SHARED_NETS` src/shared/nav/route.ts:134 const
 `sharedNet` src/shared/nav/route.ts:136 fn
 `shortPadId` src/client/hud.ts:6 fn
@@ -6467,6 +6575,7 @@ used by: src/util/bake-map-page.ts
 `SURFACE_BLAST_STANDOFF` src/client/explosion.ts:54 const
 `SURFACE_EXPLOSION_ASSET` src/server/game-manifest.ts:256 const
 `SURFACE_EXPLOSION_SIZE_FALLBACK` src/server/game-manifest.ts:258 const
+`Surface` packages/bot-client/src/nav/dag-sensor.ts:132 type
 `SurfaceBlastLook` src/client/explosion.ts:72 type
 `surfaceBlastPose` src/client/explosion.ts:127 fn
 `SurfaceBlastPose` src/client/explosion.ts:82 type
@@ -6532,7 +6641,7 @@ used by: src/util/bake-map-page.ts
 `TickReport` src/server/tick-metrics.ts:32 type
 `ticks` src/bench-cli.ts:4 const
 `ticks` src/run.ts:6 const
-`TickStatus` packages/bot-client/src/nav/types.ts:14 type
+`TickStatus` packages/bot-client/src/nav/types.ts:15 type
 `TIE_M` src/shared/info-probe.ts:24 const
 `TIME_HORIZON_S` packages/bot-client/src/nav/follow.ts:79 const
 `tipOf` src/client/scene-map.ts:754 fn
@@ -6560,7 +6669,7 @@ used by: src/util/bake-map-page.ts
 `TriggerLatch` src/shared/gamepad-map.ts:79 class
 `triggerValue` src/shared/gamepad-map.ts:212 fn
 `triple` packages/bot-client/src/nav/move.ts:386 fn
-`Triple` packages/bot-client/src/nav/types.ts:11 type
+`Triple` packages/bot-client/src/nav/types.ts:12 type
 `tripleList` src/server/game-manifest.ts:1367 fn
 `tryUseDoor` src/shared/doors.ts:226 fn
 `TTL_DEFAULT` src/server/claims.ts:14 const
@@ -6598,7 +6707,7 @@ used by: src/util/bake-map-page.ts
 `useArena` src/run.ts:5 const
 `UseFrame` src/shared/doors.ts:45 type
 `useFrame` src/shared/doors.ts:84 fn
-`UseState` packages/bot-client/src/nav/types.ts:48 type
+`UseState` packages/bot-client/src/nav/types.ts:49 type
 `V3` src/client/qa.ts:9 type
 `validKey` src/server/claims.ts:16 fn
 `Vec3` src/client/info-probe.ts:24 export
@@ -6610,6 +6719,8 @@ used by: src/util/bake-map-page.ts
 `Vec3Like` src/shared/nav/route.ts:35 type
 `Vec` packages/bot-client/src/nav/follow.ts:94 type
 `vec` packages/bot-client/src/nav/follow.ts:99 fn
+`Vec` packages/bot-client/src/nav/gap.ts:86 type
+`vec` packages/bot-client/src/nav/gap.ts:89 fn
 `vec` src/shared/bots/actions.ts:430 fn
 `vec` src/shared/nav/regions.ts:355 fn
 `VelocityBook` packages/bot-client/src/nav/velocity.ts:26 type
@@ -6634,7 +6745,7 @@ used by: src/util/bake-map-page.ts
 `WALK_GRID_CELL` packages/bot-client/src/nav/move.ts:43 const
 `WALK_MAX_TIME_SCALE` src/shared/anim-speed.ts:101 const
 `WALK_MPS` src/shared/bots/actions.ts:36 const
-`Walk` packages/bot-client/src/nav/types.ts:35 type
+`Walk` packages/bot-client/src/nav/types.ts:36 type
 `walk` src/shared/nav/legs.ts:188 fn
 `walkCell` packages/bot-client/src/nav/move.ts:130 fn
 `walkFloorCells` src/shared/hitscan.ts:507 fn
@@ -6695,12 +6806,14 @@ used by: src/util/bake-map-page.ts
 `WorldView` packages/bot-client/src/world.ts:75 type
 `wrap` src/shared/bots/aim.ts:108 fn
 `wrapPi` src/shared/movements.ts:110 fn
+`wrapRad` packages/bot-client/src/nav/dag-sensor.ts:147 fn
+`wrapRad` packages/bot-client/src/nav/gap.ts:260 fn
 `wrapYaw` src/shared/bots/sense.ts:209 fn
 `writeNewFile` src/server/auth/token-cli.ts:173 fn
 `writeQaSnapshot` src/server/main.ts:95 async fn
 `writeWanderStallDump` src/server/wander-debug.ts:102 fn
 `writeY` src/shared/hitscan.ts:441 fn
-`wsOf` packages/bot-client/src/connection.ts:497 fn
+`wsOf` packages/bot-client/src/connection.ts:505 fn
 `XZ_EPS` src/shared/hitscan.ts:500 const
 `xz` packages/bot-client/src/nav/follow.ts:106 fn
 `xz` src/shared/nav/follow.ts:481 fn
