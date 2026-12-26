@@ -1145,7 +1145,9 @@ test("the production outside goal crosses the shut hall door via the 419 crossPo
   const { doors, pawn, session } = outsideDoorSession();
   const logs: string[] = [];
   const code = await runMission(session as never, parseMission("reach:outside")!, {
-    timeoutMs: 20_000,
+    // 451: the fake host's slow walk (2.5 m/s) needs ~19 s just to align before
+    // the press; the 20 s mission budget aborted the cross as it started.
+    timeoutMs: 45_000,
     planMs: 2_000,
     predictOwned: false,
     log: (line) => logs.push(line),
