@@ -31,13 +31,13 @@ packages/bot-client/src/brain/ (5 files, 1944 lines)
   runtime.ts 222L 8x — Task 331 R3 — the typed step runtime.
   sense.ts 237L 12x — Task 332 R4 — the sense layer.
   steps.ts 1041L 14x — Task 332 R4 — the steps layer: the action-id -> step adapters and the attack pursuer.
-packages/bot-client/src/nav/ (9 files, 4076 lines)
+packages/bot-client/src/nav/ (9 files, 4154 lines)
   dag-sensor.ts 693L 13x
   failures.ts 32L 3x
   follow.ts 629L 9x
   gap.ts 513L 10x
   move.ts 882L 32x
-  navigate.ts 432L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
+  navigate.ts 510L 3x — Task 329 R1 — the navigation seam's cross-portal macro.
   service.ts 718L 7x
   types.ts 87L 8x
   velocity.ts 90L 5x
@@ -1013,7 +1013,7 @@ used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/sense.t
 - `createWalker` fn :690 `(state: LowLevelState)` — The four low-level walk helpers the brain's `begin*` adapters call.
   calls: `bakedRegions`, `createBotFollower`, `doorPassage`, `doorStand`, `doorThreadGeometry`, `floorBase`, `gridFor`, `legOpts`, `navView`, `nearestFreeCell`, `placeAt`, `placeY`, `planLegs`, `planPath`, `planRoute`, `portalGap`, `walkCell`
 
-### packages/bot-client/src/nav/navigate.ts (432)
+### packages/bot-client/src/nav/navigate.ts (510)
 Task 329 R1 — the navigation seam's cross-portal macro.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain/runtime.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/failures.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/nav/velocity.ts, packages/bot-client/src/portal-queue.ts, src/shared/nav/follow.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/nav/service.ts
@@ -1024,11 +1024,11 @@ used by: packages/bot-client/src/nav/service.ts
 - `pressDoor` fn :91 `(session: BotSession, doorId: string, use: UseState, pose: Pose, now: number, send: (command: FollowInput) => void, useWaitMs: number, unlock: boolean): TickSt…` — Move the door press helper behind the seam (R1).
   `@post` `done` when the leaf is open (or the lock is cleared), `failed` on the use wait; `running` otherwise.
   calls: `wishTo`
-- `navigateCrossPortal` fn :148 `(ctx: NavContext, id: string, arg: string, pose: Pose): Step | undefined` — `Navigate({ kind: "crossPortal", doorId, farPlace })`: the 327 macro, wrapped.
+- `navigateCrossPortal` fn :148 `(ctx: NavContext, id: string, arg: string, pose: Pose, operatorId?: number): Step | undefined` — `Navigate({ kind: "crossPortal", doorId, farPlace })`: the 327 macro, wrapped.
   `@invariant` The slot phase follows the live queue head: an index change updates the ticket and re-plans the slot walk from the current pose (test: r5_crossPortal_slot_follows_the_live_queue_head).
   `@post` The returned step's `tick` reports `done` only after the clear; it reports a typed `failure` (and releases the token) on a hard failure. The `onGoal` hook releases the token when the brain's goal completes at the place threshold; `onAbort` releases it when the mission ends.
   `@see`
-  calls: `createDoorThread`, `doorThreadGeometry`, `failureLine`, `makeFollow`, `otherPawns`, `placeAt`, `portalGap`, `pressDoor`, `standFree`
+  calls: `createDoorThread`, `doneClaimKey`, `doorThreadGeometry`, `failureLine`, `makeFollow`, `otherPawns`, `placeAt`, `portalGap`, `pressDoor`, `standFree`
 
 ### packages/bot-client/src/nav/service.ts (718)
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/nav/velocity.ts, src/shared/bots/goap.ts, src/shared/look.ts, src/shared/nav/follow.ts, src/shared/nav/legs.ts, src/shared/nav/route.ts, src/shared/nav/stand.ts, src/shared/pickups.ts, src/shared/scene-graph.ts
