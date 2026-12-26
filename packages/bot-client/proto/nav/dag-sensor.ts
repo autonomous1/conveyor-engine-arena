@@ -1,3 +1,7 @@
+// ARCHITECTURE: The 412 DAG range-finder sensor: a grid-free local fan over the exact static SpatialDAG mesh with sliding/attention static-surface caching and a fresh door/lift/prop/pawn overlay; it never replaces the grid or the planner.
+// Wiring: created per bot by the 412 gym/probe (`createDagRangeSensor(world)`); the scan feeds `nav/gap.ts` and the gym telemetry.
+// Order: the static DAG hash keys the shared cache; the dynamic overlay is fresh each scan; the view is the fan re-projected from the cache plus the new rays.
+// Invariants: the static DAG holds no dynamic objects (a shut door is a dynamic overlay hit); the sensor never plans or moves.
 // 412: DAG range-finder sensor (the grid-free local sensor prototype).
 //
 // Three sensor modes on the exact static DAG mesh (world.spatialDag()):
@@ -19,12 +23,17 @@ import { closestPointToPoint, nodeAt, raycastFirst, shapecast, type SpatialDAG }
 import { doorLeafBox } from "../../../../src/shared/doors.js";
 import { STEP_HEIGHT } from "../../../../src/shared/movements.js";
 import type { BotWorld } from "../world.js";
-import type { Pose } from "./types.js";
+import type { Pose } from "../../../../src/shared/nav/follow.js";
 
+/** The 412 sensor mode: full-fan, the sliding cache, or attention scheduling. */
 export type DagSensorMode = "full" | "sliding" | "attention";
+/** The static cache scope: per-bot, or shared per static DAG hash. */
 export type DagCacheScope = "per-bot" | "shared";
+/** What a fan hit is: the static DAG, a dynamic overlay, or a free bin. */
 export type DagHitKind = "static" | "door" | "lift" | "prop" | "pawn" | "free";
+/** One fan hit: the absolute angle, the distance, and the kind. */
 export type DagHit = { angle: number; distance: number; kind: DagHitKind };
+/** One free interval: the angle span, centre, width, nearest/boundary distance. */
 export type DagGap = {
   from: number;
   to: number;
@@ -33,8 +42,10 @@ export type DagGap = {
   minDistM: number;
   boundaryM: number;
 };
+/** A low-rate side/rear glance hit, stamped with the tick it was taken. */
 export type DagGlance = DagHit & { tick: number };
 
+/** The static-cache counters for one scan (scope, hits/misses, invalidations). */
 export type DagCacheStats = {
   scope: DagCacheScope;
   size: number;
@@ -46,12 +57,14 @@ export type DagCacheStats = {
   cells: number;
 };
 
+/** The DAG query counts for one scan (raycast, shapecast, closest). */
 export type DagCalls = {
   raycast: number;
   shapecast: number;
   closest: number;
 };
 
+/** One scan result: the hits, gaps, goal clearance, coverage and the telemetry/cache stats. */
 export type DagScan = {
   mode: DagSensorMode;
   fanRays: number;
@@ -91,6 +104,7 @@ export type DagScan = {
   liftState: string;
 };
 
+/** The per-scan inputs: the observed speed, the planned heading and a caller contact flag. */
 export type DagSensorScanOptions = {
   /** The bot's observed planar speed (m/s) for the preview horizon. */
   speedMps?: number;
@@ -100,6 +114,7 @@ export type DagSensorScanOptions = {
   contact?: boolean;
 };
 
+/** The sensor construction options: mode, cache scope, fan geometry, timing and the validation hook. */
 export type DagSensorOptions = {
   mode?: DagSensorMode;
   cacheScope?: DagCacheScope;
@@ -127,6 +142,7 @@ export type DagSensorOptions = {
   validateEveryTicks?: number;
 };
 
+/** A planar goal point (x, z) the sensor is asked about. */
 export type GoalPoint = { x: number; z: number };
 
 type Surface = { x: number; y: number; z: number; nodeId: string; tick: number };
@@ -209,6 +225,10 @@ function boxDistance(px: number, pz: number, box: Box): number {
   return Math.hypot(dx, dz);
 }
 
+/**
+ * Create the 412 DAG range-finder sensor for one bot world.
+ * @post The returned scan reads the current world DAG/overlay; the cache scope is fixed at creation.
+ */
 export function createDagRangeSensor(world: BotWorld, opts: DagSensorOptions = {}) {
   const mode: DagSensorMode = opts.mode ?? "full";
   const cacheScope: DagCacheScope = opts.cacheScope ?? "per-bot";
@@ -338,7 +358,11 @@ export function createDagRangeSensor(world: BotWorld, opts: DagSensorOptions = {
       const invalidated = doorChanges.length > 0 ? invalidateDoors(doorChanges) : 0;
       const liftSignature = world
         .cabs()
-        .map((cab) => `${cab.id}@${cab.y.toFixed(1)}:${cab.stop}:${cab.doorsOpen ? 1 : 0}`)
+        .map((cab) => {
+          // 449: the 412 files predate the shared CabState's stop/doorsOpen.
+          const liveCab = cab as { stop?: boolean; doorsOpen?: boolean };
+          return `${cab.id}@${cab.y.toFixed(1)}:${liveCab.stop}:${liveCab.doorsOpen ? 1 : 0}`;
+        })
         .join("|");
       const liftChanged = liftSignature !== lastLiftSignature;
       lastLiftSignature = liftSignature;

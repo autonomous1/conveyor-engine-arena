@@ -1,3 +1,7 @@
+// ARCHITECTURE: The 412 VFH+/follow-the-gap local planner: the free-interval choice toward the subgoal with goal-in-gap steering, hysteresis/commit, the 392 terminal braking, the ORCA peer adjustment and the 415/416 shared planWedge escape; it never opens a door.
+// Wiring: created by the 412 gym/probe (`createGapPlanner`); the scan comes from `nav/dag-sensor.ts`; the portal token is the caller's 405 gate.
+// Order: the scan feeds the gap choice; the ORCA adjustment follows the VFH choice; the terminal braking caps the speed; a route `start-blocked`/`escapeNow` takes the shared wedge first.
+// Invariants: the planner only reports token-wait and never presses/opens a door; no clock or randomness in the plan.
 // 412: VFH+/follow-the-gap local planner (the grid-free steering prototype).
 //
 // Picks a free interval toward the subgoal, with goal-in-gap steering, a
@@ -8,10 +12,13 @@
 // and never opens a door itself.
 import { MOVE_ACCEL, MOVE_DT, MOVE_IDLE, MOVE_SPEED } from "../../../../src/shared/movements.js";
 import type { DagGap, DagScan } from "./dag-sensor.js";
-import type { Pose } from "./types.js";
+import type { Pose } from "../../../../src/shared/nav/follow.js";
 
+/** The planner's typed status: go, no-gap, blocked, token-wait or arrived. */
 export type GapStatus = "go" | "no-gap" | "blocked" | "token-wait" | "arrived";
+/** The ORCA adjustment counters for one command (constraints, contacts, adjusted). */
 export type GapOrcaStats = { constraints: number; contacts: number; adjusted: boolean };
+/** One steering command: the status, the chosen gap, speed/move/yaw, the reason and the telemetry. */
 export type GapCommand = {
   status: GapStatus;
   gap?: DagGap;
@@ -42,7 +49,9 @@ export type GapWedge = {
   placeId?: string;
   maxM?: number;
 };
+/** The gym's shared planWedge escape for a pose (the 415 start escape). */
 export type GapEscape = (pose: Pose) => GapWedge | undefined;
+/** The planner construction options: commit/hysteresis, the gap bands, the ORCA/braking tunables, the final-approach and the escape hook. */
 export type GapPlannerOptions = {
   commitTicks?: number;
   narrowM?: number;
@@ -68,8 +77,11 @@ export type GapPlannerOptions = {
    * the actual host pose; maxM = the 402/403 movement.dewedgeM 2.0). */
   escape?: GapEscape;
 };
+/** A peer's planar pose/velocity for the ORCA adjustment. */
 export type GapPeer = { x: number; z: number; id?: number; vx?: number; vz?: number; radius?: number };
+/** A planar goal point (x, z) for one plan. */
 export type GapGoal = { x: number; z: number };
+/** The per-plan inputs: the token-wait flag, the observed speed and the 416 start-blocked escapeNow. */
 export type GapPlanOptions = {
   tokenWait?: boolean;
   speedMps?: number;
@@ -265,6 +277,10 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/**
+ * Create the 412 gap planner.
+ * @post The planner holds the commit/hysteresis state across plans; `state()` reports it.
+ */
 export function createGapPlanner(opts: GapPlannerOptions = {}) {
   const commitTicks = opts.commitTicks ?? 12;
   const narrowM = opts.narrowM ?? 1.2;
@@ -406,7 +422,7 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
       // the fan centre (the current heading) and ignored a goal behind the bot.
       let narrow = 1;
       if (!finalApproach) {
-        const scored: Array<{ gap: DagGap; target: number; targetRel: number; error: number; score: number }> = [];
+        const scored: Array<{ gap: DagGap; target: number; targetRel: number; error: number; score: number; width: number }> = [];
         for (const gap of gaps) {
           const fromRel = gap.from - pose.yaw;
           const toRel = gap.to - pose.yaw;
@@ -425,7 +441,7 @@ export function createGapPlanner(opts: GapPlannerOptions = {}) {
           const lastRel = lastTarget !== undefined ? wrapRad(lastTarget - pose.yaw) : undefined;
           const containsLast = lastRel !== undefined && lastRel >= fromRel && lastRel <= toRel;
           const score = error + (containsLast ? -hysteresisRad : 0);
-          scored.push({ gap, target, targetRel, error, score });
+          scored.push({ gap, target, targetRel, error, score, width: gap.widthM });
         }
         scored.sort((a, b) => a.score - b.score || a.error - b.error || a.gap.from - b.gap.from);
         let best = scored[0]!;

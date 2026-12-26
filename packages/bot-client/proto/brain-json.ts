@@ -1200,12 +1200,22 @@ export function observeCombat(
  * carried across the runAttack targets and into the hunt/approach. */
 export type CoverStance = { x: number; y: number; z: number; threatId: number; at: number };
 const coverStanceBySession = new WeakMap<BotSession, CoverStance>();
+/** The persistent 380 cover stance for a session, if one is set. */
 export function coverStanceOf(session: BotSession): CoverStance | undefined { return coverStanceBySession.get(session); }
+/** Set the persistent 380 cover stance for a session. */
 export function setCoverStance(session: BotSession, stance: CoverStance): void { coverStanceBySession.set(session, stance); }
 
 const nearestCoverCache = new WeakMap<BotSession, { key: string; point: { x: number; y: number; z: number } | undefined }>();
 
-// 386: exported so the runAttack uses the same self-centric cover as inCover/cover/takeCover.
+/**
+ * The self-centric cover point (386): the nearest floor point within 12 m that
+ * breaks the threat's sight line and whose capsule clears the walls/doors.
+ * @why 386: exported so the runAttack reads the same self-centric cover as
+ *      inCover/cover/takeCover, rather than a second point.
+ * @post A sampled point inside the current place; undefined when none is found.
+ * @invariant The cached point is keyed by the self/threat/eye poses and the
+ *            door signature (the 388 holdable-cover check).
+ */
 export function nearestCoverPoint(
   session: BotSession,
   threat: { x: number; y: number; z: number },
@@ -1228,7 +1238,8 @@ export function nearestCoverPoint(
       if (d >= bestD) continue;
       if (!session.world.placeOf(point)) continue;
       // 388: holdable cover — reject a point whose capsule overlaps a wall/door box.
-      const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)];
+      // 452: the world AABBs carry optional minY/maxY; the cover box test needs the full box.
+      const boxes = [...session.world.aabbs, ...shutDoorBoxes(session)] as Array<{ minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }>;
       if (boxes.some((box) => capsuleOverlapsAabb(point.x, point.y, point.z, session.world.pawnRadius, session.world.pawnHeight, box))) continue;
       if (los({ x: point.x, y: point.y + EYE_HEIGHT, z: point.z }, threatEye)) continue;
       best = point;

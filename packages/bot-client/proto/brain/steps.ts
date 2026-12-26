@@ -157,7 +157,8 @@ export function exposedTo(
   const eye = { x: me.x, y: me.y + EYE_HEIGHT, z: me.z };
   // 387: the user's rule — ANY opposing bot (the target included) with LOS
   // triggers the cover (the 376 rule restored).
-  return hostiles(session, enemies).some((pawn) => hasLineOfSightDag(dag, eye, {
+  // 461: the 460 proto copy dropped the 455 no-DAG guard; keep the canonical call, type-only.
+  return hostiles(session, enemies).some((pawn) => hasLineOfSightDag(dag!, eye, {
     x: pawn.x,
     y: pawn.y + EYE_HEIGHT,
     z: pawn.z,
