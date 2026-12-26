@@ -329,12 +329,16 @@ export function teamDoorPin(
   to: string,
   cx: number,
   cz: number,
+  isLocked?: (portal: ScenePortal) => boolean,
 ): { door: string; far: string; d: number } | undefined {
   const here = canonPlace(from);
   const target = canonPlace(to);
   let best: { door: string; far: string; d: number } | undefined;
   for (const portal of portals) {
-    if (portal.kind !== "door" || portal.locked === true) continue;
+    // 446: the graph's `locked` is the baked state; the live DoorState can be
+    // unlocked (the key/the 419 press). The 326 team pin still skips a door the
+    // live world locks; a caller with no live state keeps the graph lock.
+    if (portal.kind !== "door" || (isLocked ? isLocked(portal) : portal.locked === true)) continue;
     const a = canonPlace(portal.a);
     const b = canonPlace(portal.b);
     if (!((a === here && b === target) || (b === here && a === target))) continue;
@@ -543,7 +547,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // invocation. 324: the old pick followed the goal's *get* place, and a
     // staging `stand:point` names no place, so the nearest fallback pinned an
     // interior room door while the arm had logged the exit.
-    if (teamDoorId === undefined && opts.claim === "advisory") {
+    if (teamDoorId === undefined && opts.claim !== false) {
       const self0 = session.world.self();
       const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
       const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
@@ -556,7 +560,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         const c = stand !== undefined
           ? { x: stand.x, z: stand.z }
           : (teamCentroid(session, opts.operatorId) ?? { x: self0.x, z: self0.z });
-        const pin = teamDoorPin(graph.portals, hall, "outside", c.x, c.z);
+        const pin = teamDoorPin(graph.portals, hall, "outside", c.x, c.z, (portal) => {
+          const id = portal.door ?? portal.id;
+          const live = session.world.door(id);
+          return live ? live.locked === true : portal.locked === true;
+        });
         if (pin) {
           teamDoorId = pin.door;
           teamDoorFar = pin.far;
@@ -848,7 +856,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       // far side is the plan's destination is legal; with none, the plan is
       // left to planPath. The rewrite only fires inside the hall, so a crossing
       // is not re-stepped from outside.
-      if (plan && opts.claim === "advisory") {
+      if (plan && opts.claim !== false && (standTarget === undefined || standTarget.kind === "door")) {
         const first = plan.steps[0] ?? "";
         const selfNow = session.world.self();
         const hall = selfNow ? session.world.placeOf(selfNow)?.id : undefined;
@@ -858,7 +866,11 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
         // plan's own destination (`outside` for a staging point).
         const farWanted = first === "goTo:outside" ? "outside" : undefined;
         const pin = farWanted !== undefined && hall !== undefined && graphNow && c
-          ? teamDoorPin(graphNow.portals, hall, farWanted, c.x, c.z)
+          ? teamDoorPin(graphNow.portals, hall, farWanted, c.x, c.z, (portal) => {
+              const id = portal.door ?? portal.id;
+              const live = session.world.door(id);
+              return live ? live.locked === true : portal.locked === true;
+            })
           : undefined;
         // 327: the forced step is the CrossPortal macro — one token covers the
         // approach, press, crossing and clear; the plan's own `goTo:outside`
