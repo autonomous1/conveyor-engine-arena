@@ -1051,3 +1051,110 @@ test("a huge expand budget still returns before the mission timeout", async () =
   assert.ok(logs.includes("plan start"), logs.join("\n"));
   assert.ok(logs.some((line) => line.startsWith("plan done ")), logs.join("\n"));
 });
+
+/**
+ * 446: the production outside goal with the outer hall leaf (`-0`) SHUT. The
+ * 445's live attack-run/dag-cover had the shut hall door; the production
+ * `goTo:outside`/`retrieve@outside` failed at 0.00 s and the test-side
+ * `stand:door` found the portal but never pressed it. This fixture mirrors the
+ * 419 reference: the `use()` opens the outer leaf and the 419 `crossPortal`
+ * presses/opens/crosses it.
+ */
+function outsideDoorSession(speed = 2.5) {
+  const doors = loaded.view.doors.map((door) => ({ ...door }));
+  const outer = doors.find((door) => door.id === HALL_1_DOOR);
+  if (outer) {
+    outer.open = false;
+    outer.locked = false;
+  }
+  const bodies = new Map(doors.map((door) => [door.id, door]));
+  const claims = fakeClaims(undefined);
+  const pawn: MovingPawn = { ...HALL_POSE, vx: 0, vz: 0, yaw: 0 };
+  const radius = loaded.view.pawnRadius;
+  const height = loaded.view.pawnHeight;
+  const hits = (x: number, z: number): boolean => {
+    const shut = doors.filter((door) => !door.open).map((door) => doorLeafBox(door));
+    return [...loaded.view.aabbs, ...shut].some((box) => {
+      const lo = box.minY ?? -Infinity;
+      const hi = box.maxY ?? Infinity;
+      if (hi <= 0 || lo >= height) return false;
+      const dx = x - Math.min(box.maxX, Math.max(box.minX, x));
+      const dz = z - Math.min(box.maxZ, Math.max(box.minZ, z));
+      return dx * dx + dz * dz <= (radius + 1e-3) ** 2;
+    });
+  };
+  const session = {
+    spectate: false,
+    close() {},
+    input: {
+      sendInput: (input: { moveX: number; moveZ: number; yaw: number }) => integrate(pawn, input, hits, speed),
+      use: () => {
+        const leaf = doors.find((door) => door.id === HALL_1_DOOR);
+        if (!leaf || leaf.locked) return false;
+        leaf.open = true;
+        return true;
+      },
+      fire: () => false,
+      grenade: () => false,
+      resetSeq() {},
+      callElevator() {},
+    },
+    claims: claims.session,
+    messages: { say: () => true },
+    world: {
+      aabbs: loaded.view.aabbs,
+      pawnRadius: radius,
+      pawnHeight: height,
+      self: () => pawn,
+      teamOf: () => undefined,
+      others: () => [],
+      cabs: () => [],
+      claims: claims.world,
+      claimsSupported: () => false,
+      door: (id: string) => doors.find((door) => door.id === id),
+      doors: () => doors,
+      doorBody: (id: string) => bodies.get(id),
+      pickups: () => pickups.map((item) => item.id),
+      pickupPlacements: () => pickups,
+      keys: () => ["key"],
+      weapon: () => undefined,
+      ammo: () => 0,
+      scope: () => ["scene-graph"],
+      sceneGraph: () => graph,
+      sceneGraphHash: () => "real",
+      regions: () => loaded.regions,
+      placeOf: (pos: { x: number; y: number; z: number }) => {
+        const place = placeAt(graph!, pos.x, pos.y, pos.z);
+        return { id: place.id, kind: place.kind };
+      },
+    },
+  };
+  return { doors, pawn, session };
+}
+
+test("the production outside goal crosses the shut hall door via the 419 crossPortal", async () => {
+  const { doors, pawn, session } = outsideDoorSession();
+  const logs: string[] = [];
+  const code = await runMission(session as never, parseMission("reach:outside")!, {
+    timeoutMs: 20_000,
+    planMs: 2_000,
+    predictOwned: false,
+    log: (line) => logs.push(line),
+  });
+  assert.ok(
+    logs.some((line) => line.startsWith("TEAMSTEP crossPortal:")),
+    `the 446 crossPortal step was not inserted; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.ok(
+    logs.some((line) => line.startsWith("CROSS") && line.includes(HALL_1_DOOR)),
+    `the 419 crossPortal macro did not run; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.equal(
+    doors.find((door) => door.id === HALL_1_DOOR)?.open,
+    true,
+    `the shut hall leaf was not opened; code ${code}\n${logs.join("\n")}`,
+  );
+  const place = placeAt(graph!, pawn.x, pawn.y, pawn.z).id;
+  assert.equal(place, "outside", `the bot is not outside (${place}); code ${code}\n${logs.join("\n")}`);
+  assert.equal(code, 0, `code ${code}\n${logs.join("\n")}`);
+});
