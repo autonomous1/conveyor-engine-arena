@@ -30,6 +30,7 @@ import {
   type Pose,
 } from "../../../../src/shared/nav/follow.js";
 import { placeAt } from "../../../../src/shared/scene-graph.js";
+import { doorInReach } from "../../../../src/shared/doors.js";
 import { portalQueue, type PortalGrant } from "../portal-queue.js";
 import { collisionBoxes, createDoorThread, doorThreadGeometry, doneClaimKey, portalGap, standFree } from "./move.js";
 import type { Step } from "../brain/runtime.js";
@@ -460,7 +461,27 @@ export function navigateCrossPortal(
         // rejected a legitimate arrival: the 1-bot control stopped at exactly
         // 0.35 (pass) and the 2-bot at 0.36 (fail by 0.01 m). Do not add a
         // second distance gate here; the follower's `arrived` is the arrival.
-        if (status === "arrived") {
+        // 464: the 409 follower's arrival can stop short of the align (the align
+        // target sits up to ~0.5 m beyond the reachable/snapped cell and the
+        // 0.2 m arrival ball stops ~0.36 m out); the real gate the host's
+        // `tryUseDoor` reads is the door's use volume (`doorInReach`). If the
+        // pawn's capsule already overlaps it, press instead of waiting for
+        // `arrived` — the "move into the door's use volume and use" contract.
+        const inUse = doorInReach(body, {
+          // 465: the shared PawnBody carries the self identity/alive flags; the
+          // use-volume test reads only the capsule (x/y/z/radius/height).
+          id: selfId,
+          x: current.x,
+          y: current.y,
+          z: current.z,
+          radius: session.world.pawnRadius,
+          height: session.world.pawnHeight,
+          alive: true,
+        });
+        if (status === "arrived" || inUse) {
+          if (inUse && status !== "arrived") {
+            log(`ALIGN-USE seat=${selfId} door=${doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status}`);
+          }
           phase = "press";
           use = { started: now, sent: false, second: false, secondAt: 0 };
           return "running";
