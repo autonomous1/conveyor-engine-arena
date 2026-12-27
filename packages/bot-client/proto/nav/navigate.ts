@@ -468,11 +468,15 @@ export function navigateCrossPortal(
         // pawn's capsule already overlaps it, press instead of waiting for
         // `arrived` — the "move into the door's use volume and use" contract.
         const inUse = doorInReach(body, {
+          // 465: the shared PawnBody carries the self identity/alive flags; the
+          // use-volume test reads only the capsule (x/y/z/radius/height).
+          id: selfId,
           x: current.x,
           y: current.y,
           z: current.z,
           radius: session.world.pawnRadius,
           height: session.world.pawnHeight,
+          alive: true,
         });
         if (status === "arrived" || inUse) {
           if (inUse && status !== "arrived") {
