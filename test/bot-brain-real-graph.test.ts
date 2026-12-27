@@ -1178,3 +1178,49 @@ test("the production outside goal crosses the shut hall door via the 419 crossPo
   assert.equal(place, "outside", `the bot is not outside (${place}); code ${code}\n${logs.join("\n")}`);
   assert.equal(code, 0, `code ${code}\n${logs.join("\n")}`);
 });
+
+test("the production outside stand:point goal crosses the shut hall door via the 419 crossPortal", async () => {
+  const { doors, pawn, session } = outsideDoorSession();
+  const logs: string[] = [];
+  const code = await runMission(session as never, parseMission("stand:-14.76,0,25.31")!, {
+    timeoutMs: 45_000,
+    planMs: 2_000,
+    predictOwned: false,
+    log: (line) => logs.push(line),
+  });
+  assert.ok(
+    logs.some((line) => line.startsWith("TEAMSTEP crossPortal:")),
+    `the 466 crossPortal step was not inserted; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.ok(
+    logs.some((line) => line.startsWith("CROSS") && line.includes(HALL_1_DOOR)),
+    `the 419 crossPortal macro did not run; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.equal(
+    doors.find((door) => door.id === HALL_1_DOOR)?.open,
+    true,
+    `the shut hall leaf was not opened; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.equal(
+    placeAt(graph!, pawn.x, pawn.y, pawn.z).id,
+    "outside",
+    `the bot is not outside; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.equal(code, 0, `code ${code}\n${logs.join("\n")}`);
+});
+
+test("the inside stand:point goal does not take the team crossPortal", async () => {
+  const { session } = outsideDoorSession();
+  const logs: string[] = [];
+  const code = await runMission(session as never, parseMission("stand:-30,0,25")!, {
+    timeoutMs: 15_000,
+    planMs: 2_000,
+    predictOwned: false,
+    log: (line) => logs.push(line),
+  });
+  assert.ok(
+    !logs.some((line) => line.startsWith("TEAMSTEP")),
+    `the inside stand took a TEAMSTEP; code ${code}\n${logs.join("\n")}`,
+  );
+  assert.equal(code, 0, `code ${code}\n${logs.join("\n")}`);
+});
