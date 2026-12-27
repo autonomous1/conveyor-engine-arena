@@ -751,7 +751,7 @@ export function createNavigator(state: NavState): Navigator {
         const wedge = isWedge(walked);
         const key = `${touching ? 1 : 0}|${taken ? 1 : 0}|${step.status}|${wedge ? 1 : 0}|${boxes}`;
         if (lastPickupAt === 0 || key !== lastPickupKey || now - lastPickupAt >= 1000) {
-          log(`pickup: tick id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} ammo=${session.world.ammo()} boxes=${boxes}`);
+          log(`pickup: tick id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
           lastPickupAt = now;
           lastPickupKey = key;
         }
@@ -759,29 +759,32 @@ export function createNavigator(state: NavState): Navigator {
         // done only when the follower has settled on the safe stand. The mission
         // boundary waits for this (brain.ts).
         if (taken && step.status === "arrived" && !wedge) {
-          log(`pickup: settled id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=1 follow=${step.status} wait=${wait} wedge=0 ammo=${session.world.ammo()} boxes=${boxes}`);
+          log(`pickup: settled id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=1 follow=${step.status} wait=${wait} wedge=0 rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
           return "done";
         }
         if (step.status === "arrived" && wedge) {
           if (retried) {
-            log(`pickup: failed id=${pickupId} why=wedge-retry at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=1 ammo=${session.world.ammo()} boxes=${boxes}`);
+            log(`pickup: failed id=${pickupId} why=wedge-retry at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=1 rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
             return "failed";
           }
           retried = true;
           walked = navCtx.walkPoint(current, { x: stand.x, y: pose.y, z: stand.z }, omit);
           if (!walked) {
-            log(`pickup: failed id=${pickupId} why=rewalk-none at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=1 ammo=${session.world.ammo()} boxes=${boxes}`);
+            log(`pickup: failed id=${pickupId} why=rewalk-none at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=1 rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
             return "failed";
           }
           follow = navCtx.followFor(walked);
           waitStart = 0;
           return "running";
         }
-        if (step.status === "arrived" || touching) {
+        // 476: only the arrived wait/settle stops the input. A bare touching while
+        // the follower is still running (the item's box edge, far from the safe
+        // stand) must not halt the approach or start the 2.0 s pickupWaitMs wait.
+        if (step.status === "arrived") {
           if (waitStart === 0) waitStart = now;
           send({ moveX: 0, moveZ: 0, yaw: current.yaw });
           if (now - waitStart > D.movement.pickupWaitMs) {
-            log(`pickup: failed id=${pickupId} why=wait-timeout at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} ammo=${session.world.ammo()} boxes=${boxes}`);
+            log(`pickup: failed id=${pickupId} why=wait-timeout at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
             return "failed";
           }
           return step.status === "stuck" ? "stuck" : "running";

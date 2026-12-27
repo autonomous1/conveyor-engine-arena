@@ -93,9 +93,13 @@ export type BotFollowerOptions = {
   creepFloor?: number;
 };
 
+/** 476: the bot-local step also carries the follower's remaining path and terminal scale
+ *  (`terminalScale`: the 409/470 A brake + creep floor) for the pickup tick. */
+export type BotFollowStep = FollowStep & { rem: number; scale: number };
+
 /** The follower's one step entry point: the ORCA-advised input for the current fixed tick. */
 export type BotFollower = {
-  step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep;
+  step(pose: Pose, others: readonly FollowPawn[], nowTick: number): BotFollowStep;
 };
 
 /** Switch to the next waypoint inside this XZ distance (the R1 path contract). */
@@ -713,7 +717,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     return Math.hypot(v.x, v.z) <= MOVE_IDLE * MOVE_DT;
   }
 
-  function step(pose: Pose, others: readonly FollowPawn[], nowTick: number): FollowStep {
+  function step(pose: Pose, others: readonly FollowPawn[], nowTick: number): BotFollowStep {
     ticks += 1;
     book.observe(nowTick, { id: opts.selfId, x: pose.x, z: pose.z }, others);
     const selfV = book.selfVelocity();
@@ -727,8 +731,8 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     if (path.length === 0) {
       settleTicks = atRest ? settleTicks + 1 : 0;
       publishFollowerTrace(selfId, traceBase("-", `fit=empty settle=${atRest ? 1 : 0} settleTicks=${settleTicks}`));
-      if (settleTicks >= SETTLE_TICKS) return { input: hold(pose.yaw), status: "arrived" };
-      return { input: hold(pose.yaw), status: "running" };
+      if (settleTicks >= SETTLE_TICKS) return { input: hold(pose.yaw), status: "arrived", rem: 0, scale: 1 };
+      return { input: hold(pose.yaw), status: "running", rem: 0, scale: 1 };
     }
     const before = index;
     advance(pose);
@@ -743,9 +747,9 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
       if (settleTicks >= SETTLE_TICKS) {
         settleTicks = 0;
         logSummary(pose);
-        return { input: hold(pose.yaw), status: "arrived" };
+        return { input: hold(pose.yaw), status: "arrived", rem: remaining(pose), scale: terminalScale(pose) };
       }
-      return { input: hold(pose.yaw), status: "running" };
+      return { input: hold(pose.yaw), status: "running", rem: remaining(pose), scale: terminalScale(pose) };
     }
     settleTicks = 0;
     const scale = Math.min(terminalScale(pose), sharpTurn(pose) ? TURN_SCALE : 1);
@@ -801,10 +805,10 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     );
     if (fitted.blocked) {
       if (ticks % STUCK_TICKS === 0) logSummary(pose);
-      return { input: fitted.input, status: "stuck" };
+      return { input: fitted.input, status: "stuck", rem: remaining(pose), scale };
     }
     if (stuck || ticks % STUCK_TICKS === 0) logSummary(pose);
-    return { input: fitted.input, status: stuck ? "stuck" : "running", ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}) };
+    return { input: fitted.input, status: stuck ? "stuck" : "running", rem: remaining(pose), scale, ...(stuck && stuckReason !== undefined ? { reason: stuckReason } : {}) };
   }
 
   return { step };
