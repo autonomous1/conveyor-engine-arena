@@ -787,7 +787,7 @@ export function createNavigator(state: NavState): Navigator {
             log(`pickup: failed id=${pickupId} why=wait-timeout at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
             return "failed";
           }
-          return step.status === "stuck" ? "stuck" : "running";
+          return "running";
         }
         send(step.input);
         if (step.status === "stuck") return "stuck";
