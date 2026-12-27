@@ -5,7 +5,7 @@ import type { BotSession } from "../packages/bot-client/src/connection.ts";
 import type { SceneGraph } from "../src/shared/scene-graph.ts";
 
 type Crate = { id: string; kind?: string; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number };
-type Pawn = { id: number; x: number; y: number; z: number };
+type Pawn = { id: number; x: number; y: number; z: number; yaw: number };
 
 /** The room's place is far outside the walkable "outside" test point (0,0). */
 const ROOM = { minX: 100, maxX: 110, minZ: 100, maxZ: 110 };
@@ -72,7 +72,7 @@ type WorldOpts = {
 };
 
 function worldFor(opts: WorldOpts = {}): BotSession["world"] {
-  const self = opts.self ?? { id: 9, x: 0, y: 0, z: 0 };
+  const self = opts.self ?? { id: 9, x: 0, y: 0, z: 0, yaw: 0 };
   const crates = opts.crates ?? [];
   const doors = opts.doors ?? [];
   return {
@@ -92,6 +92,7 @@ function worldFor(opts: WorldOpts = {}): BotSession["world"] {
     keys: () => opts.keys ?? [],
     spatialDag: () => undefined,
       sceneGraph: () => opts.sceneGraph,
+      sceneGraphHash: () => "fake",
     scope: () => [],
     aabbs: [],
     pawnRadius: 0.45,
@@ -145,9 +146,9 @@ test("teamAssignedCrate_gives_each_seat_its_kth_crate", () => {
     { id: "crate-3", kind: "ammo", minX: 29.5, maxX: 30.5, minZ: -0.5, maxZ: 0.5 },
   ];
   const poses: Record<number, Pawn> = {
-    9: { id: 9, x: 0, y: 0, z: 0 },
-    10: { id: 10, x: 2, y: 0, z: 0 },
-    11: { id: 11, x: 4, y: 0, z: 0 },
+    9: { id: 9, x: 0, y: 0, z: 0, yaw: 0 },
+    10: { id: 10, x: 2, y: 0, z: 0, yaw: 0 },
+    11: { id: 11, x: 4, y: 0, z: 0, yaw: 0 },
   };
   const team = { 9: "a", 10: "a", 11: "a" };
   const avail = new Set(crates.map((crate) => crate.id));
@@ -172,5 +173,42 @@ test("rearm_runs_the_reload_cycle", { timeout: 10_000 }, async () => {
   assert.equal(result.code, 2);
   assert.equal(result.why, "no-plan:unknown");
   assert.ok(logs.some((line) => line.startsWith("RELOAD start ammo=0 crate=crate-out@outside")), logs.join("\n"));
+  assert.ok(logs.some((line) => line.startsWith("RELOAD fail") && line.includes("delta=0")), `the 475 delta is missing\n${logs.join("\n")}`);
   assert.ok(!logs.some((line) => line.includes("rearm plan")), `the old hasAmmo mission ran\n${logs.join("\n")}`);
+});
+
+test("rearm_starts_with_the_untried_team_assignment_before_the_local_pool", { timeout: 10_000 }, async () => {
+  const logs: string[] = [];
+  const host = createCommandHost({
+    session: sessionFor(worldFor({
+      self: { id: 9, x: 105, y: 0, z: 105, yaw: 0 },
+      team: { 9: "a" },
+      crates: [ROOM_CRATE, OUT_CRATE],
+      sceneGraph: lockedRoomGraph(),
+      doors: [{ id: "room-door", open: false, locked: true }],
+    })),
+    log: (line) => logs.push(line),
+  });
+  await host.dispatch({ id: "r3", name: "rearm" }, { claim: "advisory" });
+  assert.ok(logs.some((line) => line.startsWith("ASSIGN seat=9 crate=crate-out")), logs.join("\n"));
+  const first = logs.find((line) => line.startsWith("RELOAD start"));
+  assert.ok(first?.includes("crate=crate-out@outside"), `the 284 assignment did not lead the first reload\n${logs.join("\n")}`);
+});
+
+test("reload_accepts_a_host_ammo_gain_as_done", { timeout: 10_000 }, async () => {
+  const logs: string[] = [];
+  const opts: WorldOpts = { self: { id: 9, x: 0, y: 0, z: 0, yaw: 0 }, crates: [OUT_CRATE], ammo: 0 };
+  const session = sessionFor(worldFor(opts));
+  // The fake host takes the ammo during the mission; the mission itself still
+  // returns code 2 (the F1 pickup step), which the 474 accepts as the gain.
+  session.input.sendInput = () => {
+    if ((opts.ammo ?? 0) === 0) opts.ammo = 30;
+  };
+  const host = createCommandHost({ session, log: (line) => logs.push(line) });
+  const result = await host.dispatch({ id: "r4", name: "rearm" });
+  assert.ok(
+    logs.some((line) => /^RELOAD done .*ammo=30 .*code=2 .*delta=30/.test(line)),
+    `the host ammo gain was not accepted as done\n${logs.join("\n")}`,
+  );
+  assert.ok(result.ok, `the reload did not complete on the ammo gain: ${JSON.stringify(result)}`);
 });

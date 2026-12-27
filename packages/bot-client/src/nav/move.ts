@@ -910,6 +910,15 @@ export function createWalker(state: LowLevelState) {
     // 214: the main nav's `planLegs` may cross a shut-unlocked exit door and
     // return points; the point walk owns the press. Read the place route first:
     // a shut door on it means walk to its near pocket, press, then re-plan.
+    // 475: the walk plan summary (the pickup's safe-stand leg, the door/slot legs,
+    // the outside routes). The follower's rem/scale is the existing FOLLOWER trace.
+    const logWalkPlan = (kind: string, points: readonly Triple[], doorId?: string, wedge = false, reason?: string): void => {
+      let len = 0;
+      for (let i = 1; i < points.length; i += 1) {
+        len += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![2] - points[i - 1]![2]);
+      }
+      log(`WALKPLAN kind=${kind} from=${pose.x.toFixed(2)},${pose.z.toFixed(2)} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${points.length} len=${len.toFixed(2)} wedge=${wedge ? 1 : 0} door=${doorId ?? "-"}${reason ? ` reason=${reason}` : ""}`);
+    };
     const herePlace = placeAt(graph, pose.x, pose.y, pose.z).id;
     const goalPlace = placeAt(graph, goal.x, goal.y, goal.z).id;
     if (goalPlace !== herePlace) {
@@ -930,6 +939,7 @@ export function createWalker(state: LowLevelState) {
           const doorId = shut.portal.door ?? shut.portal.id;
           log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=route ms=${clock() - started}`);
           const points = toDoor.points.map(triple);
+          logWalkPlan("dooropen", points, doorId);
           return {
             points,
             grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM),
@@ -967,6 +977,7 @@ export function createWalker(state: LowLevelState) {
             const doorId = step.portal.door ?? step.portal.id;
             log(`DOOROPEN id=${doorId} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} reason=no-portal ms=${clock() - started}`);
             const points = toDoor.points.map(triple);
+            logWalkPlan("dooropen", points, doorId);
             return {
               points,
               grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM),
@@ -990,6 +1001,7 @@ export function createWalker(state: LowLevelState) {
         logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
         if (wedge.ok && ext) {
           const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];
+          logWalkPlan("wedge", points, undefined, true);
           const walked: WedgeWalk = {
             points,
             grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, 0),
@@ -999,10 +1011,12 @@ export function createWalker(state: LowLevelState) {
           return walked;
         }
       }
+      logWalkPlan("none", [], undefined, false, plan.reason);
       log(`no plan: ${plan.reason}`);
       return undefined;
     }
     const points = plan.points.map(triple);
+    logWalkPlan("plan", points);
     return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
   };
 

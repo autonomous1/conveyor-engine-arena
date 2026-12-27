@@ -16,6 +16,11 @@ import {
   TIME_HORIZON_S,
 } from "../packages/bot-client/src/nav/follow.ts";
 import { createVelocityBook, TELEPORT_M } from "../packages/bot-client/src/nav/velocity.ts";
+import { loadArena } from "../src/server/world-loader.ts";
+import { createNavCache } from "../src/shared/nav/legs.ts";
+import { placeAt } from "../src/shared/scene-graph.ts";
+import { createNavigator, type NavState } from "../packages/bot-client/src/nav/service.ts";
+import type { BotSession } from "../packages/bot-client/src/connection.ts";
 import type { Grid } from "../src/shared/nav/grid.ts";
 
 function flatGrid(): Grid {
@@ -150,6 +155,8 @@ test("the 470 A creep floor moves the 0.30 m at-rest wedge", () => {
     Math.hypot(moved.input.moveX, moved.input.moveZ) > 0,
     "the creep floor must move the 0.30 m at-rest wedge",
   );
+  assert.ok(Math.abs(moved.rem - 0.30) < 0.01, `the 476 rem is ${moved.rem}`);
+  assert.ok(Math.abs(moved.scale - 0.08) < 0.01, `the 476 scale is ${moved.scale}`);
   assert.match(followerTrace(10), /rem=0\.30 scale=0\.08/, followerTrace(10));
   const defaultFloor = createBotFollower(path, flatGrid(), base);
   const defaultStep = defaultFloor.step(start, [], 1);
@@ -177,8 +184,10 @@ test("the 409 approach at 1.14 m keeps scale 0.88 above the creep floor", () => 
   );
   follower.step(start, [], 1);
   const moving = { ...start, x: start.x + 0.05 * dir.x, z: start.z + 0.05 * dir.z };
-  follower.step(moving, [], 2);
+  const step = follower.step(moving, [], 2);
   assert.match(followerTrace(11), /rem=1\.14 scale=0\.88/, followerTrace(11));
+  assert.ok(Math.abs(step.rem - 1.14) < 0.01, `the 476 rem is ${step.rem}`);
+  assert.ok(Math.abs(step.scale - 0.88) < 0.01, `the 476 scale is ${step.scale}`);
 });
 
 test("the creep floor does not apply inside the ARRIVE_XZ arrival", () => {
@@ -196,4 +205,99 @@ test("the creep floor does not apply inside the ARRIVE_XZ arrival", () => {
   const step = follower.step(start, [], 1);
   assert.equal(step.input.moveX, 0, "the creep floor must not move the pawn inside ARRIVE_XZ");
   assert.equal(step.input.moveZ, 0, "the creep floor must not move the pawn inside ARRIVE_XZ");
+});
+
+const arena = loadArena();
+const arenaGraph = arena.sceneGraph!;
+
+/** A real-arena navigator around a static pawn (the pickup step's 475/476 fixtures). */
+function pickupContext(
+  pose: { x: number; y: number; z: number; vx: number; vz: number; yaw: number },
+  pickupIds?: string[],
+) {
+  const logs: string[] = [];
+  const sends: Array<{ moveX: number; moveZ: number; yaw: number }> = [];
+  const world = {
+    aabbs: arena.view.aabbs,
+    pawnRadius: arena.view.pawnRadius,
+    pawnHeight: arena.view.pawnHeight,
+    self: () => ({ id: 1, ...pose }),
+    others: () => [],
+    cabs: () => [],
+    door: (id: string) => arena.view.doors.find((door) => door.id === id),
+    doors: () => arena.view.doors,
+    doorBody: (id: string) => arena.view.doors.find((door) => door.id === id),
+    pickups: () => pickupIds ?? arena.view.pickups.map((item) => item.id),
+    pickupPlacements: () => arena.view.pickups,
+    keys: () => [],
+    weapon: () => "",
+    ammo: () => 0,
+    scope: () => ["scene-graph"],
+    spatialDag: () => undefined,
+    sceneGraph: () => arenaGraph,
+    sceneGraphHash: () => "real",
+    regions: () => arena.regions,
+    placeOf: (pos: { x: number; y: number; z: number }) => {
+      const place = placeAt(arenaGraph, pos.x, pos.y, pos.z);
+      return { id: place.id, kind: place.kind };
+    },
+    health: () => ({ hp: 100, dead: false }),
+    healthOf: () => ({ hp: 100, dead: false }),
+    playerIds: () => new Set([1]),
+    teamOf: () => undefined,
+    claims: () => new Map(),
+    claimsSupported: () => false,
+  };
+  const session = {
+    spectate: false,
+    close() {},
+    input: { sendInput() {}, use: () => false, fire: () => false, grenade: () => false, resetSeq() {}, callElevator() {} },
+    claims: { acquire() {}, release() {} },
+    messages: { say: () => true },
+    world,
+  } as unknown as BotSession;
+  const state: NavState = {
+    session,
+    doctrine: DEFAULT_DOCTRINE,
+    clock: () => 0,
+    log: (line: string) => logs.push(line),
+    send: (input) => sends.push(input),
+    here: () => placeAt(arenaGraph, pose.x, pose.y, pose.z).id,
+    gate: () => "open",
+    cache: createNavCache(),
+    stand: undefined,
+  };
+  return { logs, sends, state };
+}
+
+test("the 476 pickup keeps the follower input while touching (the 475 diagnostics)", () => {
+  // The 475 seat-4 tall-weapon pose: touching the item's box edge, 1.96 m from
+  // the safe stand. A bare touching must not stop the follower or start the wait.
+  const pose = { x: -25.61, y: 0, z: 28.0, vx: 0, vz: 0, yaw: 0 };
+  const { logs, sends, state } = pickupContext(pose);
+  const step = createNavigator(state).navigate({ kind: "pickup", pickupId: "alien-weapon-1-2", movement: "pickup" }, pose);
+  assert.ok(step, "the pickup step was not created");
+  assert.equal(step.tick(pose, 0, 1000), "running");
+  assert.equal(step.tick(pose, 1, 3100), "running", "a bare touching must not stop/start the wait-timeout");
+  assert.ok(
+    Math.hypot(sends.at(-1)!.moveX, sends.at(-1)!.moveZ) > 0,
+    "the follower input must continue while touching",
+  );
+  const text = logs.join("\n");
+  assert.match(text, /pickup: safe stand .*cands=\d+/, text);
+  assert.match(text, /pickup: plan .*points=\d+/, text);
+  assert.match(text, /WALKPLAN kind=/, text);
+  assert.match(text, /pickup: tick .*rem=\d+\.\d+ scale=\d+\.\d+/, text);
+});
+
+test("the 476 pickup settles only when the follower is arrived", () => {
+  const pose = { x: -25.78, y: 0, z: 26.04, vx: 0, vz: 0, yaw: 0 };
+  const taken = arena.view.pickups.map((item) => item.id).filter((id) => id !== "alien-weapon-1-2");
+  const { logs, state } = pickupContext(pose, taken);
+  const step = createNavigator(state).navigate({ kind: "pickup", pickupId: "alien-weapon-1-2", movement: "pickup" }, pose);
+  assert.ok(step, "the pickup step was not created");
+  let status = "running";
+  for (let tick = 0; tick < 8; tick += 1) status = step.tick(pose, tick, 1000 + tick * 50);
+  assert.equal(status, "done", `the arrived pickup did not settle\n${logs.join("\n")}`);
+  assert.match(logs.join("\n"), /pickup: settled .*rem=\d+\.\d+ scale=\d+\.\d+/);
 });

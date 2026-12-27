@@ -124,7 +124,7 @@ function pickupSafeStand(
   pose: Pose,
   omit: ReadonlySet<string>,
   clearance: number,
-): { x: number; z: number; touch: number } | undefined {
+): { x: number; z: number; touch: number; cands: number; nearSource?: string; nearId?: number; nearDist?: number } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;
   const view = navView(session, omit);
@@ -144,17 +144,38 @@ function pickupSafeStand(
     }));
   const step = 0.05;
   let best: { x: number; z: number; touch: number } | undefined;
+  let cands = 0;
   for (let x = item.minX - radius; x <= item.maxX + radius + 1e-9; x += step) {
     for (let z = item.minZ - radius; z <= item.maxZ + radius + 1e-9; z += step) {
       if (!capsuleOverlapsAabb(x, pose.y, z, radius, height, item)) continue;
       if (blocked(x, z)) continue;
+      cands += 1;
       const dx = Math.max(item.minX - x, 0, x - item.maxX);
       const dz = Math.max(item.minZ - z, 0, z - item.maxZ);
       const touch = radius - Math.hypot(dx, dz);
       if (best === undefined || touch > best.touch + 1e-9) best = { x, z, touch };
     }
   }
-  return best;
+  if (!best) return undefined;
+  // 475: the nearest wall/prop box to the chosen stand (the planner clears the
+  // stand at pawnRadius+clearance; the collider/COLLIDE join needs the box id).
+  let nearSource: string | undefined;
+  let nearId: number | undefined;
+  let nearDist: number | undefined;
+  for (const box of view.aabbs) {
+    const source = box.source ?? "";
+    if (source.endsWith("-box") || source === "aabb") continue;
+    if (omit.has(source)) continue;
+    const dx = Math.max(box.minX - best.x, 0, best.x - box.maxX);
+    const dz = Math.max(box.minZ - best.z, 0, best.z - box.maxZ);
+    const d = Math.hypot(dx, dz);
+    if (nearDist === undefined || d < nearDist) {
+      nearDist = d;
+      nearSource = source;
+      nearId = box.id;
+    }
+  }
+  return { ...best, cands, nearSource, nearId, nearDist };
 }
 
 /**
@@ -672,9 +693,17 @@ export function createNavigator(state: NavState): Navigator {
       log(`pickup: no safe stand for ${pickupId} at=${item.minX.toFixed(2)}..${item.maxX.toFixed(2)},${item.minZ.toFixed(2)}..${item.maxZ.toFixed(2)}`);
       return undefined;
     }
-    log(`pickup: safe stand id=${pickupId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} touch=${stand.touch.toFixed(2)}`);
+    log(`pickup: safe stand id=${pickupId} at=${stand.x.toFixed(2)},${stand.z.toFixed(2)} touch=${stand.touch.toFixed(2)} clearance=${(session.world.pawnRadius + D.movement.walkClearanceM).toFixed(2)} radius=${session.world.pawnRadius.toFixed(2)} near=${stand.nearSource ?? "-"}#${stand.nearId ?? "-"}@${stand.nearDist !== undefined ? stand.nearDist.toFixed(2) : "-"} cands=${stand.cands} omit=${[...omit].join(",")} item=${item.minX.toFixed(2)}..${item.maxX.toFixed(2)},${item.minZ.toFixed(2)}..${item.maxZ.toFixed(2)}`);
     let walked = navCtx.walkPoint(pose, { x: stand.x, y: pose.y, z: stand.z }, omit);
-    if (!walked) return undefined;
+    if (!walked) {
+      log(`pickup: plan none id=${pickupId} target=${stand.x.toFixed(2)},${stand.z.toFixed(2)}`);
+      return undefined;
+    }
+    let walkLen = 0;
+    for (let i = 1; i < walked.points.length; i += 1) {
+      walkLen += Math.hypot(walked.points[i]![0] - walked.points[i - 1]![0], walked.points[i]![2] - walked.points[i - 1]![2]);
+    }
+    log(`pickup: plan id=${pickupId} points=${walked.points.length} len=${walkLen.toFixed(2)} wedge=${isWedge(walked) ? 1 : 0} door=${walked.door?.id ?? "-"} target=${stand.x.toFixed(2)},${stand.z.toFixed(2)} start=${pose.x.toFixed(2)},${pose.z.toFixed(2)} ammo=${session.world.ammo()}`);
     const last = walked.points[walked.points.length - 1];
     // @why A plan ending below the item's box (or with the feet above its top)
     //      can never take it; fail now instead of pressing under it for 30 s.
@@ -686,6 +715,20 @@ export function createNavigator(state: NavState): Navigator {
     let follow = navCtx.followFor(walked);
     let waitStart = 0;
     let retried = false;
+    let lastPickupAt = 0;
+    let lastPickupKey = "";
+    const pickupBoxes = (self: Pose): string => {
+      const out: string[] = [];
+      for (const box of session.world.aabbs) {
+        const source = box.source ?? "";
+        if (source.endsWith("-box") || source === "aabb") continue;
+        if (!capsuleOverlapsAabb(self.x, self.y, self.z, session.world.pawnRadius, session.world.pawnHeight, {
+          minX: box.minX, maxX: box.maxX, minY: box.minY ?? 0, maxY: box.maxY ?? 0, minZ: box.minZ, maxZ: box.maxZ,
+        })) continue;
+        out.push(`${source}#${box.id ?? "-"}`);
+      }
+      return out.length > 0 ? out.join(",") : "-";
+    };
     return {
       id: `pickup:${pickupId}`,
       kind: "pickup",
@@ -702,27 +745,49 @@ export function createNavigator(state: NavState): Navigator {
           self.x, self.y, self.z, session.world.pawnRadius, session.world.pawnHeight, item,
         );
         const step = follow.step(current, otherPawns(session), nowTick);
+        const taken = pickupTaken(session, item);
+        const boxes = pickupBoxes(current);
+        const wait = waitStart ? ((now - waitStart) / 1000).toFixed(2) : "0.00";
+        const wedge = isWedge(walked);
+        const key = `${touching ? 1 : 0}|${taken ? 1 : 0}|${step.status}|${wedge ? 1 : 0}|${boxes}`;
+        if (lastPickupAt === 0 || key !== lastPickupKey || now - lastPickupAt >= 1000) {
+          log(`pickup: tick id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
+          lastPickupAt = now;
+          lastPickupKey = key;
+        }
         // 408: the gear fact alone is not the settled arrival; the pickup step is
         // done only when the follower has settled on the safe stand. The mission
         // boundary waits for this (brain.ts).
-        if (pickupTaken(session, item) && step.status === "arrived" && !isWedge(walked)) {
-          log(`pickup: settled id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)}`);
+        if (taken && step.status === "arrived" && !wedge) {
+          log(`pickup: settled id=${pickupId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=1 follow=${step.status} wait=${wait} wedge=0 rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
           return "done";
         }
-        if (step.status === "arrived" && isWedge(walked)) {
-          if (retried) return "failed";
+        if (step.status === "arrived" && wedge) {
+          if (retried) {
+            log(`pickup: failed id=${pickupId} why=wedge-retry at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=1 rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
+            return "failed";
+          }
           retried = true;
           walked = navCtx.walkPoint(current, { x: stand.x, y: pose.y, z: stand.z }, omit);
-          if (!walked) return "failed";
+          if (!walked) {
+            log(`pickup: failed id=${pickupId} why=rewalk-none at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=1 rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
+            return "failed";
+          }
           follow = navCtx.followFor(walked);
           waitStart = 0;
           return "running";
         }
-        if (step.status === "arrived" || touching) {
+        // 476: only the arrived wait/settle stops the input. A bare touching while
+        // the follower is still running (the item's box edge, far from the safe
+        // stand) must not halt the approach or start the 2.0 s pickupWaitMs wait.
+        if (step.status === "arrived") {
           if (waitStart === 0) waitStart = now;
           send({ moveX: 0, moveZ: 0, yaw: current.yaw });
-          if (now - waitStart > D.movement.pickupWaitMs) return "failed";
-          return step.status === "stuck" ? "stuck" : "running";
+          if (now - waitStart > D.movement.pickupWaitMs) {
+            log(`pickup: failed id=${pickupId} why=wait-timeout at=${current.x.toFixed(2)},${current.z.toFixed(2)} touching=${touching ? 1 : 0} taken=${taken ? 1 : 0} follow=${step.status} wait=${wait} wedge=${wedge ? 1 : 0} rem=${step.rem.toFixed(2)} scale=${step.scale.toFixed(2)} ammo=${session.world.ammo()} boxes=${boxes}`);
+            return "failed";
+          }
+          return "running";
         }
         send(step.input);
         if (step.status === "stuck") return "stuck";

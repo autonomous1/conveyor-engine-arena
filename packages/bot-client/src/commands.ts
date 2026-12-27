@@ -939,8 +939,11 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
     const reloadLocal = reloadHere === "" ? [] : fresh.filter((row) => row.place === reloadHere);
     // 307: local-first, but fall back once every local crate is tried.
     const freshPool = reloadLocal.some((row) => !tried.has(row.item.id)) ? reloadLocal : fresh;
+    // 472: an untried 284 team assignment is the first candidate across the full
+    // pool (the assigned crate is outdoor); local-first applies only when there is
+    // no untried assignment. A gone assigned crate falls through to the normal rank.
     const base = assigned && !tried.has(assigned)
-      ? [...freshPool.filter((row) => row.item.id === assigned), ...freshPool.filter((row) => row.item.id !== assigned)]
+      ? [...fresh.filter((row) => row.item.id === assigned), ...fresh.filter((row) => row.item.id !== assigned)]
       : freshPool;
     const ranked = pin
       ? [...base.filter((row) => row.item.id === pin), ...base.filter((row) => row.item.id !== pin)]
@@ -954,7 +957,8 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
     // the 202 probe plans that state in 187 ms). Gone/timed-out crates do not
     // retry — the crate is not there or the route is too long.
     for (let retry = 0; retry < 2; retry += 1) {
-      record(`RELOAD start ammo=${world.ammo()} crate=${crate.id}@${chosen.place}`);
+      const beforeAmmo = world.ammo();
+      record(`RELOAD start ammo=${beforeAmmo} crate=${crate.id}@${chosen.place}`);
       const mission = parseMission(`retrieve:${crate.id}@${chosen.place}`);
       if (!mission) return { ok: false, code: 1, why: "bad-args", ammo: world.ammo(), crate: crate.id };
       let lastNoPlan: string | null = null;
@@ -973,8 +977,11 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
         error: (line) => record(`  reload ERROR ${line}`),
       });
       const ammo = world.ammo();
-      if (code === 0 && ammo > 0) {
-        record(`RELOAD done crate=${crate.id} ammo=${ammo} code=${code}`);
+      // 474: the reload's completion is the host ammo fact — the pickup step can
+      // fail after the host has taken the crate/ammo (the F1 154/408/409 seam);
+      // accept the ammo gain as done and stop instead of taking another crate.
+      if (ammo > beforeAmmo || (code === 0 && ammo > 0)) {
+        record(`RELOAD done crate=${crate.id} ammo=${ammo} code=${code} delta=${ammo - beforeAmmo}`);
         return { ok: true, code: 0, ammo, crate: crate.id };
       }
       lastCode = code !== 0 ? code : 1;
@@ -982,7 +989,7 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
         : code === 2 ? `no-plan:${lastNoPlan ?? "unknown"}`
         : code === 3 ? "timeout"
         : code === 0 ? "no-ammo" : `code:${code}`;
-      record(`RELOAD fail crate=${crate.id} why=${why}`);
+      record(`RELOAD fail crate=${crate.id} why=${why} ammo=${ammo} delta=${ammo - beforeAmmo}`);
       if (retry === 0 && why.startsWith("no-plan:")) continue;
       attempts.push({ crate: crate.id, why });
       break;

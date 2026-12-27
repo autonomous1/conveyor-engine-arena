@@ -17,6 +17,7 @@ import { placeAt } from "../src/shared/scene-graph.ts";
 import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 import { createLowLevelNav, type NavState } from "../packages/bot-client/src/nav/service.ts";
 import { navigateCrossPortal } from "../packages/bot-client/src/nav/navigate.ts";
+import { doneClaimKey } from "../packages/bot-client/src/nav/move.ts";
 import { portalQueue } from "../packages/bot-client/src/portal-queue.ts";
 import { PortalQueue } from "../packages/bot-client/proto/portal-queue.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
@@ -28,10 +29,11 @@ const doors = loaded.view.doors;
 const portal = graph.portals.find((row) => row.kind === "door" && (row.door ?? row.id) === DOOR_ID);
 const stand = portal ? resolveStand({ kind: "door", doorId: DOOR_ID }, graph, doors) : undefined;
 
-function doorContext(selfId = 1) {
+function doorContext(selfId = 1, opts: { team?: { ids: number[]; claims?: Map<string, unknown> } } = {}) {
   const logs: string[] = [];
   const targets: Array<{ x: number; z: number }> = [];
   const sends: Array<{ moveX: number; moveZ: number; yaw: number }> = [];
+  const claims = opts.team?.claims ?? new Map<string, unknown>();
   const session = {
     spectate: false,
     close() {},
@@ -64,9 +66,9 @@ function doorContext(selfId = 1) {
       },
       health: () => ({ hp: 100, dead: false }),
       healthOf: () => ({ hp: 100, dead: false }),
-      playerIds: () => new Set([selfId]),
-      teamOf: () => undefined,
-      claims: () => new Map(),
+      playerIds: () => new Set(opts.team?.ids ?? [selfId]),
+      teamOf: () => (opts.team ? "a" : undefined),
+      claims: () => claims,
       claimsSupported: () => false,
     },
   } as unknown as BotSession;
@@ -188,8 +190,44 @@ test("production_405_rank0_slot_to_align", () => {
   }
 });
 
+test("production_405_gate_abandons_to_the_token_queue_after_the_hold", () => {
+  assert.ok(portal, "the 417 door portal is missing");
+  assert.ok(stand, "the 417 door stand is missing");
+  portalQueue.reset();
+  try {
+    const fixture = doorContext(2, { team: { ids: [1, 2] } });
+    const step = navigateCrossPortal(fixture.ctx, `crossPortal:${DOOR_ID}`, DOOR_ID, fixture.pose);
+    assert.ok(step, "the rank-1 crossPortal step was not created");
+    assert.equal(step.tick(fixture.pose, 0, 1000), "running");
+    assert.equal(step.tick(fixture.pose, 1, 12001), "running", "the gate must abandon into the queue, not fail");
+    const text = fixture.logs.join("\n");
+    assert.match(text, /phase=gate .*gate=abandoned wait=12\.00s/);
+    assert.ok(!text.includes("token-timeout"), text);
+    assert.match(text, /phase=request .*gate=done/);
+  } finally {
+    portalQueue.reset();
+  }
+});
+
+test("production_405_gate_keeps_gate_done_when_the_previous_rank_claimed", () => {
+  assert.ok(portal, "the 417 door portal is missing");
+  assert.ok(stand, "the 417 door stand is missing");
+  portalQueue.reset();
+  try {
+    const claims = new Map<string, unknown>([[doneClaimKey("a", DOOR_ID, 0), 1]]);
+    const fixture = doorContext(2, { team: { ids: [1, 2], claims } });
+    const step = navigateCrossPortal(fixture.ctx, `crossPortal:${DOOR_ID}`, DOOR_ID, fixture.pose);
+    assert.ok(step, "the rank-1 crossPortal step was not created");
+    const text = fixture.logs.join("\n");
+    assert.match(text, /gate=done/);
+    assert.ok(!text.includes("gate=abandoned"), text);
+  } finally {
+    portalQueue.reset();
+  }
+});
+
 test("production_405_gate_and_live_slot_source_order", () => {
-  const source = readFileSync(new URL("../packages/bot-client/proto/nav/navigate.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../packages/bot-client/src/nav/navigate.ts", import.meta.url), "utf8");
   assert.match(source, /const gateReady = \(\): boolean =>[\s\S]*prevDoneKey[\s\S]*claims\(\)\.get\(prevDoneKey\)/);
   assert.match(source, /let phase:[^\n]*= gate \? "slot" : "gate"/);
   const gateStart = source.indexOf('if (phase === "gate")');
@@ -200,8 +238,8 @@ test("production_405_gate_and_live_slot_source_order", () => {
   assert.match(gateBlock, /step\.moving = false/);
   assert.match(gateBlock, /const ready = gateReady\(\)/);
   assert.match(gateBlock, /if \(!ready\)/);
-  assert.match(gateBlock, /send\(\{ moveX: 0, moveZ: 0/);
-  assert.match(gateBlock, /fail\("token-timeout", "gate"\)/);
+  assert.match(gateBlock, /gate=abandoned/);
+  assert.doesNotMatch(gateBlock, /fail\("token-timeout", "gate"\)/);
   assert.ok(gateBlock.indexOf("if (!ready)") < gateBlock.indexOf("portalQueue.request"), "no token request before the gate is ready");
   assert.match(gateBlock, /ticket = portalQueue\.request\(doorId, selfId, priority\)/);
   const slotBlock = source.slice(slotStart, alignStart);
