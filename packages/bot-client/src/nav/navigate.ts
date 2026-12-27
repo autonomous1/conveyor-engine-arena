@@ -83,6 +83,7 @@ function makeFollow(
     portalZoneM: nav.portalZoneM,
     portalSpeedScale: nav.portalSpeedScale,
     stuckTicks: nav.stuckTicks,
+    creepFloor: nav.creepFloor,
   });
 }
 

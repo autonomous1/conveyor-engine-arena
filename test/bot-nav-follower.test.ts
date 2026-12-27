@@ -53,10 +53,11 @@ test("bot_follower_doctrine_nav_defaults_and_genes", () => {
     portalZoneM: PORTAL_ZONE_M,
     portalSpeedScale: PORTAL_SPEED_SCALE,
     stuckTicks: STUCK_TICKS,
+    creepFloor: 0.08,
   });
   assert.deepEqual(
-    [NEIGHBOR_DIST_M, TIME_HORIZON_S, PORTAL_ZONE_M, PORTAL_SPEED_SCALE, STUCK_TICKS],
-    [3, 2, 2.5, 0.7, 40],
+    [NEIGHBOR_DIST_M, TIME_HORIZON_S, PORTAL_ZONE_M, PORTAL_SPEED_SCALE, STUCK_TICKS, DEFAULT_DOCTRINE.nav.creepFloor],
+    [3, 2, 2.5, 0.7, 40, 0.08],
   );
   const bounds: Record<string, [number, number, number]> = {
     "doctrine.nav.neighborDistM": [0.5, 5, 0.25],
@@ -64,6 +65,7 @@ test("bot_follower_doctrine_nav_defaults_and_genes", () => {
     "doctrine.nav.portalZoneM": [0.5, 4, 0.1],
     "doctrine.nav.portalSpeedScale": [0.2, 1, 0.05],
     "doctrine.nav.stuckTicks": [10, 80, 5],
+    "doctrine.nav.creepFloor": [0.02, 0.2, 0.02],
   };
   const config = JSON.parse(readFileSync("brains/brain-search.json", "utf8")) as {
     genes: Array<{ path: string; min: number; max: number; step: number }>;
@@ -123,4 +125,75 @@ test("bot_follower_shared_safety_yields_the_higher_id", () => {
   assert.ok(Number.isFinite(a.input.moveX) && Number.isFinite(b.input.moveX));
   // The higher id yields: its forward command is no greater than the lower's.
   assert.ok(b.input.moveX <= a.input.moveX + 1e-9, `lower=${a.input.moveX} higher=${b.input.moveX}`);
+});
+
+/** The 393 follower trace (the global symbol store, keyed by the self id). */
+function followerTrace(selfId: number): string {
+  const store = (globalThis as unknown as Record<symbol, Map<number, string> | undefined>)[
+    Symbol.for("ce.bot.followerTrace")
+  ];
+  return store?.get(selfId) ?? "";
+}
+
+test("the 470 A creep floor moves the 0.30 m at-rest wedge", () => {
+  const dir = { x: Math.SQRT1_2, z: Math.SQRT1_2 };
+  const start = { x: 5, y: 0, z: 5, vx: 0, vz: 0, yaw: 0 };
+  const goal = { x: start.x + 0.30 * dir.x, y: 0, z: start.z + 0.30 * dir.z };
+  const path: Array<[number, number, number]> = [
+    [start.x, 0, start.z],
+    [goal.x, 0, goal.z],
+  ];
+  const base = { radius: 0.4, height: 1.8, boxes: [], clearance: 0.06, selfId: 10, brakeMarginM: 0.5 };
+  const withFloor = createBotFollower(path, flatGrid(), { ...base, creepFloor: 0.08 });
+  const moved = withFloor.step(start, [], 1);
+  assert.ok(
+    Math.hypot(moved.input.moveX, moved.input.moveZ) > 0,
+    "the creep floor must move the 0.30 m at-rest wedge",
+  );
+  assert.match(followerTrace(10), /rem=0\.30 scale=0\.08/, followerTrace(10));
+  const defaultFloor = createBotFollower(path, flatGrid(), base);
+  const defaultStep = defaultFloor.step(start, [], 1);
+  assert.ok(
+    Math.hypot(defaultStep.input.moveX, defaultStep.input.moveZ) > 0,
+    "the default creep floor is 0.08, not 0",
+  );
+  const noFloor = createBotFollower(path, flatGrid(), { ...base, creepFloor: 0 });
+  const dead = noFloor.step(start, [], 1);
+  assert.equal(dead.input.moveX, 0, "the dead zone is the 409 brake, not a missing follower");
+  assert.equal(dead.input.moveZ, 0, "the dead zone is the 409 brake, not a missing follower");
+});
+
+test("the 409 approach at 1.14 m keeps scale 0.88 above the creep floor", () => {
+  const dir = { x: Math.SQRT1_2, z: Math.SQRT1_2 };
+  const start = { x: 5, y: 0, z: 5, vx: 0, vz: 0, yaw: 0 };
+  const goal = { x: start.x + 1.19 * dir.x, y: 0, z: start.z + 1.19 * dir.z };
+  const follower = createBotFollower(
+    [
+      [start.x, 0, start.z],
+      [goal.x, 0, goal.z],
+    ],
+    flatGrid(),
+    { radius: 0.4, height: 1.8, boxes: [], clearance: 0.06, selfId: 11, brakeMarginM: 0.5 },
+  );
+  follower.step(start, [], 1);
+  const moving = { ...start, x: start.x + 0.05 * dir.x, z: start.z + 0.05 * dir.z };
+  follower.step(moving, [], 2);
+  assert.match(followerTrace(11), /rem=1\.14 scale=0\.88/, followerTrace(11));
+});
+
+test("the creep floor does not apply inside the ARRIVE_XZ arrival", () => {
+  const dir = { x: Math.SQRT1_2, z: Math.SQRT1_2 };
+  const start = { x: 5, y: 0, z: 5, vx: 0, vz: 0, yaw: 0 };
+  const goal = { x: start.x + 0.15 * dir.x, y: 0, z: start.z + 0.15 * dir.z };
+  const follower = createBotFollower(
+    [
+      [start.x, 0, start.z],
+      [goal.x, 0, goal.z],
+    ],
+    flatGrid(),
+    { radius: 0.4, height: 1.8, boxes: [], clearance: 0.06, selfId: 12, brakeMarginM: 0.5, creepFloor: 0.08 },
+  );
+  const step = follower.step(start, [], 1);
+  assert.equal(step.input.moveX, 0, "the creep floor must not move the pawn inside ARRIVE_XZ");
+  assert.equal(step.input.moveZ, 0, "the creep floor must not move the pawn inside ARRIVE_XZ");
 });

@@ -69,7 +69,7 @@ const DEFAULTS = {
     coverM: 1.2,
   },
   team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
-  nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40 },
+  nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40, creepFloor: 0.08 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },
@@ -115,6 +115,10 @@ test("load_brain_validates_with_json_paths_and_merges_defaults", () => {
       /doctrine\.tactics\.sectorCount/,
       "a wrong tactics type names the JSON path",
     );
+
+    const nav = loadBrain(file("nav.json", { v: 1, doctrine: { nav: { creepFloor: 0.12 } } }));
+    assert.equal(nav.doctrine.nav.creepFloor, 0.12, "the 470 A nav creepFloor parses");
+    assert.equal(nav.doctrine.nav.neighborDistM, 3, "a missing nav key keeps the default");
 
     assert.throws(
       () => loadBrain(file("unknown.json", { v: 1, doctrine: { plan: { nope: 1 } } })),

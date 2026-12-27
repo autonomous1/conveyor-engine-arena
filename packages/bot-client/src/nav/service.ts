@@ -18,8 +18,10 @@
 //   the 348 315/322 removal; the 344 fallback deletion and the 345 caller; the R3d alternative stand
 //   target is the shared-action stand candidate (not a planner/seam retry); the R5-363 spread→stand
 //   fallback fires only when the team-spread walk fails (the single-bot/spread walk is unchanged;
-//   test: r5_beginStand_falls_back_to_the_mission_stand); no new planner/fallback/tunable
-//   beyond the `doctrine.nav` schema keys; no service -> brain runtime import.
+//   test: r5_beginStand_falls_back_to_the_mission_stand); the 469 `beginStand` wedge-arrival guard
+//   re-plans one wedge arrival before the press and returns failed on the second (`wedgeRetried`,
+//   separate from the press `retried`); no new planner/fallback/tunable beyond the `doctrine.nav`
+//   schema keys; no service -> brain runtime import.
 import type { BotSession } from "../connection.js";
 import type { BrainDoctrine } from "../brain-json.js";
 import { navigateCrossPortal, pressDoor, type NavContext } from "./navigate.js";
@@ -321,6 +323,7 @@ export function createNavigator(state: NavState): Navigator {
     let phase: "walk" | "press" | "retry" = "walk";
     let doorId = walked.door?.id;
     let retried = false;
+    let wedgeRetried = false;
     let stopped = false;
     return {
       id: `standAt:${key}`,
@@ -362,6 +365,17 @@ export function createNavigator(state: NavState): Navigator {
         send(step.input);
         if (step.status === "stuck") return "stuck";
         if (step.status === "arrived") {
+          if (isWedge(walked)) {
+            if (wedgeRetried) return "failed";
+            wedgeRetried = true;
+            walked = navCtx.walkPoint(current, spread, new Set());
+            if (!walked) return "failed";
+            if (!isWedge(walked)) state.resolveStand?.(walked);
+            goal = state.resolvedStand ?? goal;
+            follow = navCtx.followFor(walked);
+            doorId = walked.door?.id;
+            return "running";
+          }
           if (doorId) {
             phase = "press";
             return "running";

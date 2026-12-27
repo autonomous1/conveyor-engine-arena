@@ -219,6 +219,12 @@
       "step": 5
     },
     {
+      "path": "doctrine.nav.creepFloor",
+      "min": 0.02,
+      "max": 0.2,
+      "step": 0.02
+    },
+    {
       "path": "doctrine.plan.replanMs",
       "min": 500,
       "max": 20000,

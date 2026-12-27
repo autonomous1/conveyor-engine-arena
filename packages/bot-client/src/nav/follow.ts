@@ -13,10 +13,13 @@
 //   the service creates one `VelocityBook` per brain run and passes it to both; the brain log carries the
 //   bounded `ORCA` summary (ticks, constraints, accepted, jumps, contacts).
 // Order: `observe` the current poses once per step -> advance the path -> arrival (the 336 contract) ->
+//   `terminalScale` (the 409 observed brake; the 470 A creep floor above `ARRIVE_XZ`) ->
 //   shared shouldYield/avoid -> ORCA half-planes/linearProgram2 -> the full linearProgram3 fallback -> the shared side-probe/slide fitWish -> the local `FollowInput` -> progress/`stuck`.
 // Invariants: the `step(pose, others, nowTick)`/`arrived` contract, the 336 `ARRIVE_XZ` arrival, the
-//   fixed virtual tick, sorted peer ids, no wall-clock/random reads; no new planner/fallback/tunable/JSON/
-//   GA key; the 327 token and typed/one-retry stay; ORCA is not a queue.
+//   fixed virtual tick, sorted peer ids, no wall-clock/random reads; no new planner/fallback; the 470 A
+//   creep floor is the `doctrine.nav.creepFloor` tunable (the `gap.ts` precedent, default 0.08) and never
+//   applies inside `ARRIVE_XZ`; the 409 approach above the floor is unchanged; the 327 token and
+//   typed/one-retry stay; ORCA is not a queue.
 import { shouldYield, wishTo, type FollowInput, type FollowPawn, type FollowStep, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
 import { INPUT_HZ, moveIntent } from "../../../../src/shared/look.js";
 import { MOVE_ACCEL, MOVE_DT, MOVE_IDLE, MOVE_SPEED, MOVE_TICKS } from "../../../../src/shared/movements.js";
@@ -82,6 +85,12 @@ export type BotFollowerOptions = {
   log?: (line: string) => void;
   /** 409: the named observed-braking margin (m); the doctrine movement.brakeMarginM. */
   brakeMarginM?: number;
+  /**
+   * 470 A: the short-path creep floor (the `doctrine.nav.creepFloor`; default 0.08).
+   * @why the 409 terminal brake zeros the last ~0.5 m and a 0.10–0.30 m start-wedge goal lives
+   *      inside that dead zone; the creep floor moves the pawn while the 409 approach stays above it.
+   */
+  creepFloor?: number;
 };
 
 /** The follower's one step entry point: the ORCA-advised input for the current fixed tick. */
@@ -102,6 +111,12 @@ const TURN_ANGLE = (60 * Math.PI) / 180;
 const TURN_SCALE = 0.5;
 /** Declare the goal once the feet are inside this ball (the 336 arrival contract). */
 const ARRIVE_XZ = 0.2;
+/**
+ * 470 A: the default short-path creep floor (the `gap.ts` precedent). The 409 terminal brake
+ * (`brakeMarginM` 0.5) zeros the last ~0.5 m; a 0.10–0.30 m start-wedge goal lives inside that dead
+ * zone. Creep the arrival window so the pawn still moves; the 409 approach is above the floor.
+ */
+const CREEP_FLOOR = 0.08;
 /** 392: the at-rest confirmation is the host's full braking window. */
 const SETTLE_TICKS = Math.max(1, Math.ceil((MOVE_TICKS * MOVE_DT) * INPUT_HZ));
 /** The no-progress window and threshold. */
@@ -373,6 +388,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   const portalSpeedScale = opts.portalSpeedScale ?? PORTAL_SPEED_SCALE;
   const stuckTicks = opts.stuckTicks ?? STUCK_TICKS;
   const brakeMarginM = opts.brakeMarginM !== undefined && opts.brakeMarginM >= 0 ? opts.brakeMarginM : 0.5;
+  const creepFloor = opts.creepFloor !== undefined && opts.creepFloor >= 0 ? opts.creepFloor : CREEP_FLOOR;
   const selfId = opts.selfId;
   const log = opts.log;
   /** +1 passes on the right (the shared R1 safety); held until the pawn is behind. */
@@ -679,10 +695,12 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const selfV = book.selfVelocity();
     const selfMps = Math.hypot(selfV.x, selfV.z) * INPUT_HZ;
     const decel = MOVE_ACCEL / MOVE_DT;
-    const brakeDistance = Math.max(0, remaining(pose) - ARRIVE_XZ);
+    const rem = remaining(pose);
+    const brakeDistance = Math.max(0, rem - ARRIVE_XZ);
     const observedBrake = Math.max(0, brakeDistance - selfMps * MOVE_DT - brakeMarginM);
     const allowed = Math.sqrt(2 * decel * observedBrake);
-    return Math.min(1, allowed / MOVE_SPEED);
+    const scale = Math.min(1, allowed / MOVE_SPEED);
+    return rem > ARRIVE_XZ && scale < creepFloor ? creepFloor : scale;
   }
 
   function settled(pose: Pose, nowTick: number): boolean {
