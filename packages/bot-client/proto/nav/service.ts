@@ -321,6 +321,7 @@ export function createNavigator(state: NavState): Navigator {
     let phase: "walk" | "press" | "retry" = "walk";
     let doorId = walked.door?.id;
     let retried = false;
+    let wedgeRetried = false;
     let stopped = false;
     return {
       id: `standAt:${key}`,
@@ -362,6 +363,17 @@ export function createNavigator(state: NavState): Navigator {
         send(step.input);
         if (step.status === "stuck") return "stuck";
         if (step.status === "arrived") {
+          if (isWedge(walked)) {
+            if (wedgeRetried) return "failed";
+            wedgeRetried = true;
+            walked = navCtx.walkPoint(current, spread, new Set());
+            if (!walked) return "failed";
+            if (!isWedge(walked)) state.resolveStand?.(walked);
+            goal = state.resolvedStand ?? goal;
+            follow = navCtx.followFor(walked);
+            doorId = walked.door?.id;
+            return "running";
+          }
           if (doorId) {
             phase = "press";
             return "running";
