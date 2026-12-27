@@ -111,6 +111,22 @@ function logWedge(log: (line: string) => void, pose: Pose, wedge: WedgePlan, max
   log(`WEDGE at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} to=${end[0].toFixed(2)},${end[2].toFixed(2)}${extra} place=${wedge.placeId} maxM=${maxM.toFixed(2)} leg=body`);
 }
 
+/** 479: the wall/prop boxes overlapping the start at pawnRadius + clearance (the plan start check). */
+function startBoxes(session: BotSession, pose: Pose, omit: ReadonlySet<string>, clearance: number): string {
+  const radius = session.world.pawnRadius + clearance;
+  const out: string[] = [];
+  for (const box of session.world.aabbs) {
+    const source = box.source ?? "";
+    if (source.endsWith("-box") || source === "aabb") continue;
+    if (omit.has(source)) continue;
+    if (!capsuleOverlapsAabb(pose.x, pose.y, pose.z, radius, session.world.pawnHeight, {
+      minX: box.minX, maxX: box.maxX, minY: box.minY ?? 0, maxY: box.maxY ?? 0, minZ: box.minZ, maxZ: box.maxZ,
+    })) continue;
+    out.push(`${source}#${box.id ?? "-"}`);
+  }
+  return out.length > 0 ? out.join(",") : "-";
+}
+
 /**
  * The approach grid cell: the door stand/queue and the point walks. 0.1 m lands
  * a centre in the narrowest 0.147 m door strip.
@@ -819,6 +835,7 @@ export function createWalker(state: LowLevelState) {
   const walkToPlace = (place: string, pose: Pose): Walk | undefined => {
     const graph = session.world.sceneGraph();
     if (!graph) return undefined;
+    log(`PLANSTART what=place at=${pose.x.toFixed(2)},${pose.y.toFixed(2)},${pose.z.toFixed(2)} place=${place} near=${startBoxes(session, pose, new Set(), D.movement.walkClearanceM)}`);
     // 403: no bot pre-plan gate. The 402 planWedge is the caller's escape from
     // the host face; a clear start falls through to the normal place route.
     const wedge = planWedge(graph, pose, gate, {
@@ -829,9 +846,11 @@ export function createWalker(state: LowLevelState) {
       maxM: D.movement.dewedgeM,
     });
     const ext = extendWedgeGoal(session, graph, pose, wedge, new Set(), D.movement.dewedgeM, D.movement.walkClearanceM);
+    log(`PLANWEDGE what=place at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${place} wedge=${wedge.ok ? "ok" : wedge.reason} ext=${ext ? `clear=${ext.clear[0].toFixed(2)},${ext.clear[2].toFixed(2)} goal=${ext.goal[0].toFixed(2)},${ext.goal[2].toFixed(2)}` : "none"} maxM=${D.movement.dewedgeM.toFixed(2)}`);
     logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
     if (wedge.ok && ext) {
       const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];
+      log(`PLANEND what=place kind=wedge points=${points.length} len=${Math.hypot(points[1]![0] - points[0]![0], points[1]![2] - points[0]![2]).toFixed(2)}`);
       const walked: WedgeWalk = {
         points,
         grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL, 0),
@@ -841,22 +860,36 @@ export function createWalker(state: LowLevelState) {
       return walked;
     }
     if (!wedge.ok && wedge.reason === "no-clear-start") {
+      log(`PLANEND what=place kind=none reason=no-clear-start at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
       log(`no plan: start-blocked at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
       return undefined;
     }
     const route = planRoute(graph, pose, place, gate);
-    if (!route.ok) return undefined;
-    if (route.steps.length > 0 && route.steps.every((step) => step.portal.kind === "elevator")) return undefined;
+    log(`PLANRESULT what=place at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${place} route=${route.ok ? "ok" : "none"} steps=${route.ok ? route.steps.length : 0}`);
+    if (!route.ok) {
+      log(`PLANEND what=place kind=none reason=route at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+      return undefined;
+    }
+    if (route.steps.length > 0 && route.steps.every((step) => step.portal.kind === "elevator")) {
+      log(`PLANEND what=place kind=none reason=elevator at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+      return undefined;
+    }
     if (route.steps.length === 0) {
       if (here() === place) {
         const points: Triple[] = [[pose.x, pose.y, pose.z]];
+        log(`PLANEND what=place kind=here points=1 len=0.00`);
         return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
       }
+      log(`PLANEND what=place kind=none reason=here at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
       return undefined;
     }
     const view = navView(session, new Set());
     const legs = planLegs(graph, { ...view, pawnRadius: view.pawnRadius + D.movement.walkClearanceM }, route, pose, legOpts(session, cache));
-    if (!legs.ok) return undefined;
+    log(`PLANRESULT what=place at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${place} legs=${legs.ok ? "ok" : "none"} points=${legs.ok ? legs.points.length : 0}`);
+    if (!legs.ok) {
+      log(`PLANEND what=place kind=none reason=legs at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
+      return undefined;
+    }
     const points = legs.points.map(triple);
     const passages = route.steps
       .filter((step) => step.portal.kind === "door" && gate(step.portal) === "open")
@@ -886,6 +919,11 @@ export function createWalker(state: LowLevelState) {
     }
     // 259: the cell is per route — a door route pays the 0.1 m approach cell
     // (the rank-2 steering case at 0.25), a doorless long walk keeps 0.25.
+    let placeLen = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      placeLen += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![2] - points[i - 1]![2]);
+    }
+    log(`PLANEND what=place kind=legs points=${points.length} len=${placeLen.toFixed(2)}`);
     return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route), D.movement.walkClearanceM), passages, ...(thread ? { thread } : {}) };
   };
 
@@ -921,6 +959,7 @@ export function createWalker(state: LowLevelState) {
     };
     const herePlace = placeAt(graph, pose.x, pose.y, pose.z).id;
     const goalPlace = placeAt(graph, goal.x, goal.y, goal.z).id;
+    log(`PLANSTART what=point at=${pose.x.toFixed(2)},${pose.y.toFixed(2)},${pose.z.toFixed(2)} place=${herePlace} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} goalPlace=${goalPlace} target=${target.x.toFixed(2)},${target.z.toFixed(2)} near=${startBoxes(session, pose, omit, D.movement.walkClearanceM)}`);
     if (goalPlace !== herePlace) {
       const routeCheck = planRoute(graph, pose, goalPlace, gate);
       const shut = routeCheck.ok
@@ -954,6 +993,7 @@ export function createWalker(state: LowLevelState) {
       regions: bakedRegions(session),
       clearance: D.movement.walkClearanceM,
     });
+    log(`PLANRESULT what=point at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${herePlace} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} ok=${plan.ok ? 1 : 0} reason=${plan.ok ? "ok" : plan.reason} points=${plan.ok ? plan.points.length : 0}`);
     if (!plan.ok) {
       if (plan.reason === "no-portal") {
         // 214: the exit doors are shut. There is a route: walk to the near side
@@ -998,6 +1038,7 @@ export function createWalker(state: LowLevelState) {
           maxM: D.movement.dewedgeM,
         });
         const ext = extendWedgeGoal(session, graph, pose, wedge, omit, D.movement.dewedgeM, D.movement.walkClearanceM);
+        log(`PLANWEDGE what=point at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} near=${startBoxes(session, pose, omit, D.movement.walkClearanceM)} wedge=${wedge.ok ? "ok" : wedge.reason} ext=${ext ? `clear=${ext.clear[0].toFixed(2)},${ext.clear[2].toFixed(2)} goal=${ext.goal[0].toFixed(2)},${ext.goal[2].toFixed(2)}` : "none"} maxM=${D.movement.dewedgeM.toFixed(2)}`);
         logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
         if (wedge.ok && ext) {
           const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];

@@ -293,7 +293,8 @@ export function navigateCrossPortal(
   } else {
     phaseLog("gate", ` rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} timeoutMs=${gateWaitMs}`);
   }
-  log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)}`);
+  log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)} leaf=${doorId.slice(doorId.lastIndexOf("-"))} team=${team ?? "-"} rank=${rank}`);
+  log(`CROSSDOOR seat=${selfId} door=${doorId} leaf=${doorId.slice(doorId.lastIndexOf("-"))} team=${team ?? "-"} rank=${rank} priority=${priority} near=${nearPlace} far=${farSide} from=${pose.x.toFixed(2)},${pose.z.toFixed(2)} align=${align.x.toFixed(2)},${align.z.toFixed(2)}`);
 
   let step: Step;
   let gateTicks = 0;
@@ -453,7 +454,7 @@ export function navigateCrossPortal(
             .slice(0, 3)
             .map((row) => `${row.id ?? "?"}@${row.d.toFixed(1)}`)
             .join(",");
-          log(`ALIGN seat=${selfId} door=${doorId} tick=${tickNo} at=${current.x.toFixed(2)},${current.z.toFixed(2)} target=${align.x.toFixed(2)},${align.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status} follow=${followState} reason=${lastWalk.reason ?? "-"} plan=${lastWalk.plan} index=${ticket.index} granted=${portalQueue.granted(doorId, selfId) ? 1 : 0} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} others=${near || "-"}`);
+          log(`ALIGN seat=${selfId} door=${doorId} tick=${tickNo} at=${current.x.toFixed(2)},${current.z.toFixed(2)} target=${align.x.toFixed(2)},${align.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status} follow=${followState} reason=${lastWalk.reason ?? "-"} plan=${lastWalk.plan} index=${ticket.index} granted=${portalQueue.granted(doorId, selfId) ? 1 : 0} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} others=${near || "-"} leaf=${doorId.slice(doorId.lastIndexOf("-"))} rank=${rank} team=${team ?? "-"}`);
         }
         lastAlignStatus = status;
         lastAlignFollow = followState;
