@@ -102,6 +102,12 @@ const TURN_ANGLE = (60 * Math.PI) / 180;
 const TURN_SCALE = 0.5;
 /** Declare the goal once the feet are inside this ball (the 336 arrival contract). */
 const ARRIVE_XZ = 0.2;
+/**
+ * 470 A: the gap.ts creep floor — the 409 terminal brake (`brakeMarginM` 0.5) zeros
+ * the last ~0.5 m; a short start-wedge goal lives inside that dead zone. Creep the
+ * arrival window so the pawn still moves; the 409 approach is above the floor.
+ */
+const CREEP_SCALE = 0.08;
 /** 392: the at-rest confirmation is the host's full braking window. */
 const SETTLE_TICKS = Math.max(1, Math.ceil((MOVE_TICKS * MOVE_DT) * INPUT_HZ));
 /** The no-progress window and threshold. */
@@ -679,10 +685,12 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const selfV = book.selfVelocity();
     const selfMps = Math.hypot(selfV.x, selfV.z) * INPUT_HZ;
     const decel = MOVE_ACCEL / MOVE_DT;
-    const brakeDistance = Math.max(0, remaining(pose) - ARRIVE_XZ);
+    const rem = remaining(pose);
+    const brakeDistance = Math.max(0, rem - ARRIVE_XZ);
     const observedBrake = Math.max(0, brakeDistance - selfMps * MOVE_DT - brakeMarginM);
     const allowed = Math.sqrt(2 * decel * observedBrake);
-    return Math.min(1, allowed / MOVE_SPEED);
+    const scale = Math.min(1, allowed / MOVE_SPEED);
+    return rem > ARRIVE_XZ && scale < CREEP_SCALE ? CREEP_SCALE : scale;
   }
 
   function settled(pose: Pose, nowTick: number): boolean {
