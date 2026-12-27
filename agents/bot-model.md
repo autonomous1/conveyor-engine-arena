@@ -5,7 +5,7 @@ state model (§13.1–§13.6) and the open gaps (§14). The runtime flow (§1–
 in `agents/bot-flow.md`; the section numbers are the pre-split ones, so a task
 that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 
-*Last verified: 2026-12-27 @ 428f6d6.*
+*Last verified: 2026-12-27 @ 38d5b62.*
 
 ## 11. Invariant index
 
@@ -153,11 +153,13 @@ the owner of the step lifecycle).
   consumes them; the production brain still uses the shared
   `planPath`/`planWedge` route/grid and the R2 follower. The 413 exact DAG,
   421/422 `doorLeafBox`, 429 lift overlay and 431/435/437/440/441 live
-  `blockedBy` are in the shared/host layer; the 460/463/465 migrations are in
-  `src`; the 466 proto POC removes the 447/451 `standTarget` narrow and is not
-  yet migrated. The 412 sensor/gap gate, the 415/416/outside tests and the 466
-  4/4 code=0/2-bot gate are not met; the DAG nav is the current work, not a
-  completed replacement.
+  `blockedBy` are in the shared/host layer; the 460/463/465/467 migrations are in
+  `src`; the 469 proto POC adds the beginStand guard and is not migrated. The
+  468 test rescope drops the two over-specified code=0 assertions (39 tests,
+  35/4). The 412 sensor/gap gate, the 415/416/outside tests, the 466 4/4
+  code=0/2-bot gate and the 469 witness reach remain open; the 469 reach blocker
+  is the 409 terminal brake's 0.70 m dead zone, and 470 is the bounded follower
+  spike. The DAG nav is the current work, not a completed replacement.
 - **Cover-fire tempo** — the 312 match is a silent draw; the GA tuning and G2 gate
   remain.
 - The door thread's 1.5 / 0.25 / 0.4 / 0.27 corridor still has no offline suite

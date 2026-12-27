@@ -4,7 +4,7 @@
 > cross-layer views, the trace matrix and three task recipes. A task's Knowledge
 > base slot still names one section; start here when it names none.
 
-*Last verified: 2026-12-27 @ 428f6d6.*
+*Last verified: 2026-12-27 @ 38d5b62.*
 
 ## Start here
 
@@ -31,8 +31,8 @@ query a symbol instead.
 | shared | [`shared-model.md`](shared-model.md) | 224 | the invariant index and test pins, the exact DAG/dynamic blocker state, the cross-layer contract |
 | client | [`client-flow.md`](client-flow.md) | 159 | boot, the frame loop, snapshot intake, presentation, scene, input, HUD, audio, effects, QA |
 | client | [`client-model.md`](client-model.md) | 165 | the frame budget, the invariant index, the client state model, the layer map |
-| bot | [`bot-flow.md`](bot-flow.md) | 283 | connect, world, the brain (the R1 nav seam, the R2 ORCA follower/`doctrine.nav`, the R3 step runtime and R4 split, the 412 DAG gym, the hunt/cover/arm), missions, the 22 commands/team JSON, drivers, determinism, single sources |
-| bot | [`bot-model.md`](bot-model.md) | 164 | the invariant index, the layer map, the state model §13 (the navigation service §13.6, the 412 DAG state, the step runtime §13.7), open gaps |
+| bot | [`bot-flow.md`](bot-flow.md) | 291 | connect, world, the brain (the R1 nav seam, the R2 ORCA follower/`doctrine.nav`, the R3 step runtime and R4 split, the 412 DAG gym, the hunt/cover/arm), missions, the 22 commands/team JSON, drivers, determinism, single sources |
+| bot | [`bot-model.md`](bot-model.md) | 166 | the invariant index, the layer map, the state model §13 (the navigation service §13.6, the 412 DAG state, the step runtime §13.7), open gaps |
 
 ## The views
 

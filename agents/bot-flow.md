@@ -6,7 +6,7 @@ single sources. The lane's state — containers, keys, writers, lifetimes — is
 `bot-model.md` §13. `agents/bot-kb.md` is the index; the codemap owns the module
 and line counts.
 
-*Last verified: 2026-12-27 @ 428f6d6.*
+*Last verified: 2026-12-27 @ 38d5b62.*
 
 ## 1. Boot and connect
 
@@ -125,9 +125,14 @@ contract (336), and the 464 press also accepts `doorInReach` (the pawn capsule
 already in the host's use volume) when the follower's 0.2 m arrival stops short.
 The token releases on goal/abort/failure/clear; the R3 runtime owns the one retry;
 no alternate-target reroute remains (`alternateTargets=0`; the 344 rows are the
-337/340 baseline). The 466 proto POC removes the 447/451 `standTarget` narrow for
-an outside `stand:point`; it is pending migration, and the production `src` still
-has that narrow.
+337/340 baseline). The 466 proto POC removed the 447/451 `standTarget` narrow for
+an outside `stand:point`; the 467 migration is in `src/brain.ts`, and the 468
+test rescope dropped the two over-specified `code=0` assertions (39 tests,
+35/4). The 469 proto POC adds the `beginStand` wedge-arrival guard (the false
+`done` now retries/fails) but is not migrated; its witness still ends `code=2`
+at the arm wall. The 469 reach blocker is the 409 terminal brake's 0.70 m dead
+zone at rest, not the follower's arrival radius; 470 is the bounded follower
+spike.
 
 ### The 412 DAG range-finder (partial, gym/probe)
 
@@ -141,11 +146,14 @@ token-wait and never opens a door. The DAG nav is **partial**: only the 412 gym
 (`tests/dag-gym.ts`, `--tree proto`) consumes these two modules today; the
 production brain still uses the shared `planPath`/`planWedge` route/grid seam and
 the R2 follower. The 413 exact static DAG and the dynamic overlays (421/422
-`doorLeafBox`, 429 lift boxes) are in the shared/host layer; the 460/463/465
-proto→src migrations are in `src`; the 466 proto POC is not yet migrated. The 412
-gate is not met: 2-bot hall/reverse/door cells still have wall/peer/door
-failures, the 415 arm/416 safety/outside tests are red, and the 466 4/4
-code=0/2-bot gate is not achieved.
+`doorLeafBox`, 429 lift boxes) are in the shared/host layer; the 460/463/465/467
+proto→src migrations are in `src`; the 469 proto POC adds the beginStand guard
+and is not migrated. The 412 gate is not met: 2-bot hall/reverse/door cells still
+have wall/peer/door failures, the 415 arm/416 safety/outside tests are red, and
+the 466 4/4 code=0/2-bot gate and the 469 witness reach are not achieved (the
+469 reach blocker is the 409 terminal-brake dead zone; 470 is the follower
+spike). The 468 rescope passes the outside/inside rewrite proof; the four known
+reds remain.
 
 ### The R2 follower (351)
 
