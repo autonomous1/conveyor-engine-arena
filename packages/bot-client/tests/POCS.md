@@ -20,7 +20,7 @@ capability row. The `#` is the stable capability ID; experiments use task
 numbers. The former rows 43/46 (tasks 256/263) and the former rows 67–79 tasks
 374–392 now live there (the 388 and 391/392 rows are tasks 388 and 391/392).
 
-*Last verified: 2026-12-21 @ ead419d.*
+*Last verified: 2026-12-27 @ 134378c.*
 
 | # | Behaviour proven | Script | Primary evidence | Status | Disposition |
 |---|---|---|---|---|---|
@@ -88,6 +88,7 @@ numbers. The former rows 43/46 (tasks 256/263) and the former rows 67–79 tasks
 | 64 | Final-readiness continuation III (`371`/`372`): the `teamPadPoint` operator exclusion; the live host row measured. | `proto/brain/policy.ts`; `proto/brain.ts` | `plan/dsh-tasks/reports/371-final-readiness-continuation3.md` | landed | adopted |
 | 65 | T0 fire-and-maneuver primitives (`314`/`372`): `tactics.ts`, the `incoming` laser fact, `doctrine.tactics` and the attack clock/tunables. | `proto/tactics.ts`; `proto/world.ts`; `proto/connection.ts`; `proto/brain-json.ts`; `proto/brain-genome.ts`; `proto/brain/steps.ts`; `proto/brain.ts`; `brains/team-a.json`; `brains/team-b.json`; `probe/tactics-check.ts` | `plan/dsh-tasks/reports/live-2026-12-19-314-tactics-primitives.md` | landed | adopted |
 | 66 | T1 react-to-contact and assault drill (`315`): the live `TACTICS`/`UNDERFIRE`/overwatch path and the scoped gate; the 2-bot/NPC and mate-ammo cases remain open. | `proto/tactics.ts`; `proto/brain/steps.ts`; `proto/brain.ts`; `probe/command-suite.ts`; `probe/tactics-check.ts` | `plan/dsh-tasks/reports/live-2026-12-19-315-react-assault.md` | proven | open |
+| 67 | Outside `stand:point` goal forces the pinned team-door `crossPortal` once the 447/451 narrow is removed (`466`): three after hosts each 4/4 `TEAMSTEP`; host 2 4/4 `CROSS`/`PLACE to=outside`, 3/4 `code=0`; hosts 1 and 3 only the lead seat crossed (1/4 outside, 0/4 `code=0`); residuals are the 401 wall wedge (arm or control) → 405 gate chain and the outside stand exhaustion under threat replans (230/322/325b). | `packages/bot-client/proto/brain.ts` | `plan/dsh-tasks/reports/466-stand-point-team-door.md` | proven (mechanism; 4/4 code 0 residual) | open |
 
 Tuning pointers: the cover-fire/tactics series (374–392), the freeze split
 (140/147) and the negative 256/263 rows are in [`experiments.md`](experiments.md);
