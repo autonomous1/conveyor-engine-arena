@@ -23,7 +23,7 @@ import type { BrainFile } from "./brain-json.js";
  */
 export type GeneSpec = { path: string; min: number; max: number; step: number };
 
-/** The bounded gene set (G2): 49 numeric leaves across the doctrine and the policy params (the R5 314 T0 adds four tactics genes; still under the 50 cap). */
+/** The bounded gene set (G2): 52 numeric leaves across the doctrine and the policy params (the R5 314 T0 adds four tactics genes; the 470 A adds doctrine.nav.creepFloor). */
 export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "policy.params.fireS", min: 1, max: 20, step: 0.5 },
   { path: "policy.params.minM", min: 0.1, max: 5, step: 0.1 },
@@ -60,12 +60,14 @@ export const GENE_SPECS: readonly GeneSpec[] = Object.freeze([
   { path: "doctrine.nav.portalZoneM", min: 0.5, max: 4, step: 0.1 },
   { path: "doctrine.nav.portalSpeedScale", min: 0.2, max: 1, step: 0.05 },
   { path: "doctrine.nav.stuckTicks", min: 10, max: 80, step: 5 },
+  // 470 A: the short-path creep floor (the follower's terminal-brake dead zone).
+  { path: "doctrine.nav.creepFloor", min: 0.02, max: 0.2, step: 0.02 },
   { path: "doctrine.plan.replanMs", min: 500, max: 20_000, step: 500 },
   { path: "doctrine.plan.planBudgetMs", min: 100, max: 2_000, step: 50 },
   { path: "doctrine.plan.coldPlanBudgetMs", min: 500, max: 10_000, step: 250 },
   { path: "doctrine.plan.exhaustedWaitMs", min: 500, max: 5_000, step: 250 },
   { path: "doctrine.plan.altStandPenaltyM", min: 0.25, max: 5, step: 0.25 },
-  // R5 314 (T0): the fire-and-maneuver tunables (four genes; the count reaches the 50 cap).
+  // R5 314 (T0): the fire-and-maneuver tunables (four genes).
   { path: "doctrine.tactics.overwatchLosM", min: 5, max: 40, step: 1 },
   { path: "doctrine.tactics.formationSpacingM", min: 1, max: 5, step: 0.25 },
   { path: "doctrine.tactics.sectorCount", min: 1, max: 8, step: 1 },

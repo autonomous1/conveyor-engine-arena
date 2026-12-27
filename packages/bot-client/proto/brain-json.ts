@@ -116,8 +116,8 @@ export type BrainDoctrine = {
     coverM: number;
   };
   team: { doorClaimTtlMs: number; doneClaimTtlMs: number };
-  /** R2 follower/ORCA tunables (the R2d defaults 3.0/2.0/2.5/0.7/40; the review §3 bounds in the genome). */
-  nav: { neighborDistM: number; timeHorizonS: number; portalZoneM: number; portalSpeedScale: number; stuckTicks: number };
+  /** R2 follower/ORCA tunables (the R2d defaults 3.0/2.0/2.5/0.7/40; the review §3 bounds in the genome); 470 A: the short-path creep floor (default 0.08). */
+  nav: { neighborDistM: number; timeHorizonS: number; portalZoneM: number; portalSpeedScale: number; stuckTicks: number; creepFloor: number };
   executors: {
     arm: { attempts: number; missionMs: number };
     reload: { attempts: number; missionMs: number };
@@ -206,8 +206,8 @@ export const DEFAULT_DOCTRINE: BrainDoctrine = {
     coverM: 1.2,
   },
   team: { doorClaimTtlMs: 30_000, doneClaimTtlMs: 60_000 },
-  /** The R2d follower/ORCA defaults (the pre-JSON constants; the review §3 bounds in the genome). */
-  nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40 },
+  /** The R2d follower/ORCA defaults (the pre-JSON constants; the review §3 bounds in the genome); 470 A: the short-path creep floor (default 0.08). */
+  nav: { neighborDistM: 3, timeHorizonS: 2, portalZoneM: 2.5, portalSpeedScale: 0.7, stuckTicks: 40, creepFloor: 0.08 },
   executors: {
     arm: { attempts: 8, missionMs: 60_000 },
     reload: { attempts: 6, missionMs: 90_000 },
@@ -290,7 +290,7 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
   only(tactics, ["minM", "maxM", "suppressSeconds", "overwatchLosM", "sectorCount", "formationSpacingM", "flankWeight", "spreadWeight", "moveWeight", "nextFireMs", "hurtWindowMs", "standoffLogMs", "coverM"], "doctrine.tactics");
   const teamDoc = section(doc.team, "doctrine.team");
   const nav = section(doc.nav, "doctrine.nav");
-  only(nav, ["neighborDistM", "timeHorizonS", "portalZoneM", "portalSpeedScale", "stuckTicks"], "doctrine.nav");
+  only(nav, ["neighborDistM", "timeHorizonS", "portalZoneM", "portalSpeedScale", "stuckTicks", "creepFloor"], "doctrine.nav");
   only(teamDoc, ["doorClaimTtlMs", "doneClaimTtlMs"], "doctrine.team");
   const exec = section(doc.executors, "doctrine.executors");
   only(exec, ["arm", "reload", "hunt", "defend", "patrol", "stand", "walk", "projectile"], "doctrine.executors");
@@ -388,6 +388,7 @@ function mergeDoctrine(raw: unknown): BrainDoctrine {
       portalZoneM: num(nav, "portalZoneM", "doctrine.nav", D.nav.portalZoneM),
       portalSpeedScale: num(nav, "portalSpeedScale", "doctrine.nav", D.nav.portalSpeedScale),
       stuckTicks: num(nav, "stuckTicks", "doctrine.nav", D.nav.stuckTicks),
+      creepFloor: num(nav, "creepFloor", "doctrine.nav", D.nav.creepFloor),
     },
     executors: {
       arm: {

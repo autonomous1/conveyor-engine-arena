@@ -1042,6 +1042,7 @@ export function createWalker(state: LowLevelState) {
       portalZoneM: D.nav.portalZoneM,
       portalSpeedScale: D.nav.portalSpeedScale,
       stuckTicks: D.nav.stuckTicks,
+      creepFloor: D.nav.creepFloor,
     });
   }
   return { walkToPlace, walkToPoint, chooseStand, makeFollow };
