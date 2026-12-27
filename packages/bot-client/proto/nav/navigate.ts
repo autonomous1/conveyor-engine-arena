@@ -159,6 +159,7 @@ export function navigateCrossPortal(
   operatorId?: number,
 ): Step | undefined {
   const { session, doctrine: D, clock, log, send, walkToPoint } = ctx;
+  const variant480 = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CE_480_VARIANT;
   const cut = arg.indexOf(":");
   const doorId = cut < 0 ? arg : arg.slice(0, cut);
   const farPlace = cut < 0 ? undefined : arg.slice(cut + 1);
@@ -303,6 +304,7 @@ export function navigateCrossPortal(
   let lastAlignFollow: string | undefined;
   let lastWalk: { status: string; reason?: "aperture" | "pawn"; plan: string } = { status: "none", plan: "none" };
   let walkPlan = "none";
+  let alignWedgeRetried = false;
   const fail = (reason: NavFailureReason, detail: string): TickStatus => {
     if (step.failure === undefined) {
       step.failure = reason;
@@ -483,6 +485,18 @@ export function navigateCrossPortal(
           height: session.world.pawnHeight,
           alive: true,
         });
+        const walkLenMatch = /len=([0-9.]+)/.exec(lastWalk.plan);
+        const walkLen = walkLenMatch ? Number(walkLenMatch[1]) : 0;
+        // 480 B: the 469 guard's scope extended to the crossPortal align — an
+        // arrived on a wedge shorter than the 0.2 m arrival re-plans the slot
+        // once instead of pressing from the host face.
+        if (variant480 === "B" && status === "arrived" && walkLen > 0 && walkLen < 0.2 && !alignWedgeRetried) {
+          alignWedgeRetried = true;
+          log(`CROSS seat=${selfId} door=${doorId} phase=align-wedge at=${current.x.toFixed(2)},${current.z.toFixed(2)} len=${walkLen.toFixed(2)} retry=1`);
+          follow = undefined;
+          planSlot(current);
+          return "running";
+        }
         if (status === "arrived" || inUse) {
           if (inUse && status !== "arrived") {
             log(`ALIGN-USE seat=${selfId} door=${doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status}`);

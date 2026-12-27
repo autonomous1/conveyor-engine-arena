@@ -20,7 +20,7 @@ import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/
 import { planPath, planWedge, type WedgePlan } from "../../../../src/shared/nav/path.js";
 import type { BakedRegionsFile } from "../../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
-import { capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
+import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shared/scene-graph.js";
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
 
@@ -41,7 +41,7 @@ type WedgeWalk = Walk & { wedge?: true; clearance?: number };
  * clearance, with a body-radius segment; the follower then stops at the clear
  * start and the original target re-plan runs there.
  */
-function extendWedgeGoal(
+export function extendWedgeGoal(
   session: BotSession,
   graph: SceneGraph,
   pose: Pose,
@@ -49,6 +49,7 @@ function extendWedgeGoal(
   omit: ReadonlySet<string>,
   maxM: number,
   clearance: number,
+  diag?: string[],
 ): { clear: Triple; goal: Triple } | undefined {
   if (!wedge.ok) return undefined;
   const from: Triple = [pose.x, pose.y, pose.z];
@@ -59,7 +60,26 @@ function extendWedgeGoal(
   if (len <= 1e-6) return { clear, goal: clear };
   const ux = dx / len;
   const uz = dz / len;
-  const view = navView(session, omit);
+  const variant480 = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CE_480_VARIANT;
+  const view0 = navView(session, omit);
+  let view = view0;
+  if (variant480 === "A") {
+    // 480 A: the pickup trigger boxes are not walls (the bot collisionBoxes and
+    // the 479 startBoxes skip them); the ext's navBoxes includes them, and the
+    // present arm pickup blocked the seat-2 ext at the 0.30 m segment.
+    const pickupSrc = new Set<string>();
+    for (const id of session.world.pickups()) {
+      pickupSrc.add(id);
+      pickupSrc.add(pickupBoxSource(id));
+    }
+    view = {
+      ...view0,
+      aabbs: view0.aabbs.filter((box) => {
+        const source = box.source ?? "";
+        return !source.endsWith("-box") && source !== "aabb" && !pickupSrc.has(source);
+      }),
+    };
+  }
   const cabs = session.world.cabs?.() ?? [];
   const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
   const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
@@ -81,19 +101,29 @@ function extendWedgeGoal(
   for (let distance = len + arrive; distance <= maxM + 1e-9; distance += 0.05) {
     const gx = from[0] + ux * distance;
     const gz = from[2] + uz * distance;
-    if (placeAt(graph, gx, pose.y, gz).id !== startPlace) continue;
-    if (blocked(gx, gz, boxes, inflated.pawnRadius)) continue;
+    const goalPlace = placeAt(graph, gx, pose.y, gz).id;
+    const goalBlocked = blocked(gx, gz, boxes, inflated.pawnRadius);
+    if (goalPlace !== startPlace || goalBlocked) {
+      diag?.push(`d=${distance.toFixed(2)} place=${goalPlace === startPlace ? "ok" : goalPlace} blk=${goalBlocked ? 1 : 0}`);
+      continue;
+    }
     let clearSeg = true;
+    let firstBad = "";
     for (let t = 0.05; t <= distance + 1e-9; t += 0.05) {
       const sx = from[0] + ux * t;
       const sz = from[2] + uz * t;
-      if (blocked(sx, sz, bodyBoxes, view.pawnRadius) || placeAt(graph, sx, pose.y, sz).id !== startPlace) {
+      const segPlace = placeAt(graph, sx, pose.y, sz).id;
+      const segBlocked = blocked(sx, sz, bodyBoxes, view.pawnRadius);
+      if (segBlocked || segPlace !== startPlace) {
         clearSeg = false;
+        firstBad = `${segBlocked ? "body" : "place"}@${t.toFixed(2)}${segBlocked ? "" : `:${segPlace}`}`;
         break;
       }
     }
+    diag?.push(`d=${distance.toFixed(2)} place=ok blk=0 clearSeg=${clearSeg ? 1 : 0}${firstBad ? ` first=${firstBad}` : ""}`);
     if (clearSeg) return { clear, goal: [gx, pose.y, gz] };
   }
+  diag?.push(`none len=${len.toFixed(2)} clear=${clear[0].toFixed(2)},${clear[2].toFixed(2)} start=${startPlace}`);
   return { clear, goal: clear };
 }
 
@@ -845,8 +875,9 @@ export function createWalker(state: LowLevelState) {
       clearance: D.movement.walkClearanceM,
       maxM: D.movement.dewedgeM,
     });
-    const ext = extendWedgeGoal(session, graph, pose, wedge, new Set(), D.movement.dewedgeM, D.movement.walkClearanceM);
-    log(`PLANWEDGE what=place at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${place} wedge=${wedge.ok ? "ok" : wedge.reason} ext=${ext ? `clear=${ext.clear[0].toFixed(2)},${ext.clear[2].toFixed(2)} goal=${ext.goal[0].toFixed(2)},${ext.goal[2].toFixed(2)}` : "none"} maxM=${D.movement.dewedgeM.toFixed(2)}`);
+    const extDiag: string[] = [];
+    const ext = extendWedgeGoal(session, graph, pose, wedge, new Set(), D.movement.dewedgeM, D.movement.walkClearanceM, extDiag);
+    log(`PLANWEDGE what=place at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${place} wedge=${wedge.ok ? "ok" : wedge.reason} ext=${ext ? `clear=${ext.clear[0].toFixed(2)},${ext.clear[2].toFixed(2)} goal=${ext.goal[0].toFixed(2)},${ext.goal[2].toFixed(2)}` : "none"} maxM=${D.movement.dewedgeM.toFixed(2)} diag=${extDiag.slice(0, 6).join(";")} v=${(globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CE_480_VARIANT ?? "-"}`);
     logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
     if (wedge.ok && ext) {
       const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];
@@ -1037,8 +1068,9 @@ export function createWalker(state: LowLevelState) {
           clearance: D.movement.walkClearanceM,
           maxM: D.movement.dewedgeM,
         });
-        const ext = extendWedgeGoal(session, graph, pose, wedge, omit, D.movement.dewedgeM, D.movement.walkClearanceM);
-        log(`PLANWEDGE what=point at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} near=${startBoxes(session, pose, omit, D.movement.walkClearanceM)} wedge=${wedge.ok ? "ok" : wedge.reason} ext=${ext ? `clear=${ext.clear[0].toFixed(2)},${ext.clear[2].toFixed(2)} goal=${ext.goal[0].toFixed(2)},${ext.goal[2].toFixed(2)}` : "none"} maxM=${D.movement.dewedgeM.toFixed(2)}`);
+        const extDiag: string[] = [];
+        const ext = extendWedgeGoal(session, graph, pose, wedge, omit, D.movement.dewedgeM, D.movement.walkClearanceM, extDiag);
+        log(`PLANWEDGE what=point at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} near=${startBoxes(session, pose, omit, D.movement.walkClearanceM)} wedge=${wedge.ok ? "ok" : wedge.reason} ext=${ext ? `clear=${ext.clear[0].toFixed(2)},${ext.clear[2].toFixed(2)} goal=${ext.goal[0].toFixed(2)},${ext.goal[2].toFixed(2)}` : "none"} maxM=${D.movement.dewedgeM.toFixed(2)} diag=${extDiag.slice(0, 6).join(";")} v=${(globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CE_480_VARIANT ?? "-"}`);
         logWedge(log, pose, wedge, D.movement.dewedgeM, ext?.goal);
         if (wedge.ok && ext) {
           const points: Triple[] = [[pose.x, pose.y, pose.z], ext.goal];
