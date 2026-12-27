@@ -316,12 +316,17 @@ export function createNavigator(state: NavState): Navigator {
           yaw: stand.yaw,
         }
       : stand;
+    log(`STAND key=${key} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${session.world.placeOf(pose)?.id ?? "-"} spread=${spread.x.toFixed(2)},${spread.z.toFixed(2)} stand=${stand.x.toFixed(2)},${stand.z.toFixed(2)} rank=${rank1}/${n1}`);
     let walked = navCtx.walkPoint(pose, spread, new Set());
     // R5 363: the cover bind-failure pair — a team-spread vertex beyond a shut door; fall
     // back to the mission stand point (the spread is unchanged for a single-bot/no-team run).
     if (!walked && (spread.x !== stand.x || spread.z !== stand.z)) walked = navCtx.walkPoint(pose, stand, new Set());
-    if (!walked) return undefined;
+    if (!walked) {
+      log(`STAND none key=${key} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} spread=${spread.x.toFixed(2)},${spread.z.toFixed(2)}`);
+      return undefined;
+    }
     const wedge0 = isWedge(walked);
+    log(`STAND walked key=${key} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} kind=${wedge0 ? "wedge" : "plan"} points=${walked.points.length}`);
     // 223: the walk targets the member's own vertex — never the shared point.
     // A wedge is only the start escape, not the resolved stand.
     // 228: the ARRIVAL TEST and the STAND fact must be the same reachable point
@@ -426,8 +431,13 @@ export function createNavigator(state: NavState): Navigator {
     const stand = state.stand;
     if (!stand || stand.key !== key) return undefined;
     const alt = { x: target.x, y: target.y, z: target.z, yaw: target.yaw };
+    log(`STANDALT key=${key} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} target=${alt.x.toFixed(2)},${alt.z.toFixed(2)}`);
     let walked = navCtx.walkPoint(pose, alt, new Set());
-    if (!walked) return undefined;
+    if (!walked) {
+      log(`STANDALT none key=${key} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} target=${alt.x.toFixed(2)},${alt.z.toFixed(2)}`);
+      return undefined;
+    }
+    log(`STANDALT walked key=${key} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} kind=${isWedge(walked) ? "wedge" : "plan"} points=${walked.points.length}`);
     if (!isWedge(walked)) state.resolveStand?.(walked);
     let goal = state.resolvedStand ?? alt;
     const here0 = session.world.self();
@@ -802,8 +812,13 @@ export function createNavigator(state: NavState): Navigator {
     const z = Number(rawZ);
     if (!Number.isFinite(x) || !Number.isFinite(z)) return undefined;
     const target = { x, y: pose.y, z };
+    log(`WALKPOINT kind=${kind} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} target=${x.toFixed(2)},${z.toFixed(2)}`);
     let walked = navCtx.walkPoint(pose, target, new Set());
-    if (!walked) return undefined;
+    if (!walked) {
+      log(`WALKPOINT none kind=${kind} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} target=${x.toFixed(2)},${z.toFixed(2)}`);
+      return undefined;
+    }
+    log(`WALKPOINT walked kind=${kind} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} target=${x.toFixed(2)},${z.toFixed(2)} walk=${isWedge(walked) ? "wedge" : "plan"} points=${walked.points.length}`);
     let follow = navCtx.followFor(walked);
     let use: UseState | undefined;
     let phase: "walk" | "press" | "retry" = "walk";
