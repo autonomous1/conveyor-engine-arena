@@ -397,7 +397,10 @@ export function navigateCrossPortal(
             }
             return "running";
           }
-          return fail("token-timeout", "gate");
+          // 473: the rank prerequisite is an ordering preference, not the
+          // serialization (the queue is); after the hold without the predecessor's
+          // done claim, abandon it and join the normal token queue.
+          log(`CROSS seat=${selfId} door=${doorId} phase=gate rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} gate=abandoned wait=${((now - gateAt) / 1000).toFixed(2)}s`);
         }
         ticket = portalQueue.request(doorId, selfId, priority);
         waitStart = ticket.granted ? 0 : now;
