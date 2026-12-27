@@ -92,6 +92,33 @@
       "file": "server/telemetry.ts"
     },
     {
+      "id": "KB-host-12-11",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "blockedByFor",
+      "class": null,
+      "file": "server/game.ts"
+    },
+    {
+      "id": "KB-host-12-12",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "liveBlockedBy",
+      "class": null,
+      "file": "server/game.ts"
+    },
+    {
+      "id": "KB-host-12-13",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "ownedForClient",
+      "class": null,
+      "file": "server/game.ts"
+    },
+    {
       "id": "KB-host-13.1-1",
       "layer": "host",
       "section": "13.1",
@@ -250,6 +277,15 @@
       "section": "13.2",
       "kind": "state",
       "symbol": "token revocation",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-host-13.2-13",
+      "layer": "host",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "named collision blocker",
       "class": "B",
       "file": null
     },
@@ -569,6 +605,42 @@
       "file": "nav/stand.ts"
     },
     {
+      "id": "KB-shared-11-18",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "shutDoorBoxes",
+      "class": null,
+      "file": "bots/cover.ts"
+    },
+    {
+      "id": "KB-shared-11-19",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "elevatorDynamicBoxes",
+      "class": null,
+      "file": "spatial-dag.ts"
+    },
+    {
+      "id": "KB-shared-11-20",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "planWedge",
+      "class": null,
+      "file": "nav/path.ts"
+    },
+    {
+      "id": "KB-shared-11-21",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "doorInReach",
+      "class": null,
+      "file": "doors.ts"
+    },
+    {
       "id": "KB-shared-11-pin-1",
       "layer": "shared",
       "section": "11.pins",
@@ -773,6 +845,24 @@
       "kind": "state",
       "symbol": "player capsule",
       "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-8",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "named collision blocker",
+      "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-shared-13.2-9",
+      "layer": "shared",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "snapshot blocker field",
+      "class": "X",
       "file": null
     },
     {
@@ -1604,6 +1694,24 @@
       "file": "brain/steps.ts"
     },
     {
+      "id": "KB-bot-11-15",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createDagRangeSensor",
+      "class": null,
+      "file": "nav/dag-sensor.ts"
+    },
+    {
+      "id": "KB-bot-11-16",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "createGapPlanner",
+      "class": null,
+      "file": "nav/gap.ts"
+    },
+    {
       "id": "KB-bot-13.1-1",
       "layer": "bot",
       "section": "13.1",
@@ -1637,6 +1745,15 @@
       "kind": "state",
       "symbol": "socket",
       "class": "X",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.1-5",
+      "layer": "bot",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "live blocker",
+      "class": "B",
       "file": null
     },
     {
@@ -1727,6 +1844,15 @@
       "kind": "state",
       "symbol": "scene graph/regions",
       "class": "S",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.2-11",
+      "layer": "bot",
+      "section": "13.2",
+      "kind": "state",
+      "symbol": "collision radius",
+      "class": "B",
       "file": null
     },
     {
@@ -1847,6 +1973,24 @@
       "file": null
     },
     {
+      "id": "KB-bot-13.6-4",
+      "layer": "bot",
+      "section": "13.6",
+      "kind": "state",
+      "symbol": "DAG scan/cache (412 gym)",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.6-5",
+      "layer": "bot",
+      "section": "13.6",
+      "kind": "state",
+      "symbol": "gap commit/hysteresis (412 gym)",
+      "class": "B",
+      "file": null
+    },
+    {
       "id": "KB-bot-13.7-1",
       "layer": "bot",
       "section": "13.7",
@@ -1895,7 +2039,10 @@
         "KB-host-12-7",
         "KB-host-12-8",
         "KB-host-12-9",
-        "KB-host-12-10"
+        "KB-host-12-10",
+        "KB-host-12-11",
+        "KB-host-12-12",
+        "KB-host-12-13"
       ],
       "edges": 0
     },
@@ -1919,7 +2066,7 @@
       "owns": "the map of the host's state — which container holds which record, its key,",
       "counts": {
         "S": 5,
-        "B": 6,
+        "B": 7,
         "X": 1
       },
       "invariants": [],
@@ -1978,7 +2125,11 @@
         "KB-shared-11-14",
         "KB-shared-11-15",
         "KB-shared-11-16",
-        "KB-shared-11-17"
+        "KB-shared-11-17",
+        "KB-shared-11-18",
+        "KB-shared-11-19",
+        "KB-shared-11-20",
+        "KB-shared-11-21"
       ],
       "edges": 0
     },
@@ -2016,10 +2167,10 @@
       "counts": {
         "S": 5,
         "B": 2,
-        "X": 0
+        "X": 2
       },
       "invariants": [],
-      "edges": 0
+      "edges": 4
     },
     {
       "layer": "shared",
@@ -2153,7 +2304,9 @@
         "KB-bot-11-11",
         "KB-bot-11-12",
         "KB-bot-11-13",
-        "KB-bot-11-14"
+        "KB-bot-11-14",
+        "KB-bot-11-15",
+        "KB-bot-11-16"
       ],
       "edges": 0
     },
@@ -2164,7 +2317,7 @@
       "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
       "counts": {
         "S": 0,
-        "B": 3,
+        "B": 4,
         "X": 1
       },
       "invariants": [],
@@ -2177,7 +2330,7 @@
       "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
       "counts": {
         "S": 3,
-        "B": 7,
+        "B": 8,
         "X": 0
       },
       "invariants": [],
@@ -2216,7 +2369,7 @@
       "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
       "counts": {
         "S": 0,
-        "B": 3,
+        "B": 5,
         "X": 0
       },
       "invariants": [],
@@ -2340,6 +2493,34 @@
       "to": "client:13",
       "type": "produces",
       "note": "the client consumes the msg batch",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.2-8",
+      "to": "KB-host-12-11",
+      "type": "consumes",
+      "note": "the host blockedByFor names the blocker",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.2-8",
+      "to": "KB-bot-13.1-5",
+      "type": "produces",
+      "note": "the bot's live blockedBy field",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.2-9",
+      "to": "KB-host-12-12",
+      "type": "consumes",
+      "note": "the host attaches the per-tick field",
+      "crossLayer": true
+    },
+    {
+      "from": "KB-shared-13.2-9",
+      "to": "KB-bot-13.1-5",
+      "type": "produces",
+      "note": "the bot's per-snapshot blocker",
       "crossLayer": true
     },
     {

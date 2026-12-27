@@ -3,7 +3,7 @@
 > The ubiquitous language of the arena. A term here means the same thing in every
 > layer; the source section is the authority.
 
-*Last verified: 2026-12-18 @ 3870b9f.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 | Term | Definition | Source | Aliases |
 |---|---|---|---|
@@ -34,5 +34,11 @@
 | step runtime | The R3 per-run `Step` lifecycle owner (`brain/runtime.ts`): one instance per action/target, the committed-crossing suppression, the shared failed/stuck one retry and the persistent exhausted entry | `bot §3`; `bot §13.7` | StepRuntime, Step, R3 runtime |
 | alternative stand | The R3d second stand action `standAlt:<key>` (shared `alternativeStandAction`) and its clear-ring point (`alternativeStandPoint`), chosen after the primary `standAt` one retry exhausts | `bot §3`; `shared §7` | standAlt, alternativeStandAction |
 | velocity book | The per-run fixed-tick `VelocityBook` (`nav/velocity.ts`): sorted peer poses, the 1.0 m teleport rejection | `bot §13.6` | VelocityBook, velocity history |
+| exact DAG | The raw static bake (`web/game/spatial-dag.json`, 7,080 triangles, hash `5bd3942c`) served as the static geometry; the 1,654 AABBs remain the separate host collision set | `shared §6`; `shared §13.2`; `host §13.1` | raw DAG, static DAG |
+| dynamic blocker overlay | Queried on top of the static DAG: the shut-door `doorLeafBox`, the lift `elevatorDynamicBoxes`, mesh props and pawn capsules | `shared §6`; `shared §11` | dynamic overlay, lift boxes |
+| DAG range-finder | The 412 `createDagRangeSensor`: full/sliding/attention fan, world-space surface cache and fresh dynamic overlay; gym/probe only today | `bot §3`; `bot §13.6` | 412 sensor, DAG nav sensor |
+| gap planner | The 412 `createGapPlanner`: goal-in-gap, commit/hysteresis, final approach, 392 braking and 416 `escapeNow`; reports the 405 token-wait and never opens a door | `bot §3`; `bot §13.6` | follow-the-gap |
+| blockedBy | The named host collision blocker (`BlockedBy`) mapped from the kernel's `lastBlocker`; the live snapshot field is distinct from the welcome's connect-time field | `host §12`; `shared §13.2` | collision blocker, lastBlocker |
+| team gate | The 419 rank-ordered `crossPortal` chain: the lead rank 0 requests first; each follower waits on the previous rank's done claim before its 405 token | `bot §3`; `bot §11` | rank gate, 419 gate |
 Term drift is a finding: if a section renames a term, this table is updated in the
 same pass and the `kb-index`/`kb-section-refs` lints keep the links honest.

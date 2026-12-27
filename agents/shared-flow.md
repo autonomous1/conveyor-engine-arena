@@ -15,7 +15,7 @@ Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 `floorIndexFor` rebuild 0.89 ms, `DoorBlockers.sync` 33 µs, `hasLineOfSight`
 3.8 µs, F1–F10/H1–H11) are cited, not re-derived.
 
-*Last verified: 2026-12-18 @ 3870b9f.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 ## 1. Layer map
 
@@ -147,7 +147,8 @@ the reference, `sweepSegment` is grenade-only and linear (F1).
 
 ## 6. Nav
 
-**Owns:** the occupancy grid, region graphs, route nets, and the follower.
+**Owns:** the exact static DAG and its dynamic blocker overlay, the occupancy
+grid, region graphs, route nets, the bounded start wedge and the follower.
 
 `navBoxes` (`nav/grid.ts`) flattens the view AABBs + door leaves into
 floor boxes; `buildGrid` (-ish) makes the occupancy grid.
@@ -165,6 +166,21 @@ the far-leaf side; the legal set is the portal nearest the target then the pad.
 stand/target and the team centroid); `follow.ts` names an aperture wedge at 20
 ticks (`APERTURE_STUCK_TICKS`; `FollowStep.reason: "aperture"`) and the 324
 yield is `shouldYield` (the lower id leads, both directions).
+
+**The exact static DAG and the dynamic overlay (413/421/422/429).**
+`world-loader.ts` serves the raw `web/game/spatial-dag.json` as the static DAG
+(7,080 triangles, 182 nodes, hash `5bd3942c`); `withDagAabbs` is gone. The 1,654
+`ArenaView` AABBs remain the separate host collision set. The dynamic half is
+composed at query time: `shutDoorBoxes` (`bots/cover.ts`) returns the host
+`doorLeafBox` (yaw/hinge/sill y) for every shut leaf, `elevatorDynamicBoxes`
+(`spatial-dag.ts`) selects the lift landing/door-frame AABBs contained within
+each elevator bounds ±0.25 m, and the 412 sensor adds mesh props and pawns per
+scan. `hasLineOfSightDag`/`traceHitscanDag`/`sweepDag` take these boxes as
+`dynamic`; the static DAG never carries a door, lift or pawn. The 402/403
+`planWedge` (`nav/path.ts`) is the bounded contiguous start escape, and the
+464 align/press gate is the shared `doorInReach` use-volume test. The grid/
+`navBoxes` route and the R2 follower remain the production walk; the 412 DAG
+sensor/gap (`nav/dag-sensor.ts`/`nav/gap.ts`) is the gym/probe and is partial.
 
 ## 7. Bots
 

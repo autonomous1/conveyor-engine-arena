@@ -5,7 +5,7 @@ state model (§13.1–§13.6) and the open gaps (§14). The runtime flow (§1–
 in `agents/bot-flow.md`; the section numbers are the pre-split ones, so a task
 that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 
-*Last verified: 2026-12-18 @ 3870b9f.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 ## 11. Invariant index
 
@@ -15,9 +15,9 @@ that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 | KB-bot-11-1 | `createCommandHost` | one dispatch at a time; a second dispatch while busy rejects with `code:1,why:"busy"` | test/bot-commands.test.ts::dispatch_rejects_while_busy | — | — | 2026-12-05 @ ef07fea |
 | KB-bot-11-2 | `openMailbox.poll` | a row at most once until the inbox is truncated; a truncated inbox restarts at zero | test/bot-mailbox.test.ts::mailbox_polls_only_new_rows_and_restarts_after_truncation | — | — | 2026-12-05 @ ef07fea |
 | KB-bot-11-3 | `PortalQueue` | FIFO within a priority; one granted bot per door; release grants the next head; a TTL frees a lost holder | test/bot-portal-queue.test.ts::portal_queue_grants_one_at_a_time | @invariant | — | 2026-12-16 @ ec92bc1 |
-| KB-bot-11-4 | `navigateCrossPortal` | request/slot/wait/align/press/thread/clear/release; the follower's arrived is the arrival contract (336); the seam never retries — the R3 runtime owns the one retry; no alternate-target fallback (344) | test/bot-nav-fallback.test.ts::bot_nav_target_has_no_fallback_branches | — | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-4 | `navigateCrossPortal` | request/gate/align/press/cross/doneClaim/clear/release; the 405 token/queue and the 419 rank gate (lead first; followers wait on the previous done claim); the slot follows the live queue head; press on `arrived` or the `doorInReach` use-volume overlap (464); the R3 runtime owns the one retry; no alternate-target fallback (344) | test/bot-nav-slot.test.ts::r5_crossPortal_slot_follows_the_live_queue_head | @invariant | — | 2026-12-27 @ 428f6d6 |
 | KB-bot-11-5 | `createNavigator` | the NavTarget union (goTo/goToDoor/crossPortal/standAt/standAlt/ride/rideTo/unlock/pickup/walkPoint) goes through Navigator.navigate; the typed NavState owns plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected; the 325 team-door pin/step is one source | test/bot-nav-target.test.ts::bot_nav_target_accepts_every_union_kind_and_the_typed_state | — | — | 2026-12-18 @ 3870b9f |
-| KB-bot-11-6 | `createCommandHost` | the hunt's friend/foe (302) and foes-only switch/elimination (306); the arm hall-lock and crate bounds (313/314); the live brain swap (294); one dispatch at a time | test/bot-brain-arm.test.ts::arm_hall_lock_prefers_a_local_crate_over_a_nearer_other_place_one | — | — | 2026-12-16 @ ec92bc1 |
+| KB-bot-11-6 | `createCommandHost` | one dispatch at a time; the hunt's friend/foe (302) and foes-only switch/elimination (306); the arm hall-lock/crate bounds (313/314); the live brain swap (294); the runMission/arm/reload/attack calls require the resolved P1 policy (brain policy missing otherwise), and the arm result is honest only when the pickup mission code is 0 (411) | test/bot-brain-arm.test.ts::arm_hall_lock_prefers_a_local_crate_over_a_nearer_other_place_one | — | — | 2026-12-27 @ 428f6d6 |
 | KB-bot-11-7 | `loadTeam` | the closed team file: unique seats, a model in the view's choices, a brain path or role+risk that resolves, spawn/friends/foes/objective; the loader never mutates the view; memberAt is the per-seat member | test/bot-team-json.test.ts::team_loader_validates_the_closed_schema | @invariant | — | 2026-12-16 @ ec92bc1 |
 | KB-bot-11-8 | `createBotFollower` | the R2d bot-local ORCA follower: the shared safety (shouldYield/probe/slide/contact-hold) plus linearProgram2/linearProgram3; the per-run velocity book; the doctrine.nav params; no wall-clock/random; the period-6/336 arrival | test/bot-nav-follower.test.ts::bot_follower_runs_the_orca_with_the_shared_safety_and_logs_the_params | — | — | 2026-12-17 @ 2dfba8d |
 | KB-bot-11-9 | `createVelocityBook` | the fixed-tick velocity book: sorted peer ids, the 1.0 m teleport rejection, the finite-difference planar velocity; no wall-clock/random | test/bot-nav-follower.test.ts::bot_follower_velocity_book_is_fixed_tick_and_rejects_a_teleport | — | — | 2026-12-17 @ 2dfba8d |
@@ -26,6 +26,8 @@ that names `bot-kb` §13 still means this §13. `agents/bot-kb.md` is the index.
 | KB-bot-11-12 | `createMissionSense` | the sense imports no policy/planner/steps module and reads only the session plus its injected options | test/bot-brain-split.test.ts::brain_split_import_graph | @invariant | — | 2026-12-18 @ 3870b9f |
 | KB-bot-11-13 | `choosePlan` | the plan cache and the team door pin/crossing guard stay in the brain entry; the planner only chooses the plan | test/bot-brain-split.test.ts::brain_split_keeps_the_loop_and_the_team_pin_in_the_brain | @invariant | — | 2026-12-18 @ 3870b9f |
 | KB-bot-11-14 | `createStepBinding` | each plan-step kind has one binder and the step adapters choose no stand/door/route | test/bot-plan-seams.test.ts::plan_step_map_covers_every_kind | @invariant | — | 2026-12-18 @ 3870b9f |
+| KB-bot-11-15 | `createDagRangeSensor` | the 412 DAG range-finder: the full/sliding/attention fan, a world-space surface cache and a fresh door/lift/prop/pawn overlay; the scan feeds the gym's gap planner; the production brain still uses the shared route/grid and the R2 follower (partial) | — | — | — | 2026-12-27 @ 428f6d6 |
+| KB-bot-11-16 | `createGapPlanner` | the 412 follow-the-gap local planner: goal-in-gap, commit/hysteresis, final approach, 392 braking and 416 escapeNow; reports 405 token-wait and never opens a door; gym/probe only until production wiring (partial) | test/bot-nav-gap.test.ts | — | — | 2026-12-27 @ 428f6d6 |
 <!-- /generated -->
 
 ## 12. Layer map
@@ -52,6 +54,7 @@ cross-layer contract is `agents/shared-model.md` §13.
 | KB-bot-13.1-2 | B | input sequence | `inputSeq` (`input.ts`) | number | — | `sendInput` | monotonic; reset by `resetSeq` |
 | KB-bot-13.1-3 | B | reconnect policy | `reconnect` | `"auto" \| "abort"` | — | `connectBot` | per session |
 | KB-bot-13.1-4 | X | socket | `SocketLike` (`socket.ts`) | `ws` / browser socket | — | `connectBot` | per session |
+| KB-bot-13.1-5 | B | live blocker | `BotSession.blockedBy` / `welcomeBlockedBy` (`connection.ts`) | `BlockedBy \| undefined` | — | `asSnapshot` frames / the welcome | per snapshot; absent when free; the welcome field is connect-time |
 <!-- /generated -->
 
 ### 13.2 World
@@ -69,6 +72,7 @@ cross-layer contract is `agents/shared-model.md` §13.
 | KB-bot-13.2-8 | B | landed | `landed` ring | `GrenadePose[16]` | — | stop poses | ring; oldest dropped |
 | KB-bot-13.2-9 | S | player ids | `playerIds` set | entity id | — | `players` frames | per session |
 | KB-bot-13.2-10 | S | scene graph/regions | `graph`, `regions` | parsed | — | welcome or preload | boot-only |
+| KB-bot-13.2-11 | B | collision radius | `world.pawnRadius` / `PawnPose.radius` (`world.ts`) | self view.radius (owned player 0.45; QA/unowned 0.4; static fallback) | — | the self snapshot `view.radius` | per self view; static fallback before the first self view |
 <!-- /generated -->
 
 ### 13.3 Command host
@@ -110,6 +114,8 @@ cross-layer contract is `agents/shared-model.md` §13.
 | KB-bot-13.6-1 | B | movement target/state | `NavTarget`/`NavState` (`nav/service.ts`) | the 10 target kinds; plan/stand/resolvedStand/standYawSet/operatorId/sticky/collected | — | `Navigator.navigate`/the target setter | per target step; sticky/collected per goal |
 | KB-bot-13.6-2 | B | portal reservations | `PortalQueue`/`portalQueue` (`portal-queue.ts`) | tickets/grants per door | door id → active/rows | `request`/`release`/`expire` | per crossing; the TTL frees a lost holder |
 | KB-bot-13.6-3 | B | velocity history | `VelocityBook` (`nav/velocity.ts`), the per-run book in the NavContext | sorted peer/self poses; ticks/jumps | — | `observe`/`createVelocityBook` | per brain run; the fixed virtual tick |
+| KB-bot-13.6-4 | B | DAG scan/cache (412 gym) | `createDagRangeSensor` (`nav/dag-sensor.ts`) | surface-cache cells; scan intervals; cache scope | — | `scan` | per gym/bot world; cache scope fixed at creation; not production-wired |
+| KB-bot-13.6-5 | B | gap commit/hysteresis (412 gym) | `createGapPlanner` (`nav/gap.ts`) | commit ticks; last target | — | `plan` | per planner; across plans; not production-wired |
 <!-- /generated -->
 
 ### 13.7 Step runtime
@@ -142,6 +148,16 @@ the owner of the step lifecycle).
   readiness remain before R5 (333). The 346/347/339 are separate.
 - **R5 navigation readiness** — 333 is next; it owns the final corridor/room
   goals, the per-scenario contacts and the 0 collisions/0.5 bot/s/stuck gate.
+- **DAG navigation is partial (2026-12-27).** The 412 `nav/dag-sensor.ts`/
+  `nav/gap.ts` are in `src` but only the `--tree proto` gym (`tests/dag-gym.ts`)
+  consumes them; the production brain still uses the shared
+  `planPath`/`planWedge` route/grid and the R2 follower. The 413 exact DAG,
+  421/422 `doorLeafBox`, 429 lift overlay and 431/435/437/440/441 live
+  `blockedBy` are in the shared/host layer; the 460/463/465 migrations are in
+  `src`; the 466 proto POC removes the 447/451 `standTarget` narrow and is not
+  yet migrated. The 412 sensor/gap gate, the 415/416/outside tests and the 466
+  4/4 code=0/2-bot gate are not met; the DAG nav is the current work, not a
+  completed replacement.
 - **Cover-fire tempo** — the 312 match is a silent draw; the GA tuning and G2 gate
   remain.
 - The door thread's 1.5 / 0.25 / 0.4 / 0.27 corridor still has no offline suite

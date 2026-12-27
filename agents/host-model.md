@@ -6,7 +6,7 @@ state model (§13), the known quirks, and the layer map. The runtime flow
 ones, so a task that names `host-kb` §13 still means this §13.
 `agents/host-kb.md` is the index.
 
-*Last verified: 2026-12-16 @ ec92bc1.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 ## 11. Hot-path table
 
@@ -54,6 +54,9 @@ Existing `@invariant`s that protect this layer (from the codemap):
 | KB-host-12-8 | `resolvedScopes` | extras never remove a default scope | test/server-invariants.test.ts::resolved_scopes_keep_defaults | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-host-12-9 | `createArenaMessages` | one `seq` per sender, monotonic; a row leaves the queue only by `tick` or `drop` | test/messages.test.ts::msg_batches_and_stamps_the_sender | @invariant | D12 | 2026-12-05 @ ef07fea |
 | KB-host-12-10 | `createMatchTelemetry` | the per-match sink counts fire/hit/wound/death/health and its snapshot() is pure; the GA reads the row, not an internal array | test/fire-telemetry.test.ts::the_sink_counts_the_sequence | — | — | 2026-12-16 @ ec92bc1 |
+| KB-host-12-11 | `blockedByFor` | the kernel's lastBlocker maps to the named BlockedBy (elevator from lift:, pickups/props, door/pawn/bounds, plain aabb); the 1,654 AABBs, exact DAG and collision are unchanged | test/collision-telemetry.test.ts::collision_telemetry_names_the_elevator_blocker | @invariant | — | 2026-12-27 @ 428f6d6 |
+| KB-host-12-12 | `liveBlockedBy` | the owned pawn's live blocker is attached to the SnapshotEnvelope for each tick and absent when free; the welcome's connect-time blockedBy stays distinct | test/live-blockedby.test.ts::live_blockedby_names_the_elevator_in_the_snapshot | @invariant | — | 2026-12-27 @ 428f6d6 |
+| KB-host-12-13 | `ownedForClient` | a client's owned pawn is the replicator's ownedEntity with the gateway fallback; the QA seats resolve through it for the live blocker and held input | test/live-blockedby-qa.test.ts::live_blockedby_qa_seat_resolves_through_the_replicator | @invariant | — | 2026-12-27 @ 428f6d6 |
 <!-- /generated -->
 
 Missing, found by this review (report findings, not tags): the grenade body
@@ -99,6 +102,7 @@ stay in the sections linked below and in the codemap. `S`/`B`/`X`: see
 | KB-host-13.2-10 | S | snapshot jobs | `snapStore` | §10, `snapshot-store.ts` | requesterId/id → `SnapJob` | `begin`/`take` | TTL 3 s (`arena-host.ts`) or `take` |
 | KB-host-13.2-11 | B | tick metrics | `metrics` (`game.ts`) | `TickMetrics` (`tick-metrics.ts`) | phase → ms samples (window 200); totals, lag, last report | `beginTick`/`endPhase`/`endTick` | rolling window; reset by `beginTick` |
 | KB-host-13.2-12 | B | token revocation | `createRevocationList` (`auth/tokens.ts`) | `Set<string>` + mtime | jti → revoked | `has` → `reload` | 5 s mtime throttle (`REVOCATION_RELOAD_MS`); missing file = empty |
+| KB-host-13.2-13 | B | named collision blocker | `ArenaSession.blockedBy` / welcome `blockedBy` (`arena-host.ts`) | `BlockedBy \| undefined` | — | `blockedByFor` over the kernel `lastBlocker` | the query is per call; the welcome field is connect-time |
 <!-- /generated -->
 
 ### 13.3 Per-client

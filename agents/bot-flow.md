@@ -6,7 +6,7 @@ single sources. The lane's state — containers, keys, writers, lifetimes — is
 `bot-model.md` §13. `agents/bot-kb.md` is the index; the codemap owns the module
 and line counts.
 
-*Last verified: 2026-12-18 @ 3870b9f.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 ## 1. Boot and connect
 
@@ -117,12 +117,35 @@ pin/step is one source (`TEAMDOOR` is the hall→outside leaf nearest the team
 centroid; no far-side door → no step), and the 325b queue holds (`QUEUE wait`/
 `stand-wait`, bounded by `queueHoldMs`) remain.
 
-A crossing is the 327 `crossPortal` macro (request the token, stable keep-right
-slot, wait, align, press, the 267 passage, clear ≥1.5 m, release). The follower's
-`arrived` is the arrival contract (the 336 fix removed the second 0.35 m gate);
-the token releases on goal/abort/failure/clear; the seam never retries — the R3
-runtime owns the one retry. No alternate-target reroute remains
-(`alternateTargets=0`; the 344 rows are the 337/340 baseline).
+A crossing is the 327/405 `crossPortal` macro: request the 405 token, obey the
+419 rank gate (the lead rank 0 first; followers wait on the previous rank's done
+claim), follow the live queue-head slot, align, press, cross, write the done
+claim, clear ≥1.5 m and release. The follower's `arrived` remains the arrival
+contract (336), and the 464 press also accepts `doorInReach` (the pawn capsule
+already in the host's use volume) when the follower's 0.2 m arrival stops short.
+The token releases on goal/abort/failure/clear; the R3 runtime owns the one retry;
+no alternate-target reroute remains (`alternateTargets=0`; the 344 rows are the
+337/340 baseline). The 466 proto POC removes the 447/451 `standTarget` narrow for
+an outside `stand:point`; it is pending migration, and the production `src` still
+has that narrow.
+
+### The 412 DAG range-finder (partial, gym/probe)
+
+`nav/dag-sensor.ts` (`createDagRangeSensor`) is the 412 DAG range-finder: the
+full/sliding/attention fan (sliding/attention within a 12-ray budget), a
+world-space surface cache and a fresh dynamic overlay for shut doors, lifts, mesh
+props and pawns. `nav/gap.ts` (`createGapPlanner`) is the follow-the-gap local
+planner: goal-in-gap steering, commit/hysteresis, final approach, the 392
+terminal braking and the 416 `escapeNow` shared wedge; it reports the 405
+token-wait and never opens a door. The DAG nav is **partial**: only the 412 gym
+(`tests/dag-gym.ts`, `--tree proto`) consumes these two modules today; the
+production brain still uses the shared `planPath`/`planWedge` route/grid seam and
+the R2 follower. The 413 exact static DAG and the dynamic overlays (421/422
+`doorLeafBox`, 429 lift boxes) are in the shared/host layer; the 460/463/465
+proto→src migrations are in `src`; the 466 proto POC is not yet migrated. The 412
+gate is not met: 2-bot hall/reverse/door cells still have wall/peer/door
+failures, the 415 arm/416 safety/outside tests are red, and the 466 4/4
+code=0/2-bot gate is not achieved.
 
 ### The R2 follower (351)
 
@@ -255,4 +278,6 @@ The resolved brain is one source: `brain-json.ts` (`DEFAULT_DOCTRINE`,
 `resolveBrainFile`/`loadBrain`) and `brain-genome.ts` (`GENE_SPECS`); the GA
 whitelist is `brains/brain-search.json`; the team files are `teams/*.json` read by
 `team-json.ts`. The shared `src/shared/nav/{route,legs,grid,path,follow,stand}.ts`
-remain the geometry/follower/stand sources.
+remain the geometry/follower/stand sources. The 412 `nav/dag-sensor.ts`/
+`nav/gap.ts` are the DAG gym/probe sources; they are not wired into the
+production brain.

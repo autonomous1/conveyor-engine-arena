@@ -6,7 +6,7 @@ shared state model plus the cross-layer contract (§13). The flow (§1–§10) i
 that names `shared-kb` §13 still means this §13.
 `agents/shared-kb.md` is the index.
 
-*Last verified: 2026-12-18 @ 3870b9f.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 ## 11. Invariant index
 
@@ -26,7 +26,7 @@ Existing `@invariant`s and the consumer that relies on each:
 | KB-shared-11-7 | `DoorBlockers` | one obstacle per door | test/server-invariants.test.ts::door_blockers_one_obstacle_per_door | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-shared-11-8 | `SpatialNode` | static-only: a node has no door/pawn kind | test/spatial-dag.test.ts::dag_nodes_are_places_not_dynamic_objects | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-shared-11-9 | `unlock` | the key stays held; one key opens every leaf that names it | test/invariants.test.ts::unlock_keeps_key | @invariant | — | 2026-12-05 @ ef07fea |
-| KB-shared-11-10 | `hasLineOfSightDag` | the DAG holds no door or pawn triangles; a shut door must be in `dynamic` to block | test/spatial-dag.test.ts::dag_los_agrees_with_the_flat_boxes_and_keeps_dynamic | @invariant | — | 2026-12-05 @ ef07fea |
+| KB-shared-11-10 | `hasLineOfSightDag` | the static DAG holds no door, lift or pawn geometry; a shut door (doorLeafBox), lift boxes (elevatorDynamicBoxes), prop or pawn must be in `dynamic` to block | test/spatial-dag.test.ts::dag_los_agrees_with_the_flat_boxes_and_keeps_dynamic | @invariant | — | 2026-12-27 @ 428f6d6 |
 | KB-shared-11-11 | `sweepIndexed` | the same closest hit as `sweepSegment` | test/grenade-sweep.test.ts::grenade_sweep_indexed_matches_linear | @invariant | — | 2026-12-05 @ ef07fea |
 | KB-shared-11-12 | `portalAllowed` | a hall↔outside step excludes the interior-room door and the far-leaf side; the legal set is per plan | test/nav-route.test.ts::choose_portal_excludes_the_interior_and_far_leaf | @invariant | — | 2026-12-16 @ ec92bc1 |
 | KB-shared-11-13 | `choosePortal` | the chosen portal is the legal pad-side leaf nearest the target then the pad; a portal with no legal side keeps all candidates | test/nav-route.test.ts::choose_portal_prefers_the_pad_side_leaf | @invariant | — | 2026-12-16 @ ec92bc1 |
@@ -34,6 +34,10 @@ Existing `@invariant`s and the consumer that relies on each:
 | KB-shared-11-15 | `groundActions` | a stand goal grounds the primary standAt plus the R3d standAlt alternative; the host's reach goals get no alternative | test/goap-stand.test.ts::shared_stand_goal_grounds_the_alternative_stand_action | — | — | 2026-12-18 @ 3870b9f |
 | KB-shared-11-16 | `alternativeStandAction` | the alternative is a distinct standAlt:<key> action with the primary's STAND effect; the penalty keeps the primary cheaper | test/goap-stand.test.ts::shared_alternative_stand_action_adds_the_penalty | @invariant | — | 2026-12-18 @ 3870b9f |
 | KB-shared-11-17 | `alternativeStandPoint` | the nearest clear point in the stand's place, 0.4–1.0 m from the resolved stand | test/goap-stand.test.ts::shared_alternative_stand_point_is_the_clear_ring | @invariant | — | 2026-12-18 @ 3870b9f |
+| KB-shared-11-18 | `shutDoorBoxes` | every shut leaf's dynamic box is the host `doorLeafBox` (yaw/hinge/sill y), so DAG LOS/cover and the host collision agree | test/bot-cover.test.ts::shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor | @invariant | — | 2026-12-27 @ 428f6d6 |
+| KB-shared-11-19 | `elevatorDynamicBoxes` | the lift landing/door-frame AABBs contained within the elevator bounds ±0.25 m are the dynamic overlay; the raw static DAG and the 1,654 collision AABBs are unchanged | test/spatial-dag.test.ts::elevator_dynamic_overlay_composes_the_a_hall_elevator | @invariant | — | 2026-12-27 @ 428f6d6 |
+| KB-shared-11-20 | `planWedge` | the bounded contiguous escape from the actual pose to a same-place clear start at pawnRadius + clearance; the normal planPath still reports start-blocked | test/nav-path.test.ts::plan_wedge_returns_a_contiguous_escape_from_the_host_face | @invariant | — | 2026-12-27 @ 428f6d6 |
+| KB-shared-11-21 | `doorInReach` | true when the pawn capsule overlaps the door's use volume; the conservative squared-distance reject never rejects a real overlap; the 464 align/press gate uses it | test/door-reach.test.ts::door_reach_matches_pick | — | — | 2026-12-27 @ 428f6d6 |
 <!-- /generated -->
 
 
@@ -97,10 +101,12 @@ linked from the `X` rows rather than restated here.
 | KB-shared-13.2-1 | S | manifest view | `ArenaView` (`arena-view.ts`) | type | placements, bounds, spawn points, doors, aabbs, pickups, elevators, sounds | `game-manifest.ts` | boot-only |
 | KB-shared-13.2-2 | S | scene graph | `SceneGraph` (`scene-graph.ts`), `parseSceneGraph` | places/portals maps | id → place / portal | manifest load | boot-only |
 | KB-shared-13.2-3 | B | door locks (advisory) | `locksMatch`, `applyDoorLock` | portal fields | door id → `locked`/`key` | `parseSceneGraph`, rewritten from the compiled door | boot-only; **the door wins** |
-| KB-shared-13.2-4 | S | spatial DAG | `SpatialDAG` (`spatial-dag.ts`), `loadSpatialDAG` | chunks/nodes | node id → bounds | manifest load | boot-only |
+| KB-shared-13.2-4 | S | spatial DAG | `SpatialDAG` (`spatial-dag.ts`), `loadSpatialDAG` | chunks/nodes; the raw exact bake (7,080 tris, hash 5bd3942c) | node id → bounds; the 1,654 AABBs are the separate host collision set | manifest load; `withDagAabbs` is gone (413) | boot-only |
 | KB-shared-13.2-5 | B | canonical hashes | `canonicalJson` (`scene-graph.ts`), `sha256Hex` | strings | — | host boot | one-shot |
 | KB-shared-13.2-6 | S | place lookups | `indexGraph`, `stopOf`, `placeAt`, `isElevatorShaft` | maps | id → place; point → place | boot + per query | boot maps; queries stateless |
-| KB-shared-13.2-7 | S | player capsule | `player.radius`/`player.height` (`web/game/arena.game.json`) → `ArenaView.pawnRadius`/`pawnHeight` | numbers | — | `compileGame` (`game-manifest.ts`) | boot-only; the 0.40 m radius sets the door strip (270) |
+| KB-shared-13.2-7 | S | player capsule | `player.radius`/`player.height` (`web/game/arena.game.json`) → `ArenaView.pawnRadius`/`pawnHeight` | numbers; the static `ArenaView.pawnRadius` is 0.40; the owned player's snapshot `view.radius` is 0.45 (423) | — | `compileGame` (`game-manifest.ts`); per-pawn `view.radius` in the snapshot | boot-only; the 0.40 m radius sets the door strip (270); the 0.45 owned player is the bot's collision radius (423) |
+| KB-shared-13.2-8 | X | named collision blocker | `BlockedBy` (`arena-view.ts`) | kind/component/id/source/axis/push/moved/x/y/z | — | host `blockedByFor` over the kernel `lastBlocker` | per entity/tick |
+| KB-shared-13.2-9 | X | snapshot blocker field | `SnapshotBlockedBy` (`arena-view.ts`), `asSnapshot` (`wire.ts`) | `{ blockedBy?: BlockedBy }` | — | host `liveBlockedBy`; the wire pass-through | per snapshot; absent when free |
 <!-- /generated -->
 
 ### 13.3 Authority containers (host-owned; shared factories)
@@ -162,7 +168,7 @@ One row per entity; the containers are the §13.1–§13.5 rows and the layer KB
 | ID | entity | shared factory / type | host container | client copy | test |
 |---|---|---|---|---|---|
 | KB-shared-13.6-1 | Pawn | `createPawnHealth`, `createPawnKit`, `createPickupHost`, `HeldInputs` | `health.rows` (hp), `kit` (ammo/weapon), `pickupHost` bags (keys), `held` (input) — host §13.4; `claimHost.table` (claim) — host §13.2 | `pawnVital`, the pawn layer, the owned prediction — client §13.2 | test/health.test.ts, test/pickup.test.ts, test/bot-client.test.ts |
-| KB-shared-13.6-2 | Door | `doorLeafBox`, `doorUseVolume` (`doors.ts`) | `doorHost`'s state Map + the live blockers — host §13.2 | `doorOpen` + the leaf swing — client §13.2 | test/door-block.test.ts, test/door-lock.test.ts, test/door-swing.test.ts |
+| KB-shared-13.6-2 | Door | `doorLeafBox`, `doorUseVolume`, `doorInReach` (`doors.ts`); `shutDoorBoxes` (`bots/cover.ts`) | `doorHost`'s state Map + the live blockers — host §13.2 | `doorOpen` + the leaf swing — client §13.2 | test/door-block.test.ts, test/door-lock.test.ts, test/door-swing.test.ts, test/bot-cover.test.ts, test/door-reach.test.ts |
 | KB-shared-13.6-3 | Cab | `ElevatorRuntime`, `stopForKey` (`elevators.ts`) | cabs + `riders` — host §13.2 | `cabState`/`cabPick` + the cab render — client §13.2 | test/bot-elevator.test.ts, test/elevator-exit.test.ts |
 | KB-shared-13.6-4 | Pickup | `createPickupHost` (`pickups.ts`) | remaining/byId/bags — host §13.4 | the visual removal on the `pickup` frame — client §13.2 | test/pickup.test.ts |
 | KB-shared-13.6-5 | Claim | — (host-only) | `claimHost.table` — host §13.2 | none (the welcome/`claims` frame only) | test/claims.test.ts |

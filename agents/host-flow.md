@@ -15,7 +15,7 @@ The arena loader is `src/server/world-loader.ts`; the numbers come from
 `world.listObstacles()`, `view.doors`, `view.elevators`, `view.pickups`, and
 `agents` after `loadArena()`.
 
-*Last verified: 2026-12-16 @ ec92bc1.*
+*Last verified: 2026-12-27 @ 428f6d6.*
 
 ## 1. Boot and composition
 
@@ -224,6 +224,27 @@ and allocates a fresh sorted 98-row array. It also allocates `followOthers`
 (`src/shared/nav/grid.ts`). The arbiter is latched per mind
 (`src/shared/bots/arbiter.ts`); its latches survive a calm reading until
 outside.
+
+**The exact DAG and the dynamic blocker overlay.** `world-loader.ts` loads the
+raw `web/game/spatial-dag.json` as the static DAG (7,080 triangles, 182 nodes,
+hash `5bd3942c`); `withDagAabbs` is gone. The 1,654 `view.aabbs` remain the host
+collision set; the host's collision and shot paths are unchanged. The manifest
+marks the elevator lift boxes `mesh: true`/`source: "lift:<id>"`;
+`arena-host.ts` composes `liftBoxes()` into spawn/claim, cover/LOS and
+`hasLineOfSightDag`. `shutDoorBoxes` now returns the host `doorLeafBox`
+(yaw/hinge/sill y); the host's `doorLeafBox` and the 1,654 AABBs are unchanged.
+
+**Named collision telemetry.** The kernel records the last collision blocker
+per entity (`lastBlocker`). `blockedByFor` maps it to a named `BlockedBy`
+(elevator from `lift:`, pickup/prop, door/pawn/bounds, plain aabb). The 431 query
+is `ArenaSession.blockedBy(id)`; the welcome carries the owned pawn's
+connect-time `blockedBy`; `liveBlockedBy` attaches the owned pawn's per-tick
+field to each `SnapshotEnvelope` (`SnapshotBlockedBy`), and `ownedForClient`
+resolves the client seat through the replicator with the gateway fallback. The
+welcome, query and per-tick fields are distinct; the bot's `BotSession` keeps
+the live and welcome fields separate. The host's 1,654 AABBs, collision radius
+and exact DAG are unchanged; the 423 bot reads its own snapshot `view.radius`
+for its collision radius.
 
 ## 9. Health, audit, pickups
 
