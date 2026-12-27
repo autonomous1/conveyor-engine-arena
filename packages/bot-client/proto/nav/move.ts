@@ -20,7 +20,7 @@ import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/
 import { planPath, planWedge, type WedgePlan } from "../../../../src/shared/nav/path.js";
 import type { BakedRegionsFile } from "../../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
-import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../../src/shared/pickups.js";
+import { capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shared/scene-graph.js";
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
 
@@ -60,26 +60,7 @@ export function extendWedgeGoal(
   if (len <= 1e-6) return { clear, goal: clear };
   const ux = dx / len;
   const uz = dz / len;
-  const variant480 = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CE_480_VARIANT;
-  const view0 = navView(session, omit);
-  let view = view0;
-  if (variant480 === "A") {
-    // 480 A: the pickup trigger boxes are not walls (the bot collisionBoxes and
-    // the 479 startBoxes skip them); the ext's navBoxes includes them, and the
-    // present arm pickup blocked the seat-2 ext at the 0.30 m segment.
-    const pickupSrc = new Set<string>();
-    for (const id of session.world.pickups()) {
-      pickupSrc.add(id);
-      pickupSrc.add(pickupBoxSource(id));
-    }
-    view = {
-      ...view0,
-      aabbs: view0.aabbs.filter((box) => {
-        const source = box.source ?? "";
-        return !source.endsWith("-box") && source !== "aabb" && !pickupSrc.has(source);
-      }),
-    };
-  }
+  const view = navView(session, omit);
   const cabs = session.world.cabs?.() ?? [];
   const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
   const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
@@ -384,7 +365,14 @@ export function navView(session: BotSession, omit: ReadonlySet<string>) {
   const bodies = session.world.doors();
   const byId = new Map(bodies.map((door) => [door.id, door]));
   return {
-    aabbs: session.world.aabbs.filter((box) => !box.source || !omit.has(box.source)),
+    aabbs: session.world.aabbs.filter((box) => {
+      // 481: the pickup trigger boxes are not walls; the follower collisionBoxes
+      // and the 479 startBoxes skip the -box/aabb boxes, so the planner/wedge/
+      // route navView must too (the crate -box false-blocked the 480 ext).
+      const source = box.source ?? "";
+      if (source.endsWith("-box") || source === "aabb") return false;
+      return !source || !omit.has(source);
+    }),
     doors: doorList(session).map((door) => {
       const live = byId.get(door.id);
       return live ? { ...door, open: live.open, locked: live.locked } : door;
