@@ -20,7 +20,7 @@ capability row. The `#` is the stable capability ID; experiments use task
 numbers. The former rows 43/46 (tasks 256/263) and the former rows 67–79 tasks
 374–392 now live there (the 388 and 391/392 rows are tasks 388 and 391/392).
 
-*Last verified: 2026-12-27 @ 38d5b62.*
+*Last verified: 2026-12-27 @ 7c0aafe.*
 
 | # | Behaviour proven | Script | Primary evidence | Status | Disposition |
 |---|---|---|---|---|---|
@@ -90,6 +90,7 @@ numbers. The former rows 43/46 (tasks 256/263) and the former rows 67–79 tasks
 | 66 | T1 react-to-contact and assault drill (`315`): the live `TACTICS`/`UNDERFIRE`/overwatch path and the scoped gate; the 2-bot/NPC and mate-ammo cases remain open. | `proto/tactics.ts`; `proto/brain/steps.ts`; `proto/brain.ts`; `probe/command-suite.ts`; `probe/tactics-check.ts` | `plan/dsh-tasks/reports/live-2026-12-19-315-react-assault.md` | proven | open |
 | 67 | Outside `stand:point` goal forces the pinned team-door `crossPortal` once the 447/451 narrow is removed (`466`): three after hosts each 4/4 `TEAMSTEP`; host 2 4/4 `CROSS`/`PLACE to=outside`, 3/4 `code=0`; hosts 1 and 3 only the lead seat crossed (1/4 outside, 0/4 `code=0`); residuals are the 401 wall wedge (arm or control) → 405 gate chain and the outside stand exhaustion under threat replans (230/322/325b). | `packages/bot-client/proto/brain.ts` | `plan/dsh-tasks/reports/466-stand-point-team-door.md` | proven (mechanism; 4/4 code 0 residual) | open |
 | 68 | `beginStand` wedge-arrival guard (`469`): an `isWedge(walked)` arrival re-plans to `spread` and returns `failed` on the second wedge (`finish ... failed` at `-32.01,23.59` instead of `done`); the 466 host-1 witness still never leaves `-32.08,23.52` (the 0.30 m wedge goal is outside the follower `ARRIVE_XZ` 0.2 but inside the 409 terminal-brake dead zone of 0.70 m), ending `code=2` in 18.7 s (was 180 s timeout); control 2/4, outside 4/4 `TEAMSTEP`/1 crossing, arm 4/4; the 409 terminal-brake/start-wedge reach is the remaining blocker; 470 is the bounded follower spike. | `packages/bot-client/proto/nav/service.ts` | `plan/dsh-tasks/reports/469-beginstand-wedge.md` | proven (guard; witness reach blocked) | open |
+| 69 | Reload precedence (`472`): the untried 284 team assignment is the first candidate across the full pool; all 8 seats' first `RELOAD start` = their `ASSIGN`, 8/8 distinct (before: 3 distinct per 4-seat team, duplicate `5-06`/`5-6`; the 307 local-first deferred the assigned outdoor crates); `TEAMDOOR` 8/8 and `TEAMSTEP` 6/8 before the stop; arms 4/4; the 474 completion gate (`code === 0 && ammo > 0`; the pickup failed after the crate was taken) remains, no `RELOAD done`. | `packages/bot-client/proto/commands.ts` | `plan/dsh-tasks/reports/472-reload-precedence.md` | proven (precedence; 474 completion open) | open |
 
 Tuning pointers: the cover-fire/tactics series (374–392), the freeze split
 (140/147) and the negative 256/263 rows are in [`experiments.md`](experiments.md);

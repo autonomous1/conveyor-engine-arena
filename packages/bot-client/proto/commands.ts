@@ -939,8 +939,11 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
     const reloadLocal = reloadHere === "" ? [] : fresh.filter((row) => row.place === reloadHere);
     // 307: local-first, but fall back once every local crate is tried.
     const freshPool = reloadLocal.some((row) => !tried.has(row.item.id)) ? reloadLocal : fresh;
+    // 472: an untried 284 team assignment is the first candidate across the full
+    // pool (the assigned crate is outdoor); local-first applies only when there is
+    // no untried assignment. A gone assigned crate falls through to the normal rank.
     const base = assigned && !tried.has(assigned)
-      ? [...freshPool.filter((row) => row.item.id === assigned), ...freshPool.filter((row) => row.item.id !== assigned)]
+      ? [...fresh.filter((row) => row.item.id === assigned), ...fresh.filter((row) => row.item.id !== assigned)]
       : freshPool;
     const ranked = pin
       ? [...base.filter((row) => row.item.id === pin), ...base.filter((row) => row.item.id !== pin)]
