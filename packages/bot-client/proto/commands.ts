@@ -981,7 +981,7 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
       // fail after the host has taken the crate/ammo (the F1 154/408/409 seam);
       // accept the ammo gain as done and stop instead of taking another crate.
       if (ammo > beforeAmmo || (code === 0 && ammo > 0)) {
-        record(`RELOAD done crate=${crate.id} ammo=${ammo} code=${code}`);
+        record(`RELOAD done crate=${crate.id} ammo=${ammo} code=${code} delta=${ammo - beforeAmmo}`);
         return { ok: true, code: 0, ammo, crate: crate.id };
       }
       lastCode = code !== 0 ? code : 1;
@@ -989,7 +989,7 @@ const reloadCycle = async (pin?: string, claim?: "goal" | "advisory", operatorId
         : code === 2 ? `no-plan:${lastNoPlan ?? "unknown"}`
         : code === 3 ? "timeout"
         : code === 0 ? "no-ammo" : `code:${code}`;
-      record(`RELOAD fail crate=${crate.id} why=${why}`);
+      record(`RELOAD fail crate=${crate.id} why=${why} ammo=${ammo} delta=${ammo - beforeAmmo}`);
       if (retry === 0 && why.startsWith("no-plan:")) continue;
       attempts.push({ crate: crate.id, why });
       break;
