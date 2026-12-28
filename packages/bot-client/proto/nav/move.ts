@@ -16,11 +16,14 @@ import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage
 import { createBotFollower, type BotFollower, type FollowerBox } from "./follow.js";
 import type { VelocityBook } from "./velocity.js";
 import { navBoxes } from "../../../../src/shared/nav/grid.js";
-import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/shared/nav/legs.js";
+import { createNavCache } from "../../../../src/shared/nav/legs.js";
 import { planWedge, type PathPlan, type WedgePlan } from "../../../../src/shared/nav/path.js";
+import { findRegionPath, overlayShutDoors, regionsOf } from "../../../../src/shared/nav/regions.js";
+import { pullString } from "../../../../src/shared/nav/funnel.js";
+import { floorHeight, STEP_HEIGHT } from "../../../../src/shared/movements.js";
 import type { BakedRegionsFile } from "../../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
-import { capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
+import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shared/scene-graph.js";
 import { nodeAt, type SpatialDAG, type SpatialNode } from "../../../../src/shared/spatial-dag.js";
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
@@ -324,22 +327,19 @@ export function bakedRegions(session: BotSession): BakedRegionsFile | undefined 
   return read ? read() : undefined;
 }
 
-function legOpts(session: BotSession, cache: ReturnType<typeof createNavCache>): PlanLegsOptions {
-  const regions = bakedRegions(session);
-  return regions ? { cache, regions } : { cache };
-}
-
 /** The navigation view: the world AABBs and doors with the omitted sources filtered. */
 export function navView(session: BotSession, omit: ReadonlySet<string>) {
   const bodies = session.world.doors();
   const byId = new Map(bodies.map((door) => [door.id, door]));
+  // 481: the pickup trigger boxes are not walls. The 488 narrows the 481
+  // all-`-box` skip to the actual pickup trigger sources: a building/prop
+  // `-box` (the crate-top stand) stays a wall/floor, while the pickup trigger
+  // box does not false-block the arm/reload.
+  const pickupTriggers = new Set((session.world.pickupPlacements?.() ?? []).map((item) => pickupBoxSource(item.id)));
   return {
     aabbs: session.world.aabbs.filter((box) => {
-      // 481: the pickup trigger boxes are not walls; the follower collisionBoxes
-      // and the 479 startBoxes skip the -box/aabb boxes, so the planner/wedge/
-      // route navView must too (the crate -box false-blocked the 480 ext).
       const source = box.source ?? "";
-      if (source.endsWith("-box") || source === "aabb") return false;
+      if (pickupTriggers.has(source) || source === "aabb") return false;
       return !source || !omit.has(source);
     }),
     doors: doorList(session).map((door) => {
@@ -428,6 +428,281 @@ function dagMacroPath(dag: SpatialDAG, start: string, goal: string): string[] | 
   return undefined;
 }
 
+
+/** The 488 inside-place route: reuse the baked region graph (grid-free). */
+function regionPointPath(
+  session: BotSession,
+  graph: SceneGraph,
+  placeId: string,
+  from: { x: number; y: number; z: number },
+  goal: { x: number; y: number; z: number },
+  view: ReturnType<typeof navView>,
+  shut: ReadonlySet<string>,
+): Array<[number, number, number]> | undefined {
+  const file = bakedRegions(session);
+  if (!file) return undefined;
+  const base = regionsOf(file, placeId);
+  if (!base) return undefined;
+  const region = overlayShutDoors(base, view.doors, shut);
+  const found = findRegionPath(region, [from.x, from.y, from.z], [goal.x, goal.y, goal.z]);
+  if (!found) return undefined;
+  const points = pullString(found, undefined).map((p) => [p[0], p[1], p[2]] as [number, number, number]);
+  if (points.length === 0) return undefined;
+  if (Math.hypot(points[0]![0] - from.x, points[0]![2] - from.z) > 1e-4) points.unshift([from.x, from.y, from.z]);
+  return points;
+}
+
+/** True when the baked region polyline is clear at the plan clearance. */
+function outsideRegionClear(
+  points: ReadonlyArray<readonly [number, number, number]>,
+  floorY: number,
+  boxes: ReadonlyArray<{ minX: number; maxX: number; minY?: number; maxY?: number; minZ: number; maxZ: number }>,
+  radius: number,
+  height: number,
+): boolean {
+  const active = boxes.filter((box) => {
+    const lo = box.minY ?? -Infinity;
+    const hi = box.maxY ?? Infinity;
+    return hi > floorY + STEP_HEIGHT && lo < floorY + height;
+  });
+  for (let p = 1; p < points.length; p += 1) {
+    const a = points[p - 1]!;
+    const b = points[p]!;
+    for (const box of active) {
+      if (segmentRectDistance(a[0], a[2], b[0], b[2], box) <= radius) return false;
+    }
+  }
+  return true;
+}
+
+/** True when the 2D segment meets an axis-aligned rectangle (Liang-Barsky). */
+function segmentHitsRect(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const p = [-dx, dx, -dz, dz];
+  const q = [ax - minX, maxX - ax, az - minZ, maxZ - az];
+  for (let i = 0; i < 4; i += 1) {
+    const pi = p[i]!;
+    const qi = q[i]!;
+    if (Math.abs(pi) < 1e-12) {
+      if (qi < 0) return false;
+      continue;
+    }
+    const t = qi / pi;
+    if (pi < 0) {
+      if (t > t1) return false;
+      if (t > t0) t0 = t;
+    } else {
+      if (t < t0) return false;
+      if (t < t1) t1 = t;
+    }
+  }
+  return t0 <= t1;
+}
+
+/** 2D point-to-segment distance. */
+function pointSegmentDistance(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  if (!(len2 > 1e-12)) return Math.hypot(px - ax, pz - az);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2));
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+/** 2D point-to-rectangle distance. */
+function pointRectDistance(x: number, z: number, box: { minX: number; maxX: number; minZ: number; maxZ: number }): number {
+  const dx = x < Math.min(box.minX, box.maxX) ? Math.min(box.minX, box.maxX) - x : x > Math.max(box.minX, box.maxX) ? x - Math.max(box.minX, box.maxX) : 0;
+  const dz = z < Math.min(box.minZ, box.maxZ) ? Math.min(box.minZ, box.maxZ) - z : z > Math.max(box.minZ, box.maxZ) ? z - Math.max(box.minZ, box.maxZ) : 0;
+  return Math.hypot(dx, dz);
+}
+
+/** The exact 2D segment-to-rectangle distance (0 when they intersect). */
+function segmentRectDistance(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  box: { minX: number; maxX: number; minZ: number; maxZ: number },
+): number {
+  const minX = Math.min(box.minX, box.maxX);
+  const maxX = Math.max(box.minX, box.maxX);
+  const minZ = Math.min(box.minZ, box.maxZ);
+  const maxZ = Math.max(box.minZ, box.maxZ);
+  if (segmentHitsRect(ax, az, bx, bz, minX, maxX, minZ, maxZ)) return 0;
+  let best = Math.min(pointRectDistance(ax, az, box), pointRectDistance(bx, bz, box));
+  for (const [cx, cz] of [[minX, minZ], [maxX, minZ], [minX, maxZ], [maxX, maxZ]] as Array<[number, number]>) {
+    best = Math.min(best, pointSegmentDistance(cx, cz, ax, az, bx, bz));
+  }
+  return best;
+}
+
+type OutsideNode = { x: number; z: number; y: number };
+
+/**
+ * 488: the grid-free outside route. The DAG outside node is one node; the
+ * route is a visibility graph over the floor's interior place polygons (the
+ * building/room footprints) plus the non-building AABB props, with the
+ * retained navBoxes as the capsule-clearance test. The place polygon vertices
+ * are offset outward; the start/target connect directly when clear.
+ */
+function planOutsideVisibility(
+  graph: SceneGraph,
+  view: ReturnType<typeof navView>,
+  from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number },
+  floorY: number,
+  boxes: ReadonlyArray<{ minX: number; maxX: number; minY?: number; maxY?: number; minZ: number; maxZ: number }>,
+  radius: number,
+  height: number,
+  blockedAt: (x: number, y: number, z: number) => boolean,
+): Array<[number, number, number]> | undefined {
+  const active = boxes.filter((box) => {
+    const lo = box.minY ?? -Infinity;
+    const hi = box.maxY ?? Infinity;
+    return hi > floorY + STEP_HEIGHT && lo < floorY + height;
+  });
+  const segmentClear = (a: OutsideNode, b: OutsideNode): boolean => {
+    if (Math.hypot(a.x - b.x, a.z - b.z) < 1e-6) return true;
+    for (const box of active) {
+      if (segmentRectDistance(a.x, a.z, b.x, b.z, box) <= radius) return false;
+    }
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const samples = Math.max(1, Math.ceil(len / 0.25));
+    for (let i = 0; i <= samples; i += 1) {
+      const t = i / samples;
+      const x = a.x + (b.x - a.x) * t;
+      const z = a.z + (b.z - a.z) * t;
+      if (placeAt(graph, x, floorY, z).id !== "outside") return false;
+    }
+    return true;
+  };
+  const start: OutsideNode = { x: from.x, z: from.z, y: from.y };
+  const goal: OutsideNode = { x: to.x, z: to.z, y: to.y };
+  if (segmentClear(start, goal)) return [[from.x, from.y, from.z], [to.x, to.y, to.z]];
+
+  const nodes: OutsideNode[] = [];
+  const seen = new Set<string>();
+  const addNode = (x: number, z: number, y = floorY): void => {
+    const key = `${Math.round(x * 50)}:${Math.round(z * 50)}`;
+    if (seen.has(key)) return;
+    if (placeAt(graph, x, floorY, z).id !== "outside" || blockedAt(x, floorY, z)) return;
+    seen.add(key);
+    nodes.push({ x, z, y });
+  };
+  nodes.push(start);
+  seen.add(`${Math.round(from.x * 50)}:${Math.round(from.z * 50)}`);
+  nodes.push(goal);
+  seen.add(`${Math.round(to.x * 50)}:${Math.round(to.z * 50)}`);
+
+  const bboxMargin = 8;
+  const minX = Math.min(from.x, to.x) - bboxMargin;
+  const maxX = Math.max(from.x, to.x) + bboxMargin;
+  const minZ = Math.min(from.z, to.z) - bboxMargin;
+  const maxZ = Math.max(from.z, to.z) + bboxMargin;
+  const offset = radius + 0.25;
+  for (const place of graph.places) {
+    if (place.id === "outside" || Math.abs(place.y - floorY) > 0.5) continue;
+    if (place.bounds.maxX < minX || place.bounds.minX > maxX || place.bounds.maxZ < minZ || place.bounds.minZ > maxZ) continue;
+    const poly = place.polygon;
+    if (!poly || poly.length < 3) continue;
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i += 1) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      area2 += a[0] * b[1] - b[0] * a[1];
+    }
+    const ccw = area2 >= 0;
+    const outward = (ex: number, ez: number): [number, number] => {
+      const len = Math.hypot(ex, ez);
+      if (!(len > 1e-9)) return [0, 0];
+      return ccw ? [ez / len, -ex / len] : [-ez / len, ex / len];
+    };
+    for (let i = 0; i < poly.length; i += 1) {
+      const prev = poly[(i - 1 + poly.length) % poly.length]!;
+      const cur = poly[i]!;
+      const next = poly[(i + 1) % poly.length]!;
+      const n1 = outward(cur[0] - prev[0], cur[1] - prev[1]);
+      const n2 = outward(next[0] - cur[0], next[1] - cur[1]);
+      const bx = n1[0] + n2[0];
+      const bz = n1[1] + n2[1];
+      const bl = Math.hypot(bx, bz);
+      const candidates: Array<[number, number]> = [];
+      if (bl > 1e-6) candidates.push([cur[0] + (bx / bl) * offset, cur[1] + (bz / bl) * offset]);
+      candidates.push([cur[0] + n1[0] * offset, cur[1] + n1[1] * offset]);
+      candidates.push([cur[0] + n2[0] * offset, cur[1] + n2[1] * offset]);
+      for (const [x, z] of candidates) addNode(x, z);
+    }
+  }
+  const cornerOffset = radius + 0.05;
+  for (const box of view.aabbs) {
+    const source = box.source ?? "";
+    if (source.startsWith("brutalist-") || source.startsWith("rect")) continue;
+    const lo = box.minY ?? -Infinity;
+    const hi = box.maxY ?? Infinity;
+    if (!(hi > floorY + STEP_HEIGHT && lo < floorY + height)) continue;
+    const cx = (box.minX + box.maxX) / 2;
+    const cz = (box.minZ + box.maxZ) / 2;
+    if (placeAt(graph, cx, floorY, cz).id !== "outside") continue;
+    if (box.maxX < minX || box.minX > maxX || box.maxZ < minZ || box.minZ > maxZ) continue;
+    for (const [x, z] of [
+      [box.minX - cornerOffset, box.minZ - cornerOffset],
+      [box.maxX + cornerOffset, box.minZ - cornerOffset],
+      [box.minX - cornerOffset, box.maxZ + cornerOffset],
+      [box.maxX + cornerOffset, box.maxZ + cornerOffset],
+    ] as Array<[number, number]>) addNode(x, z);
+  }
+
+  const n = nodes.length;
+  const distances = new Array<number>(n).fill(Infinity);
+  const previous = new Array<number>(n).fill(-1);
+  const done = new Array<boolean>(n).fill(false);
+  distances[0] = 0;
+  for (let iteration = 0; iteration < n; iteration += 1) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i += 1) {
+      if (!done[i] && distances[i]! < best) {
+        best = distances[i]!;
+        u = i;
+      }
+    }
+    if (u < 0 || u === 1) break;
+    done[u] = true;
+    const here = nodes[u]!;
+    for (let v = 0; v < n; v += 1) {
+      if (done[v] || v === u) continue;
+      const there = nodes[v]!;
+      if (!segmentClear(here, there)) continue;
+      const cost = distances[u]! + Math.hypot(here.x - there.x, here.z - there.z);
+      if (cost < distances[v]!) {
+        distances[v] = cost;
+        previous[v] = u;
+      }
+    }
+  }
+  if (!Number.isFinite(distances[1]!)) return undefined;
+  const path: OutsideNode[] = [];
+  for (let at = 1; at >= 0; at = previous[at]!) {
+    path.push(nodes[at]!);
+    if (at === 0) break;
+    if (previous[at] === -1) return undefined;
+  }
+  path.reverse();
+  return path.map((p) => [p.x, p.y, p.z] as [number, number, number]);
+}
+
 /**
  * 486: the proto's grid-free point planner. The shared `planDagPath` resolves
  * both ends through `nodeAt` only; the proto resolves the start and target to a
@@ -468,25 +743,103 @@ export function planPointDag(
     opts.trace?.(`DAGPATH start=blocked at=${from.x.toFixed(2)},${from.z.toFixed(2)}`);
     return { ok: false, reason: "start-blocked" };
   }
+  const startPlace = placeAt(graph, from.x, from.y, from.z, cabs).id;
+  const requestedPlace = placeAt(graph, to.x, to.y, to.z, cabs).id;
+  const startFloor = floorHeight(boxes, from.x, from.z, inflated.pawnRadius, from.y, STEP_HEIGHT);
   let goal = to;
   let snapped = false;
   if (blockedAt(to.x, to.y, to.z)) {
-    const targetPlace = placeAt(graph, to.x, to.y, to.z, cabs).id;
-    const wedge = planWedge(graph, to, gate, { view, cabs, clearance, maxM: 1.0 });
-    if (!wedge.ok) {
-      opts.trace?.(`DAGPATH target=blocked at=${to.x.toFixed(2)},${to.z.toFixed(2)} wedge=${wedge.reason}`);
-      return { ok: false, reason: "target-blocked" };
+    // 488: the feet-floor target resolution. The 481 filter exposed the raw
+    // target on the crate floor; snap to a clear point on the *pawn's* floor
+    // within 1 m (the old grid's free-cell snap), so the stand fact and the
+    // walk agree and a stand above the plan's floor still fails at the start.
+    let clearPoint: { x: number; z: number } | undefined;
+    if (requestedPlace === startPlace) {
+      for (let rad = 0; rad <= 1.0 + 1e-9 && clearPoint === undefined; rad += 0.1) {
+        const count = rad < 1e-9 ? 1 : 16;
+        for (let k = 0; k < count; k += 1) {
+          const angle = (k / count) * Math.PI * 2;
+          const x = to.x + Math.cos(angle) * rad;
+          const z = to.z + Math.sin(angle) * rad;
+          if (placeAt(graph, x, startFloor, z, cabs).id !== requestedPlace) continue;
+          if (blockedAt(x, startFloor, z)) continue;
+          clearPoint = { x, z };
+          break;
+        }
+      }
     }
-    if (wedge.placeId !== targetPlace) {
-      opts.trace?.(`DAGPATH target=blocked at=${to.x.toFixed(2)},${to.z.toFixed(2)} wedge=place:${wedge.placeId}`);
-      return { ok: false, reason: "target-blocked" };
+    if (clearPoint) {
+      goal = { x: clearPoint.x, y: startFloor, z: clearPoint.z };
+      snapped = true;
+    } else {
+      const wedge = planWedge(graph, to, gate, { view, cabs, clearance, maxM: 1.0 });
+      if (!wedge.ok) {
+        opts.trace?.(`DAGPATH target=blocked at=${to.x.toFixed(2)},${to.z.toFixed(2)} wedge=${wedge.reason}`);
+        return { ok: false, reason: "target-blocked" };
+      }
+      if (wedge.placeId !== requestedPlace) {
+        opts.trace?.(`DAGPATH target=blocked at=${to.x.toFixed(2)},${to.z.toFixed(2)} wedge=place:${wedge.placeId}`);
+        return { ok: false, reason: "target-blocked" };
+      }
+      const clear = wedge.points[wedge.points.length - 1]!;
+      goal = { x: clear[0], y: clear[1], z: clear[2] };
+      snapped = true;
     }
-    const clear = wedge.points[wedge.points.length - 1]!;
-    goal = { x: clear[0], y: clear[1], z: clear[2] };
-    snapped = true;
   }
   const targetPlace = placeAt(graph, goal.x, goal.y, goal.z, cabs).id;
-  const startPlace = placeAt(graph, from.x, from.y, from.z, cabs).id;
+  const samePlace = startPlace === targetPlace;
+  const regionPoints = samePlace
+    ? regionPointPath(session, graph, targetPlace, from, goal, view, shut)
+    : undefined;
+  if (regionPoints && targetPlace !== "outside") {
+    // 488: the 486 point nav's direct leg is still the right leg when it is
+    // clear. The baked inside region at 0.45 can pick a detour (the 486 arm
+    // seat-1 direct was 3.6 m; the region detour was 12 m through the lift).
+    const directLen = Math.hypot(goal.x - from.x, goal.z - from.z);
+    let directClear = true;
+    const samples = Math.max(1, Math.ceil(directLen / 0.25));
+    for (let i = 1; i <= samples; i += 1) {
+      const t = i / samples;
+      const x = from.x + (goal.x - from.x) * t;
+      const z = from.z + (goal.z - from.z) * t;
+      if (blockedAt(x, startFloor, z) || placeAt(graph, x, startFloor, z, cabs).id !== targetPlace) {
+        directClear = false;
+        break;
+      }
+    }
+    if (directClear) {
+      opts.trace?.(`DAGPATH start=${startPlace} goal=${targetPlace} seq=1 snap=${snapped ? 1 : 0} from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=2 direct=1`);
+      return { ok: true, points: [[from.x, from.y, from.z], [goal.x, goal.y, goal.z]], placeId: targetPlace };
+    }
+  }
+  if (regionPoints) {
+    const last = regionPoints[regionPoints.length - 1]!;
+    if (Math.hypot(last[0] - goal.x, last[2] - goal.z) > 1e-4 &&
+        Math.hypot(last[0] - goal.x, last[2] - goal.z) <= 2 &&
+        !blockedAt(goal.x, goal.y, goal.z) &&
+        placeAt(graph, goal.x, goal.y, goal.z, cabs).id === targetPlace) {
+      regionPoints.push([goal.x, goal.y, goal.z]);
+    }
+    const clear = targetPlace !== "outside" || outsideRegionClear(
+      regionPoints,
+      startFloor,
+      boxes,
+      inflated.pawnRadius,
+      inflated.pawnHeight,
+    );
+    if (clear) {
+      opts.trace?.(`DAGPATH start=${startPlace} goal=${targetPlace} region=1 snap=${snapped ? 1 : 0} from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${regionPoints.length}`);
+      return { ok: true, points: regionPoints, placeId: targetPlace };
+    }
+    opts.trace?.(`DAGPATH start=${startPlace} goal=${targetPlace} region=blocked snap=${snapped ? 1 : 0} from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${regionPoints.length}`);
+  }
+  const outsidePoints = samePlace && targetPlace === "outside"
+    ? planOutsideVisibility(graph, view, from, goal, startFloor, boxes, inflated.pawnRadius, inflated.pawnHeight, blockedAt)
+    : undefined;
+  if (outsidePoints) {
+    opts.trace?.(`DAGPATH start=${targetPlace} goal=${targetPlace} outside=1 snap=${snapped ? 1 : 0} from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${outsidePoints.length}`);
+    return { ok: true, points: outsidePoints, placeId: targetPlace };
+  }
   const start = resolveDagNode(dag, from, startPlace);
   const end = resolveDagNode(dag, goal, targetPlace);
   if (!start || !end) {
@@ -510,6 +863,57 @@ export function planPointDag(
       `from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${points.length}`,
   );
   return { ok: true, points, placeId: targetPlace };
+}
+
+/**
+ * 488: the proto place route. `planRoute` names the portals; each within-place
+ * leg uses the baked regions/outside route (`planPointDag`), and an open door
+ * is the baked straight enter/exit segment. The shared grid `planLegs` is the
+ * 489's migration; this route is the POC design.
+ */
+function planDagLegs(
+  session: BotSession,
+  graph: SceneGraph,
+  route: ReturnType<typeof planRoute>,
+  from: { x: number; y: number; z: number },
+  clearance: number,
+  gate: (portal: ScenePortal) => Gate,
+  trace?: (line: string) => void,
+): { ok: true; points: Array<[number, number, number]> } | { ok: false; step: number } {
+  if (!route.ok) return { ok: false, step: -1 };
+  const points: Array<[number, number, number]> = [];
+  const append = (point: [number, number, number]): void => {
+    const tail = points[points.length - 1];
+    if (tail && Math.hypot(tail[0] - point[0], tail[2] - point[2]) < 1e-4) return;
+    points.push(point);
+  };
+  let prev = from;
+  for (let index = 0; index < route.steps.length; index += 1) {
+    const step = route.steps[index]!;
+    if (step.portal.kind === "elevator") continue;
+    const local = planPointDag(session, graph, prev, { x: step.enter[0], y: step.enter[1], z: step.enter[2] }, gate, {
+      clearance,
+      trace,
+    });
+    if (!local.ok) return { ok: false, step: index };
+    for (const point of local.points) append(triple(point));
+    if (step.portal.kind === "door" && gate(step.portal) !== "open") return { ok: false, step: index };
+    if (step.portal.kind === "door") {
+      append([step.enter[0], step.enter[1], step.enter[2]]);
+      append([step.exit[0], step.exit[1], step.exit[2]]);
+    } else {
+      const cross = planPointDag(session, graph, { x: step.enter[0], y: step.enter[1], z: step.enter[2] }, {
+        x: step.exit[0],
+        y: step.exit[1],
+        z: step.exit[2],
+      }, gate, { clearance, trace });
+      if (!cross.ok) return { ok: false, step: index };
+      for (const point of cross.points) append(triple(point));
+    }
+    prev = { x: step.exit[0], y: step.exit[1], z: step.exit[2] };
+  }
+  if (points.length === 0) points.push([from.x, from.y, from.z]);
+  return { ok: true, points };
 }
 
 function doorList(session: BotSession): Array<{
@@ -930,8 +1334,7 @@ export function createWalker(state: LowLevelState) {
       log(`PLANEND what=place kind=none reason=here at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
       return undefined;
     }
-    const view = navView(session, new Set());
-    const legs = planLegs(graph, { ...view, pawnRadius: view.pawnRadius + D.movement.walkClearanceM }, route, pose, legOpts(session, cache));
+    const legs = planDagLegs(session, graph, route, pose, D.movement.walkClearanceM, gate, log);
     log(`PLANRESULT what=place at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${place} legs=${legs.ok ? "ok" : "none"} points=${legs.ok ? legs.points.length : 0}`);
     if (!legs.ok) {
       log(`PLANEND what=place kind=none reason=legs at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
