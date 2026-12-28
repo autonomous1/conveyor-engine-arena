@@ -637,19 +637,12 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     if (stuck) return;
     const aperture = atAperture(pose);
     const dynamic = pawnNear(pose, others);
-    const window = gapMode ? stuckTicks * 3 : aperture ? APERTURE_STUCK_TICKS : stuckTicks;
+    const window = aperture ? APERTURE_STUCK_TICKS : stuckTicks;
     const dist = xz(pose, path[index]!);
     samples.push({ tick, dist });
     while (samples.length >= 2 && tick - samples[1]!.tick >= window) samples.shift();
     const anchor = samples[0]!;
     if (tick - anchor.tick >= window && anchor.dist - dist < STUCK_PROGRESS) {
-      // 486: a direct DAG segment can plateau while the body slides around a
-      // wall; hand the local to the DAG gap planner before declaring stuck.
-      if (gapSensor && gapPlanner && !gapMode) {
-        gapMode = true;
-        samples = [];
-        return;
-      }
       stuck = true;
       stuckReason = dynamic ? "pawn" : aperture ? "aperture" : undefined;
     }
