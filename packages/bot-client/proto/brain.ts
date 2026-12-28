@@ -4,7 +4,7 @@
  */
 // ARCHITECTURE: The thin bot entry and mission loop: goal claim, the R3 step runtime/step binding wiring,
 //   the R4 module composition (sense/policy/planner/steps), the team door pin and the crossing guard,
-//   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 56-name re-export surface;
+//   the public entry (runMission/runBrain/claimGoal/patrolLegOutcome) and the 50-name re-export surface;
 //   the R5-363 stuck-`dt` duration instrumentation, the R5 314 INCOMING log and the R5 315
 //   underFire (hp drop || incoming) line live here; the R5 371 operatorId pass to
 //   groundMission/teamCentroid is wired here.
@@ -20,7 +20,7 @@
 //   committed-crossing suppression holds the four protected triggers before the planner; the mission's
 //   watch replans on a door/pickup change, the 1 Hz threat watch or the 5 s safety, and only safety/threat
 //   take the warm budget; the plan cache and the replan reasons stay in this loop.
-// Invariants: the 56-name public export surface through brain.js is preserved; the plan cache and the
+// Invariants: the 50-name public export surface through brain.js is preserved; the plan cache and the
 //   team door pin/crossing guard stay in this entry (the planner/steps do not own them); the entry imports
 //   the four R4 modules and the R3 runtime; the moved invariants live in the module headers; a finished
 //   crossing is not reversed within 10 s; every plan/replan/safety/deadline decision reads the injected
