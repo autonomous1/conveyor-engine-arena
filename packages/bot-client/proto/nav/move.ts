@@ -15,16 +15,15 @@ import { shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import { doorPassage, doorStand, type FollowInput, type FollowPawn, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
 import { createBotFollower, type BotFollower, type FollowerBox } from "./follow.js";
 import type { VelocityBook } from "./velocity.js";
-import { buildGrid, navBoxes, specForPlace, type Grid } from "../../../../src/shared/nav/grid.js";
+import { navBoxes } from "../../../../src/shared/nav/grid.js";
 import { createNavCache, planLegs, type PlanLegsOptions } from "../../../../src/shared/nav/legs.js";
-import { planPath, planWedge, type WedgePlan } from "../../../../src/shared/nav/path.js";
+import { planWedge, type PathPlan, type WedgePlan } from "../../../../src/shared/nav/path.js";
 import type { BakedRegionsFile } from "../../../../src/shared/nav/regions.js";
 import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shared/scene-graph.js";
+import { nodeAt, type SpatialDAG, type SpatialNode } from "../../../../src/shared/spatial-dag.js";
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
-
-const RAISED_EPS = 0.05;
 
 /**
  * 403: a wedge walk has a body-radius first leg and its own follower clearance.
@@ -138,22 +137,6 @@ function startBoxes(session: BotSession, pose: Pose, omit: ReadonlySet<string>, 
   return out.length > 0 ? out.join(",") : "-";
 }
 
-/**
- * The approach grid cell: the door stand/queue and the point walks. 0.1 m lands
- * a centre in the narrowest 0.147 m door strip.
- * @internal Exported for test/bot-grid-cell.test.ts.
- */
-export const APPROACH_GRID_CELL = 0.1;
-
-/**
- * The crossing walk-leg grid cell. 0.25 m is enough because an open door's free
- * strip is carried as a point passage, not as a grid cell.
- * @internal Exported for test/bot-grid-cell.test.ts.
- * @why The 251 POC measured p95 74 / max 261 ms at 0.1 on the long walks; 0.25
- *      measured p50 6 / p95 39 / max 83 ms (256).
- */
-export const WALK_GRID_CELL = 0.25;
-
 /** 267: the thread's lookahead to the centerline point (research §6). */
 export const THREAD_LOOKAHEAD = 0.4;
 /** 267: the threading input scale inside the door aperture. */
@@ -227,20 +210,6 @@ export function portalGap(
   if (gap > 0.3 && Number.isFinite(gap)) return Math.min(gap, portal.width);
   log?.(`GAP fallback portal=${portal.door ?? portal.id} width=${portal.width.toFixed(3)}`);
   return portal.width;
-}
-
-/**
- * The walk-leg grid cell for one route: a route with a door portal pays the
- * 0.1 m approach cell; a doorless long walk keeps 0.25.
- * @internal Exported for test/bot-brain-team.test.ts.
- * @post A door on the route → APPROACH_GRID_CELL; otherwise WALK_GRID_CELL.
- * @why 259: the rank-2 crossing steered into wall-27 at 0.25; the door route
- *      needs the finer cell, the doorless walk keeps the cheaper one.
- * @invariant The walk leg grid is 0.1 on a door route and 0.25 otherwise
- *            (test: walkCell_uses_the_approach_cell_on_a_door_route).
- */
-export function walkCell(route: { steps: ReadonlyArray<{ portal: { kind: string } }> }): number {
-  return route.steps.some((step) => step.portal.kind === "door") ? APPROACH_GRID_CELL : WALK_GRID_CELL;
 }
 
 /**
@@ -382,6 +351,167 @@ export function navView(session: BotSession, omit: ReadonlySet<string>) {
   };
 }
 
+/**
+ * Resolve a point to the canonical DAG node: the smallest containing node,
+ * followed by the byId canonical entry (the outside parent/leaf duplicate
+ * resolves to the leaf with the adjacency), and a nearest-adjacent fallback
+ * when the point is just outside every node's bounds.
+ */
+function resolveDagNode(dag: SpatialDAG, point: { x: number; y: number; z: number }, prefer?: string): SpatialNode | undefined {
+  if (prefer !== undefined) {
+    const node = dag.byId.get(prefer);
+    if (node) return node;
+  }
+  const at = nodeAt(dag, point);
+  if (at) {
+    const canonical = dag.byId.get(at.id);
+    if (canonical) return canonical;
+    return at;
+  }
+  const distance = (node: SpatialNode): number => {
+    const b = node.bounds;
+    const dx = point.x < b.min.x ? b.min.x - point.x : point.x > b.max.x ? point.x - b.max.x : 0;
+    const dy = point.y < b.min.y ? b.min.y - point.y : point.y > b.max.y ? point.y - b.max.y : 0;
+    const dz = point.z < b.min.z ? b.min.z - point.z : point.z > b.max.z ? point.z - b.max.z : 0;
+    return Math.hypot(dx, dy, dz);
+  };
+  const rank = (node: SpatialNode): number => {
+    const b = node.bounds;
+    return Math.hypot(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
+  };
+  let best: { node: SpatialNode; d: number; size: number } | undefined;
+  for (const node of dag.byId.values()) {
+    if (node.adjacency.length === 0) continue;
+    const d = distance(node);
+    const size = rank(node);
+    if (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) <= 1e-9 && size < best.size)) best = { node, d, size };
+  }
+  if (best) return best.node;
+  for (const node of dag.byId.values()) {
+    const d = distance(node);
+    const size = rank(node);
+    if (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) <= 1e-9 && size < best.size)) best = { node, d, size };
+  }
+  return best?.node;
+}
+
+/** The macro DAG path between two nodes (the place-graph adjacency). */
+function dagMacroPath(dag: SpatialDAG, start: string, goal: string): string[] | undefined {
+  if (start === goal) return [start];
+  const open = new Set([start]);
+  const cameFrom = new Map<string, string>();
+  const cost = new Map<string, number>([[start, 0]]);
+  while (open.size > 0) {
+    let current: string | undefined;
+    let best = Infinity;
+    for (const id of open) {
+      const c = cost.get(id) ?? Infinity;
+      if (c < best) { best = c; current = id; }
+    }
+    if (current === undefined) break;
+    if (current === goal) {
+      const out = [goal];
+      let at = goal;
+      while (at !== start) { const prev = cameFrom.get(at); if (!prev) return undefined; out.unshift(prev); at = prev; }
+      return out;
+    }
+    open.delete(current);
+    for (const next of dag.byId.get(current)?.adjacency ?? []) {
+      if (!dag.byId.has(next)) continue;
+      const nextCost = (cost.get(current) ?? Infinity) + 1;
+      if (nextCost >= (cost.get(next) ?? Infinity)) continue;
+      cost.set(next, nextCost);
+      cameFrom.set(next, current);
+      open.add(next);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 486: the proto's grid-free point planner. The shared `planDagPath` resolves
+ * both ends through `nodeAt` only; the proto resolves the start and target to a
+ * canonical DAG node/clear endpoint, refuses a blocked start (the caller's
+ * 402/403 planWedge owns it), and keeps the shared planner read-only.
+ *
+ * @post The returned points start at `from`; a blocked `from` is
+ *       `start-blocked`; a blocked target is moved to a same-place clear
+ *       endpoint, or `target-blocked`; no occupancy grid is built.
+ */
+export function planPointDag(
+  session: BotSession,
+  graph: SceneGraph,
+  from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number },
+  gate: (portal: ScenePortal) => Gate,
+  opts: { omit?: ReadonlySet<string>; clearance?: number; trace?: (line: string) => void } = {},
+): PathPlan {
+  const dag = session.world.spatialDag();
+  if (!dag) return { ok: false, reason: "no-cell" };
+  const omit = opts.omit ?? new Set<string>();
+  const clearance = opts.clearance ?? 0;
+  const view = navView(session, omit);
+  const cabs = session.world.cabs?.() ?? [];
+  const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
+  const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
+  const boxes = navBoxes(inflated, graph, shut, cabs);
+  const blockedAt = (x: number, y: number, z: number): boolean =>
+    boxes.some((box) => capsuleOverlapsAabb(x, y, z, inflated.pawnRadius, inflated.pawnHeight, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minY: box.minY ?? -1e9,
+      maxY: box.maxY ?? 1e9,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    }));
+  if (blockedAt(from.x, from.y, from.z)) {
+    opts.trace?.(`DAGPATH start=blocked at=${from.x.toFixed(2)},${from.z.toFixed(2)}`);
+    return { ok: false, reason: "start-blocked" };
+  }
+  let goal = to;
+  let snapped = false;
+  if (blockedAt(to.x, to.y, to.z)) {
+    const targetPlace = placeAt(graph, to.x, to.y, to.z, cabs).id;
+    const wedge = planWedge(graph, to, gate, { view, cabs, clearance, maxM: 1.0 });
+    if (!wedge.ok) {
+      opts.trace?.(`DAGPATH target=blocked at=${to.x.toFixed(2)},${to.z.toFixed(2)} wedge=${wedge.reason}`);
+      return { ok: false, reason: "target-blocked" };
+    }
+    if (wedge.placeId !== targetPlace) {
+      opts.trace?.(`DAGPATH target=blocked at=${to.x.toFixed(2)},${to.z.toFixed(2)} wedge=place:${wedge.placeId}`);
+      return { ok: false, reason: "target-blocked" };
+    }
+    const clear = wedge.points[wedge.points.length - 1]!;
+    goal = { x: clear[0], y: clear[1], z: clear[2] };
+    snapped = true;
+  }
+  const targetPlace = placeAt(graph, goal.x, goal.y, goal.z, cabs).id;
+  const startPlace = placeAt(graph, from.x, from.y, from.z, cabs).id;
+  const start = resolveDagNode(dag, from, startPlace);
+  const end = resolveDagNode(dag, goal, targetPlace);
+  if (!start || !end) {
+    opts.trace?.(`DAGPATH start=${start?.id ?? "none"} goal=${end?.id ?? "none"} no-cell`);
+    return { ok: false, reason: "no-cell" };
+  }
+  const sequence = dagMacroPath(dag, start.id, end.id);
+  if (!sequence) {
+    opts.trace?.(`DAGPATH start=${start.id} goal=${end.id} no-portal`);
+    return { ok: false, reason: "no-portal" };
+  }
+  const points: Array<[number, number, number]> = [[from.x, from.y, from.z]];
+  for (const id of sequence.slice(1, -1)) {
+    const node = dag.byId.get(id)!;
+    const b = node.bounds;
+    points.push([(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2]);
+  }
+  points.push([goal.x, goal.y, goal.z]);
+  opts.trace?.(
+    `DAGPATH start=${start.id} goal=${end.id} seq=${sequence.length} snap=${snapped ? 1 : 0} ` +
+      `from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${points.length}`,
+  );
+  return { ok: true, points, placeId: targetPlace };
+}
+
 function doorList(session: BotSession): Array<{
   id: string;
   model: string;
@@ -408,61 +538,6 @@ function doorList(session: BotSession): Array<{
 }
 
 /**
- * Build the walk grid for one planned polyline.
- * @post `radius = pawnRadius + clearance`; a zero clearance reproduces the
- *       pre-281 grid exactly and the trace names the margin.
- * @internal Exported for test/bot-grid-cell.test.ts.
- * @why 281: the pursuit/point walks pay the 6 cm margin; the door/pickup
- *      approaches stay at 0 so the narrow leaf strip is not narrowed.
- * @invariant The grid radius carries the walk clearance and the trace names it
- *            (test: walk_clearance_widens_the_grid_radius).
- */
-export function gridFor(
-  session: BotSession,
-  graph: SceneGraph,
-  points: readonly Triple[],
-  omit: ReadonlySet<string>,
-  baseY: number,
-  trace?: (line: string) => void,
-  cell: number = APPROACH_GRID_CELL,
-  clearance = 0,
-): Grid {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const point of points) {
-    if (point[0] < minX) minX = point[0];
-    if (point[0] > maxX) maxX = point[0];
-    if (point[2] < minZ) minZ = point[2];
-    if (point[2] > maxZ) maxZ = point[2];
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    maxX = 1;
-    minZ = 0;
-    maxZ = 1;
-  }
-  const pad = 3;
-  const area = { minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad };
-  const view = navView(session, omit);
-  const shut = new Set<string>();
-  for (const door of view.doors) if (!door.open) shut.add(door.id);
-  // 204: same cab fix as outsideGridFor — see the comment there.
-  const cabs = session.world.cabs?.() ?? [];
-  const started = Date.now();
-  const grid = buildGrid(area, navBoxes(view, graph, shut, cabs), {
-    cell,
-    radius: view.pawnRadius + clearance,
-    height: view.pawnHeight,
-    baseY,
-  });
-  trace?.(`GRID cell=${cell} w=${grid.w} h=${grid.h} ms=${Date.now() - started} margin=${clearance}`);
-  return grid;
-}
-
-/** The grid start floor: the pawn's feet (never below the place base). */
-/**
  * 391: the live collision boxes for the follower's exact capsule probe. The
  * source filter matches the shell's collision sampler: pickup trigger boxes
  * and generic aabb metadata are not walls.
@@ -482,52 +557,6 @@ export function collisionBoxes(session: BotSession): FollowerBox[] {
     });
   }
   return out;
-}
-
-/**
- * The walk grid's start floor for a pose: the place base or the pawn's feet,
- * whichever is higher.
- * @why 154: a crate-top pickup must start the grid on the feet, not the place's
- *      base (0), or the walk steps off the crate.
- * @post The result is >= the place base and >= the pose's y.
- */
-export function placeY(graph: SceneGraph, pose: Pose): number {
-  // @why The grid must start on the pawn's feet, not the place's base: a
-  //      crate-top pickup solved from the outside base (0) walks off the crate.
-  return Math.max(floorBase(graph, pose), pose.y);
-}
-
-function floorBase(graph: SceneGraph, pose: Pose): number {
-  const place = placeAt(graph, pose.x, pose.y, pose.z);
-  return place.kind === "outside" ? 0 : place.y;
-}
-
-/**
- * The nearest free grid cell within `metres` of (x, z), for a feet-floor plan.
- * Cells on the given floor win over nearer cells on a step above/below, so a
- * crate-top pickup does not target the top of a higher step it cannot climb.
- * @internal Exported for test/bot-brain-team.test.ts.
- * @invariant A blocked start cell is de-wedged to the nearest free cell
- *            (test: nearestFreeCell_leaves_a_blocked_start_cell).
- */
-export function nearestFreeCell(grid: Grid, x: number, z: number, metres: number, floorY?: number): { x: number; z: number } | undefined {
-  const reach = Math.ceil(metres / grid.cell);
-  const ci = Math.floor((x - grid.minX) / grid.cell);
-  const cj = Math.floor((z - grid.minZ) / grid.cell);
-  let best: { x: number; z: number; d: number; rank: number } | undefined;
-  for (let j = cj - reach; j <= cj + reach; j += 1) {
-    for (let i = ci - reach; i <= ci + reach; i += 1) {
-      if (i < 0 || j < 0 || i >= grid.w || j >= grid.h) continue;
-      if ((grid.blocked[j * grid.w + i] ?? 1) !== 0) continue;
-      const px = grid.minX + (i + 0.5) * grid.cell;
-      const pz = grid.minZ + (j + 0.5) * grid.cell;
-      const d = Math.hypot(px - x, pz - z);
-      if (d > metres) continue;
-      const rank = floorY === undefined || Math.abs((grid.floor[j * grid.w + i] ?? 0) - floorY) <= RAISED_EPS ? 0 : 1;
-      if (!best || rank < best.rank || (rank === best.rank && d < best.d)) best = { x: px, z: pz, d, rank };
-    }
-  }
-  return best ? { x: best.x, z: best.z } : undefined;
 }
 
 /** Normalize a path point (tuple or named) to the triple form. */
@@ -872,7 +901,6 @@ export function createWalker(state: LowLevelState) {
       log(`PLANEND what=place kind=wedge points=${points.length} len=${Math.hypot(points[1]![0] - points[0]![0], points[1]![2] - points[0]![2]).toFixed(2)}`);
       const walked: WedgeWalk = {
         points,
-        grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL, 0),
         wedge: true,
         clearance: 0,
       };
@@ -897,7 +925,7 @@ export function createWalker(state: LowLevelState) {
       if (here() === place) {
         const points: Triple[] = [[pose.x, pose.y, pose.z]];
         log(`PLANEND what=place kind=here points=1 len=0.00`);
-        return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
+        return { points };
       }
       log(`PLANEND what=place kind=none reason=here at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`);
       return undefined;
@@ -943,7 +971,7 @@ export function createWalker(state: LowLevelState) {
       placeLen += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![2] - points[i - 1]![2]);
     }
     log(`PLANEND what=place kind=legs points=${points.length} len=${placeLen.toFixed(2)}`);
-    return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), log, walkCell(route), D.movement.walkClearanceM), passages, ...(thread ? { thread } : {}) };
+    return { points, passages, ...(thread ? { thread } : {}) };
   };
 
   const walkToPoint = (
@@ -953,17 +981,9 @@ export function createWalker(state: LowLevelState) {
   ): Walk | undefined => {
     const graph = session.world.sceneGraph();
     if (!graph) return undefined;
-    // On a raised surface the last stretch is planned on the pawn's own floor:
-    // `planPath` builds its destination grid at the place's base, so a crate-top
-    // target (the outside base is 0) would be snapped to the ground and the
-    // walk would go down the crate (task 154's pickup fall). Snap the target on
-    // the feet-floor grid first; planPath then keeps the local path up there.
-    let goal = target;
-    if (pose.y > floorBase(graph, pose) + RAISED_EPS && target.y >= pose.y - RAISED_EPS) {
-      const grid = gridFor(session, graph, [[pose.x, pose.y, pose.z], [target.x, target.y, target.z]], omit, pose.y, log, APPROACH_GRID_CELL, D.movement.walkClearanceM);
-      const snapped = nearestFreeCell(grid, target.x, target.z, 1, pose.y);
-      if (snapped) goal = { x: snapped.x, y: pose.y, z: snapped.z };
-    }
+    // 486: the DAG planner resolves a blocked target to a same-place clear
+    // endpoint (planWedge); no feet-floor occupancy grid is built.
+    const goal = target;
     // 214: the main nav's `planLegs` may cross a shut-unlocked exit door and
     // return points; the point walk owns the press. Read the place route first:
     // a shut door on it means walk to its near pocket, press, then re-plan.
@@ -987,11 +1007,10 @@ export function createWalker(state: LowLevelState) {
       if (shut) {
         const near = shut.from === herePlace ? shut.enter : shut.exit;
         const started = clock();
-        const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
-          view: navView(session, omit),
-          cache,
-          regions: bakedRegions(session),
+        const toDoor = planPointDag(session, graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
+          omit,
           clearance: D.movement.walkClearanceM,
+          trace: log,
         });
         if (toDoor.ok) {
           const doorId = shut.portal.door ?? shut.portal.id;
@@ -1000,17 +1019,15 @@ export function createWalker(state: LowLevelState) {
           logWalkPlan("dooropen", points, doorId);
           return {
             points,
-            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM),
             door: { id: doorId, target: goal },
           };
         }
       }
     }
-    const plan = planPath(graph, pose, goal, gate, {
-      view: navView(session, omit),
-      cache,
-      regions: bakedRegions(session),
+    const plan = planPointDag(session, graph, pose, goal, gate, {
+      omit,
       clearance: D.movement.walkClearanceM,
+      trace: log,
     });
     log(`PLANRESULT what=point at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} place=${herePlace} goal=${goal.x.toFixed(2)},${goal.z.toFixed(2)} ok=${plan.ok ? 1 : 0} reason=${plan.ok ? "ok" : plan.reason} points=${plan.ok ? plan.points.length : 0}`);
     if (!plan.ok) {
@@ -1026,11 +1043,10 @@ export function createWalker(state: LowLevelState) {
           : undefined;
         if (step) {
           const near = step.from === here ? step.enter : step.exit;
-          const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
-            view: navView(session, omit),
-            cache,
-            regions: bakedRegions(session),
+          const toDoor = planPointDag(session, graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, {
+            omit,
             clearance: D.movement.walkClearanceM,
+            trace: log,
           });
           if (toDoor.ok) {
             const doorId = step.portal.door ?? step.portal.id;
@@ -1039,7 +1055,6 @@ export function createWalker(state: LowLevelState) {
             logWalkPlan("dooropen", points, doorId);
             return {
               points,
-              grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM),
               door: { id: doorId, target: goal },
             };
           }
@@ -1065,7 +1080,6 @@ export function createWalker(state: LowLevelState) {
           logWalkPlan("wedge", points, undefined, true);
           const walked: WedgeWalk = {
             points,
-            grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, 0),
             wedge: true,
             clearance: 0,
           };
@@ -1078,7 +1092,7 @@ export function createWalker(state: LowLevelState) {
     }
     const points = plan.points.map(triple);
     logWalkPlan("plan", points);
-    return { points, grid: gridFor(session, graph, points, omit, placeY(graph, pose), log, APPROACH_GRID_CELL, D.movement.walkClearanceM) };
+    return { points };
   };
 
   const chooseStand = (
@@ -1103,10 +1117,11 @@ export function createWalker(state: LowLevelState) {
 
   function makeFollow(walked: Walk): BotFollower {
     const wedge = walked as WedgeWalk;
-    return createBotFollower(walked.points, walked.grid, {
+    return createBotFollower(walked.points, {
       radius: session.world.pawnRadius,
       height: session.world.pawnHeight,
-      boxes: collisionBoxes(session),
+      boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)],
+      world: session.world,
       clearance: wedge.clearance ?? D.movement.walkClearanceM,
       passages: walked.passages,
       selfId: session.world.self()?.id,

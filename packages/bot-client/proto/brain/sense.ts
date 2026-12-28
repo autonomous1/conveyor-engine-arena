@@ -19,11 +19,7 @@ import { INPUT_HZ } from "../../../../src/shared/look.js";
 import type { FollowInput, Pose } from "../../../../src/shared/nav/follow.js";
 import type { WorldSnapshot } from "../../../../src/shared/bots/state.js";
 import type { FloorBox } from "../../../../src/shared/movements.js";
-import { buildGrid, navBoxes, specForPlace, type Grid } from "../../../../src/shared/nav/grid.js";
-import type { SceneGraph } from "../../../../src/shared/scene-graph.js";
 import type { BotSession } from "../connection.js";
-import { navView } from "../nav/move.js";
-import { createNavCache } from "../../../../src/shared/nav/legs.js";
 import { observeCombat, threatWatchKey, type BrainDoctrine, type BrainPolicy, type HpClock, type PolicyObservation } from "../brain-json.js";
 import { createMotionPredictor } from "../predict.js";
 
@@ -99,46 +95,6 @@ export function floorBoxes(session: BotSession): FloorBox[] {
     ...(box.maxY !== undefined ? { maxY: box.maxY } : {}),
   }));
 }
-
-
-
-
-
-
-/** The outside place's 0.5 m grid, cached with the door/cab state (kept for the cleanup follow-up). */
-export function outsideGridFor(
-  session: BotSession,
-  graph: SceneGraph,
-  omit: ReadonlySet<string>,
-  cache: ReturnType<typeof createNavCache>,
-): Grid | undefined {
-  const spec = specForPlace(graph, "outside");
-  if (!spec) return undefined;
-  const view = navView(session, omit);
-  const shut = new Set<string>();
-  for (const door of view.doors) if (!door.open) shut.add(door.id);
-  // 204: the live cab boxes must be in the grid. Without `cabs`, `navBoxes`
-  // drops every elevator-room box (`roomShift` = "drop"), so the walker routes
-  // through the cab walls the collision detector reports (the goap-tasks-2
-  // stuck loop). The cache key includes the cab signature so a moved cab
-  // rebuilds the grid.
-  const cabs = session.world.cabs?.() ?? [];
-  const cabKey = cabs.map((cab) => `${cab.id}:${cab.at}:${cab.y}`).join(",");
-  // 0.25 m is ~288 ms for the whole outside (220k cells); 0.5 m is ~166 ms.
-  const key = `outside|${[...omit].sort().join(",")}|${[...shut].sort().join(",")}|${view.pawnRadius}|${view.pawnHeight}|${cabKey}`;
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const grid = buildGrid(spec.area, navBoxes(view, graph, shut, cabs), {
-    cell: 0.5,
-    radius: view.pawnRadius,
-    height: view.pawnHeight,
-    baseY: spec.baseY,
-    block: spec.block,
-  });
-  cache.set(key, grid);
-  return grid;
-}
-
 
 
 

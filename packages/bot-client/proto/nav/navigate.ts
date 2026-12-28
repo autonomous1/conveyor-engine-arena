@@ -23,7 +23,7 @@
 //   `portalQueue.request` each tick and re-plans only on a live index change; no new planner/fallback
 //   beyond the `doctrine.nav` schema.
 import type { BotSession } from "../connection.js";
-import type { BrainDoctrine } from "../brain-json.js";
+import { shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import {
   type FollowInput,
   type FollowPawn,
@@ -69,10 +69,11 @@ function makeFollow(
   nav: BrainDoctrine["nav"],
   clearance: number,
 ): BotFollower {
-  return createBotFollower(walked.points, walked.grid, {
+  return createBotFollower(walked.points, {
     radius: session.world.pawnRadius,
     height: session.world.pawnHeight,
-    boxes: collisionBoxes(session),
+    boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)],
+    world: session.world,
     clearance,
     passages: walked.passages,
     selfId: session.world.self()?.id,
@@ -368,7 +369,7 @@ export function navigateCrossPortal(
             len += Math.hypot(b0[0] - a0[0], b0[2] - a0[2]);
           }
           const end = w.points[w.points.length - 1]!;
-          walkPlan = `len=${len.toFixed(2)} end=${end[0].toFixed(2)},${end[2].toFixed(2)} cell=${w.grid.cell}`;
+          walkPlan = `len=${len.toFixed(2)} end=${end[0].toFixed(2)},${end[2].toFixed(2)} dag=1`;
         }
         const stepTick = follow.step(current, otherPawns(session), tickNo);
         send(stepTick.input);

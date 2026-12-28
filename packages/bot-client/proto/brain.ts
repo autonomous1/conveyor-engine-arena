@@ -55,8 +55,6 @@ import { DEFAULT_DOCTRINE, type BrainDoctrine, type BrainPolicy, type HpClock } 
 export { PROTECTED_REPLANS, createStepRuntime, isCrossingStep, type Step } from "./brain/runtime.js";
 export type { Running, TickStatus, Walk, UseState, DoorThreadGeometry, DoorThreadStep } from "./nav/types.js";
 export {
-  APPROACH_GRID_CELL,
-  WALK_GRID_CELL,
   THREAD_LOOKAHEAD,
   THREAD_SPEED_SCALE,
   THREAD_ENTER_M,
@@ -67,15 +65,12 @@ export {
   createDoorThread,
   doneClaimKey,
   doorThreadGeometry,
-  gridFor,
   landingStand,
-  nearestFreeCell,
   portalGap,
   pursuitStalled,
   queueGate,
   shutNearStand,
   standFree,
-  walkCell,
 } from "./nav/move.js";
 export { combatFactsFor, combatActionsFor, combatGoalsFor, chooseCombatGoal, combatHeuristic, type VocabularyInput } from "./brain/policy.js";
 export { actionsForGoal, heuristicFor } from "./brain/planner.js";

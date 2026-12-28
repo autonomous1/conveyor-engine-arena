@@ -42,20 +42,14 @@ export { shutDoorBoxes };
 import type { Pose } from "../../../../src/shared/nav/follow.js";
 import { createBotFollower } from "../nav/follow.js";
 import { createNavCache } from "../../../../src/shared/nav/legs.js";
-import { planPath } from "../../../../src/shared/nav/path.js";
-import type { Grid } from "../../../../src/shared/nav/grid.js";
 import { capsuleOverlapsAabb } from "../../../../src/shared/pickups.js";
 import { hasLineOfSightDag } from "../../../../src/shared/hitscan.js";
 import { nearestCover } from "../../../../src/shared/bots/cover.js";
 import {
-  APPROACH_GRID_CELL,
-  bakedRegions,
   collisionBoxes,
   doorGate,
-  gridFor,
-  navView,
   otherPawns,
-  placeY,
+  planPointDag,
   pursuitStalled,
   standFree,
   triple,
@@ -267,20 +261,18 @@ export function planPursuit(
   pursuit: BrainDoctrine["pursuit"],
   trace: ((line: string) => void) | undefined,
   clearance: number,
-): { points: Triple[]; grid: Grid; intercept: { x: number; z: number } } | undefined {
+): { points: Triple[]; intercept: { x: number; z: number } } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;
   const intercept = interceptPoint(pose, target, velocity, PURSUE_SPEED, pursuit.leadM);
-  const plan = planPath(graph, pose, { x: intercept.x, y: target.y, z: intercept.z }, doorGate(session), {
-    view: navView(session, new Set()),
-    cache,
-    regions: bakedRegions(session),
+  const plan = planPointDag(session, graph, pose, { x: intercept.x, y: target.y, z: intercept.z }, doorGate(session), {
     clearance,
+    trace,
   });
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
   if (points === undefined) return undefined;
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance), intercept };
+  return { points, intercept };
 }
 
 /**
@@ -296,19 +288,17 @@ export function planToPoint(
   cache: ReturnType<typeof createNavCache>,
   trace: ((line: string) => void) | undefined,
   clearance: number,
-): { points: Triple[]; grid: Grid } | undefined {
+): { points: Triple[] } | undefined {
   const graph = session.world.sceneGraph();
   if (!graph) return undefined;
-  const plan = planPath(graph, pose, { x: point.x, y: point.y ?? pose.y, z: point.z }, doorGate(session), {
-    view: navView(session, new Set()),
-    cache,
-    regions: bakedRegions(session),
+  const plan = planPointDag(session, graph, pose, { x: point.x, y: point.y ?? pose.y, z: point.z }, doorGate(session), {
     clearance,
+    trace,
   });
   if (!plan.ok) return undefined;
   const points = clampClearEnd(session, plan.points.map(triple), trace, clearance);
   if (points === undefined) return undefined;
-  return { points, grid: gridFor(session, graph, points, new Set(), placeY(graph, pose), trace, APPROACH_GRID_CELL, clearance) };
+  return { points };
 }
 
 /** How long a timed-out/failed cover point is skipped by the 390 re-pick. */
@@ -514,7 +504,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           continue;
         }
         plan = {
-          follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
+          follower: createBotFollower(planned.points, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)], world: session.world, clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
           point: c,
           kind: c.kind,
         };
@@ -657,7 +647,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
       }
       walk = {
         key: k,
-        follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
+        follower: createBotFollower(planned.points, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)], world: session.world, clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
       };
     }
     const step = walk.follower.step(pose, otherPawns(session), ++tick);
@@ -1046,7 +1036,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
               const planned = planToPoint(session, pose, next, cache, log, D.movement.walkClearanceM);
               if (planned) {
                 bound = {
-                  follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
+                  follower: createBotFollower(planned.points, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)], world: session.world, clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
                   to: { x: next.x, z: next.z },
                   at: now,
                 };
@@ -1083,7 +1073,7 @@ export async function runAttack(session: BotSession, targetId: number, opts: Bra
           // Stamp after planning so the 200 ms cadence starts when the plan exists.
           const plannedAt = clock();
           pursuit = {
-            follower: createBotFollower(planned.points, planned.grid, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: collisionBoxes(session), clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
+            follower: createBotFollower(planned.points, { radius: session.world.pawnRadius, height: session.world.pawnHeight, boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)], world: session.world, clearance: D.movement.walkClearanceM, selfId: session.world.self()?.id }),
             target: { x: target.x, z: target.z },
             at: plannedAt,
           };

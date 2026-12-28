@@ -23,8 +23,13 @@
 import { shouldYield, wishTo, type FollowInput, type FollowPawn, type FollowStep, type Passage, type Pose } from "../../../../src/shared/nav/follow.js";
 import { INPUT_HZ, moveIntent } from "../../../../src/shared/look.js";
 import { MOVE_ACCEL, MOVE_DT, MOVE_IDLE, MOVE_SPEED, MOVE_TICKS } from "../../../../src/shared/movements.js";
-import type { Grid } from "../../../../src/shared/nav/grid.js";
 import { createVelocityBook, type VelocityBook } from "./velocity.js";
+import type { BotWorld } from "../world.js";
+import { createDagRangeSensor } from "./dag-sensor.js";
+import { createGapPlanner, type GapCommand, type GapPeer } from "./gap.js";
+import { planWedge } from "../../../../src/shared/nav/path.js";
+import type { Gate } from "../../../../src/shared/nav/route.js";
+import type { ScenePortal } from "../../../../src/shared/scene-graph.js";
 
 /** A world collision box for the follower's exact capsule probe. */
 export type FollowerBox = {
@@ -71,6 +76,8 @@ export type BotFollowerOptions = {
   selfId?: number;
   /** The one fixed-tick book per brain run; the service creates it. */
   velocityBook?: VelocityBook;
+  /** 486: the world for the grid-free DAG sensor/gap local. */
+  world?: BotWorld;
   /** ORCA neighbour range, meters. */
   neighborDistM?: number;
   /** ORCA time horizon, seconds. */
@@ -363,21 +370,12 @@ function segmentDistance(x: number, z: number, a: { x: number; z: number }, b: {
   return Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t));
 }
 
-/** The shared follower's raster probe (R2d): a blocked cell or off-grid is blocked. */
-function cellBlocked(grid: Grid, x: number, z: number): boolean {
-  if (!(grid.cell > 0) || grid.w <= 0 || grid.h <= 0) return true;
-  const i = Math.floor((x - grid.minX) / grid.cell);
-  const j = Math.floor((z - grid.minZ) / grid.cell);
-  if (i < 0 || j < 0 || i >= grid.w || j >= grid.h) return true;
-  return grid.blocked[j * grid.w + i] !== 0;
-}
-
 /**
- * Build the bot-local follower for one walk. `_grid` keeps the R1 call shape; the path is the planned
- * route and the peers are the ORCA constraints (no grid probes/slides — the shared host follower keeps
- * those).
+ * Build the bot-local follower for one walk. The path is the planned route and the peers are the ORCA
+ * constraints; every obstacle probe is an exact capsule/AABB test, with the 486 DAG sensor/gap local
+ * replacing the removed occupancy grid.
  */
-export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, opts: BotFollowerOptions = {}): BotFollower {
+export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFollowerOptions = {}): BotFollower {
   const path = pathIn.map(asPoint);
   const radius = opts.radius !== undefined && opts.radius > 0 ? opts.radius : 0.5;
   const height = opts.height !== undefined && opts.height > 0 ? opts.height : 1.8;
@@ -409,6 +407,145 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
   let lp3 = 0;
   let full = 0;
   let contacts = 0;
+  const world = opts.world;
+  let gapMode = false;
+  let gapHeading: number | undefined;
+  const sceneGraph = world?.sceneGraph();
+  const gapSensor = world
+    ? createDagRangeSensor(world, {
+      mode: "sliding",
+      cacheScope: "per-bot",
+      rays: 24,
+      fovDeg: 200,
+      rangeM: 12,
+      lookaheadM: 0.8,
+      rayBudget: 12,
+      saccadeRays: 12,
+      tickMs: 50,
+    })
+    : undefined;
+  const gapPlanner = world
+    ? createGapPlanner({
+      radius,
+      minGapM: radius * 2 + 0.05,
+      narrowM: radius * 2 + 0.4,
+      arriveM: 0.2,
+      brakeMarginM: 0.1,
+      peerM: neighborDist,
+      timeHorizonS: timeHorizon,
+      maxSpeedMps: MOVE_SPEED,
+      escape: (at) => {
+        if (!sceneGraph) return undefined;
+        const view = {
+          aabbs: world.aabbs.filter((box) => {
+            const source = box.source ?? "";
+            return !(source.endsWith("-box") || source === "aabb");
+          }),
+          doors: world.doors().flatMap((state) => {
+            const body = world.doorBody(state.id);
+            return body ? [{ ...body, open: state.open, locked: state.locked }] : [];
+          }),
+          pawnRadius: world.pawnRadius,
+          pawnHeight: world.pawnHeight,
+        };
+        const gate = (portal: ScenePortal): Gate => {
+          if (portal.kind !== "door") return "open";
+          const base = portal.door ?? portal.id;
+          const state = world.door(base) ?? world.door(`${base}-0`);
+          if (!state) {
+            if (world.door(`${base}-0`) !== undefined) return "closed-unlocked";
+            return portal.locked === true ? "locked" : "closed-unlocked";
+          }
+          if (state.open) return "open";
+          if (state.locked) return "locked";
+          return "closed-unlocked";
+        };
+        const wedge = planWedge(sceneGraph, at, gate, {
+          view,
+          cabs: world.cabs(),
+          clearance,
+          maxM: 2.0,
+        });
+        if (!wedge.ok) return { ok: false, reason: wedge.reason, maxM: 2.0 };
+        const clear = wedge.points[wedge.points.length - 1]!;
+        const prev = wedge.points[wedge.points.length - 2] ?? at;
+        let target = { x: clear[0], z: clear[2] };
+        const dx = clear[0] - prev[0];
+        const dz = clear[2] - prev[2];
+        const len = Math.hypot(dx, dz);
+        if (len > 1e-6) {
+          const ext = { x: clear[0] + (dx / len) * 0.2, z: clear[2] + (dz / len) * 0.2 };
+          const same = world.placeOf({ x: ext.x, y: at.y, z: ext.z })?.id === wedge.placeId;
+          if (same && !exactBlocked(ext.x, at.y, ext.z)) target = ext;
+        }
+        return {
+          ok: true,
+          points: wedge.points,
+          clear: { x: clear[0], z: clear[2] },
+          target,
+          placeId: wedge.placeId,
+          maxM: 2.0,
+        };
+      },
+    })
+    : undefined;
+
+  /** The 391 exact capsule probe over the live collision boxes. */
+  function exactBlocked(x: number, y: number, z: number): boolean {
+    for (const box of boxes) {
+      if (box.maxY <= y + 0.05 || box.minY >= y + height) continue;
+      const nx = x < box.minX ? box.minX : x > box.maxX ? box.maxX : x;
+      const nz = z < box.minZ ? box.minZ : z > box.maxZ ? box.maxZ : z;
+      const dx = x - nx;
+      const dz = z - nz;
+      if (dx * dx + dz * dz <= probeRadius * probeRadius) return true;
+    }
+    return false;
+  }
+
+  /** True when the straight segment to the next node is capsule-clear. */
+  function straightClearTo(pose: Pose, target: { x: number; y: number; z: number }): boolean {
+    if (world) {
+      const a = world.placeOf({ x: pose.x, y: pose.y, z: pose.z })?.id;
+      const b = world.placeOf({ x: target.x, y: target.y, z: target.z })?.id;
+      if (a !== undefined && b !== undefined && a !== b) return false;
+    }
+    const dx = target.x - pose.x;
+    const dz = target.z - pose.z;
+    const dy = target.y - pose.y;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1e-6) return true;
+    for (let d = 0.1; d <= dist + 1e-9; d += 0.1) {
+      const t = Math.min(1, d / dist);
+      if (exactBlocked(pose.x + dx * t, pose.y + dy * t, pose.z + dz * t)) return false;
+    }
+    return true;
+  }
+
+  /** The DAG sensor/gap command toward one waypoint (the grid-free local). */
+  function gapCommand(
+    pose: Pose,
+    goal: { x: number; z: number },
+    others: readonly FollowPawn[],
+    escapeNow: boolean,
+  ): GapCommand | undefined {
+    if (!gapSensor || !gapPlanner) return undefined;
+    const selfV = book.selfVelocity();
+    const speedMps = Math.hypot(selfV.x, selfV.z);
+    const scan = gapSensor.scan(pose, goal, { speedMps, plannedHeading: gapHeading });
+    const peers: GapPeer[] = others.map((other) => {
+      const v = book.velocityOf(other.id);
+      return { x: other.x, z: other.z, id: other.id, radius: other.radius, vx: v.x, vz: v.z };
+    });
+    const cmd = gapPlanner.plan(scan, pose, goal, peers, {
+      speedMps,
+      selfVx: selfV.x,
+      selfVz: selfV.z,
+      escapeNow,
+    });
+    gapHeading = cmd.targetHeading;
+    return cmd;
+  }
 
   function advance(pose: Pose): void {
     while (index < path.length - 1) {
@@ -500,12 +637,19 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     if (stuck) return;
     const aperture = atAperture(pose);
     const dynamic = pawnNear(pose, others);
-    const window = aperture ? APERTURE_STUCK_TICKS : stuckTicks;
+    const window = gapMode ? stuckTicks * 3 : aperture ? APERTURE_STUCK_TICKS : stuckTicks;
     const dist = xz(pose, path[index]!);
     samples.push({ tick, dist });
     while (samples.length >= 2 && tick - samples[1]!.tick >= window) samples.shift();
     const anchor = samples[0]!;
     if (tick - anchor.tick >= window && anchor.dist - dist < STUCK_PROGRESS) {
+      // 486: a direct DAG segment can plateau while the body slides around a
+      // wall; hand the local to the DAG gap planner before declaring stuck.
+      if (gapSensor && gapPlanner && !gapMode) {
+        gapMode = true;
+        samples = [];
+        return;
+      }
       stuck = true;
       stuckReason = dynamic ? "pawn" : aperture ? "aperture" : undefined;
     }
@@ -576,50 +720,39 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     strafe: number,
     rightBlocked: boolean,
     probeM: number,
+    others: readonly FollowPawn[],
   ): { input: FollowInput; blocked: boolean } {
     const attempts: string[] = [];
     const command = (f: number, s: number): FollowInput => {
       const wish = moveIntent(yaw, f, s);
       return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
     };
-    const insidePassage = (x: number, z: number): boolean => {
-      for (const passage of passages) {
-        if (segmentDistance(x, z, passage.a, passage.b) <= passage.halfWidth) return true;
+    if (gapMode) {
+      const target = path[index]!;
+      if (!straightClearTo(pose, target)) {
+        const gap = gapCommand(pose, target, others, false);
+        if (gap) {
+          fitLog = `gap=${gap.status} target=${target.x.toFixed(2)},${target.z.toFixed(2)} ${gap.reason}`;
+          return {
+            input: gap.status === "arrived" ? hold(pose.yaw) : { moveX: gap.moveX, moveZ: gap.moveZ, yaw: gap.yaw },
+            blocked: false,
+          };
+        }
       }
-      return false;
-    };
-    const capsuleBlocked = (x: number, y: number, z: number): boolean => {
-      for (const box of boxes) {
-        if (box.maxY <= y + 0.05 || box.minY >= y + height) continue;
-        const nx = x < box.minX ? box.minX : x > box.maxX ? box.maxX : x;
-        const nz = z < box.minZ ? box.minZ : z > box.maxZ ? box.maxZ : z;
-        const dx = x - nx;
-        const dz = z - nz;
-        if (dx * dx + dz * dz <= probeRadius * probeRadius) return true;
-      }
-      return false;
-    };
+      gapMode = false;
+    }
     const blockedAhead = (candidate: FollowInput): boolean => {
       const mag = Math.hypot(candidate.moveX, candidate.moveZ);
       if (!(mag > 1e-4)) return false;
       const dx = candidate.moveX / mag;
       const dz = candidate.moveZ / mag;
       const far = Math.max(PROBE, probeM);
-      for (let dist = PROBE_STEP; dist <= far + 1e-9; dist += PROBE_STEP) {
-        const x = pose.x + dx * dist;
-        const z = pose.z + dz * dist;
-        if (!insidePassage(x, z) && cellBlocked(grid, x, z)) return true;
-      }
-      // 391: exact capsule-vs-AABB clearance at 0.1 m, so a free grid cell cannot
-      // hide a wall contact between the coarse samples.
+      // 391: exact capsule-vs-AABB clearance at 0.1 m (no occupancy grid).
       if (boxes.length > 0) {
         for (let dist = 0.1; dist <= far + 1e-9; dist += 0.1) {
-          if (capsuleBlocked(pose.x + dx * dist, pose.y, pose.z + dz * dist)) return true;
+          if (exactBlocked(pose.x + dx * dist, pose.y, pose.z + dz * dist)) return true;
         }
       }
-      const fx = pose.x + dx * far;
-      const fz = pose.z + dz * far;
-      if (!insidePassage(fx, fz) && cellBlocked(grid, fx, fz)) return true;
       return false;
     };
     const input = command(forward, strafe);
@@ -661,7 +794,20 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
         attempts.push("back:blocked");
       }
     }
-    // 391: no unchecked last-resort wish; hold and let the step report stuck.
+    // 486: the DAG sensor/gap local replaces the grid's last-resort hold.
+    if (gapSensor && gapPlanner) {
+      gapMode = true;
+      const target = path[index]!;
+      const gap = gapCommand(pose, target, others, true);
+      if (gap) {
+        fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}gap=${gap.status} target=${target.x.toFixed(2)},${target.z.toFixed(2)} ${gap.reason}`;
+        return {
+          input: gap.status === "arrived" ? hold(pose.yaw) : { moveX: gap.moveX, moveZ: gap.moveZ, yaw: gap.yaw },
+          blocked: false,
+        };
+      }
+      gapMode = false;
+    }
     fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}hold:blocked`;
     return { input: hold(yaw), blocked: true };
   }
@@ -759,7 +905,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const fz = Math.cos(yaw);
     const rx = -fz;
     const rz = fx;
-    const rightBlocked = cellBlocked(grid, pose.x + rx * SIDE_PROBE + fx * 0.3, pose.z + rz * SIDE_PROBE + fz * 0.3);
+    const rightBlocked = exactBlocked(pose.x + rx * SIDE_PROBE + fx * 0.3, pose.y, pose.z + rz * SIDE_PROBE + fz * 0.3);
     const steered = avoid(pose, others, scale, fx, fz, rx, rz, rightBlocked);
     const maxSpeed = MOVE_SPEED * scale * (nearPortal(pose) ? portalSpeedScale : 1);
     const preferred = vec(
@@ -787,7 +933,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], grid: Grid, o
     const forward = (orca.velocity.x * fx + orca.velocity.z * fz) / MOVE_SPEED;
     const strafe = (orca.velocity.x * rx + orca.velocity.z * rz) / MOVE_SPEED;
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
-    const fitted = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM);
+    const fitted = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM, others);
     noteProgress(pose, nowTick, others);
     const pathPoint = path[index]!;
     publishFollowerTrace(
