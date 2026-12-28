@@ -159,7 +159,6 @@ export function navigateCrossPortal(
   operatorId?: number,
 ): Step | undefined {
   const { session, doctrine: D, clock, log, send, walkToPoint } = ctx;
-  const variant480 = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CE_480_VARIANT;
   const cut = arg.indexOf(":");
   const doorId = cut < 0 ? arg : arg.slice(0, cut);
   const farPlace = cut < 0 ? undefined : arg.slice(cut + 1);
@@ -490,7 +489,7 @@ export function navigateCrossPortal(
         // 480 B: the 469 guard's scope extended to the crossPortal align — an
         // arrived on a wedge shorter than the 0.2 m arrival re-plans the slot
         // once instead of pressing from the host face.
-        if (variant480 === "B" && status === "arrived" && walkLen > 0 && walkLen < 0.2 && !alignWedgeRetried) {
+        if (status === "arrived" && walkLen > 0 && walkLen < 0.2 && !alignWedgeRetried) {
           alignWedgeRetried = true;
           log(`CROSS seat=${selfId} door=${doorId} phase=align-wedge at=${current.x.toFixed(2)},${current.z.toFixed(2)} len=${walkLen.toFixed(2)} retry=1`);
           follow = undefined;
