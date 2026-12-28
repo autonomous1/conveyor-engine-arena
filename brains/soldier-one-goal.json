@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "extends": "soldier-default.json",
+  "id": "soldier-one-goal",
+  "policy": {
+    "goals": [
+      { "id": "survive", "want": { "hpHigh": true }, "priority": 0 },
+      { "id": "heal", "want": { "hpHigh": true }, "priority": 0 },
+      { "id": "defend", "want": { "defended": true }, "priority": 0 },
+      { "id": "rearm", "want": { "hasAmmo": true }, "priority": 0 },
+      { "id": "idle", "want": {}, "priority": 0 }
+    ]
+  }
+}
