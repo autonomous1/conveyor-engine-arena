@@ -23,7 +23,7 @@
 //   `portalQueue.request` each tick and re-plans only on a live index change; no new planner/fallback
 //   beyond the `doctrine.nav` schema.
 import type { BotSession } from "../connection.js";
-import type { BrainDoctrine } from "../brain-json.js";
+import { shutDoorBoxes, type BrainDoctrine } from "../brain-json.js";
 import {
   type FollowInput,
   type FollowPawn,
@@ -69,10 +69,11 @@ function makeFollow(
   nav: BrainDoctrine["nav"],
   clearance: number,
 ): BotFollower {
-  return createBotFollower(walked.points, walked.grid, {
+  return createBotFollower(walked.points, {
     radius: session.world.pawnRadius,
     height: session.world.pawnHeight,
-    boxes: collisionBoxes(session),
+    boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)],
+    world: session.world,
     clearance,
     passages: walked.passages,
     selfId: session.world.self()?.id,
@@ -293,7 +294,8 @@ export function navigateCrossPortal(
   } else {
     phaseLog("gate", ` rank=${rank} prev=${prevId ?? "-"} key=${prevDoneKey ?? "-"} timeoutMs=${gateWaitMs}`);
   }
-  log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)}`);
+  log(`ALIGNTARGET seat=${selfId} door=${doorId} target=${align.x.toFixed(2)},${align.z.toFixed(2)} nearPlace=${nearPlace} slot0=${slotAt(0).x.toFixed(2)},${slotAt(0).z.toFixed(2)} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} body=${body.position[0].toFixed(2)},${body.position[2].toFixed(2)} portalA=${a[0].toFixed(2)},${a[2].toFixed(2)} leaf=${doorId.slice(doorId.lastIndexOf("-"))} team=${team ?? "-"} rank=${rank}`);
+  log(`CROSSDOOR seat=${selfId} door=${doorId} leaf=${doorId.slice(doorId.lastIndexOf("-"))} team=${team ?? "-"} rank=${rank} priority=${priority} near=${nearPlace} far=${farSide} from=${pose.x.toFixed(2)},${pose.z.toFixed(2)} align=${align.x.toFixed(2)},${align.z.toFixed(2)}`);
 
   let step: Step;
   let gateTicks = 0;
@@ -302,6 +304,7 @@ export function navigateCrossPortal(
   let lastAlignFollow: string | undefined;
   let lastWalk: { status: string; reason?: "aperture" | "pawn"; plan: string } = { status: "none", plan: "none" };
   let walkPlan = "none";
+  let alignWedgeRetried = false;
   const fail = (reason: NavFailureReason, detail: string): TickStatus => {
     if (step.failure === undefined) {
       step.failure = reason;
@@ -366,7 +369,7 @@ export function navigateCrossPortal(
             len += Math.hypot(b0[0] - a0[0], b0[2] - a0[2]);
           }
           const end = w.points[w.points.length - 1]!;
-          walkPlan = `len=${len.toFixed(2)} end=${end[0].toFixed(2)},${end[2].toFixed(2)} cell=${w.grid.cell}`;
+          walkPlan = `len=${len.toFixed(2)} end=${end[0].toFixed(2)},${end[2].toFixed(2)} dag=1`;
         }
         const stepTick = follow.step(current, otherPawns(session), tickNo);
         send(stepTick.input);
@@ -453,7 +456,7 @@ export function navigateCrossPortal(
             .slice(0, 3)
             .map((row) => `${row.id ?? "?"}@${row.d.toFixed(1)}`)
             .join(",");
-          log(`ALIGN seat=${selfId} door=${doorId} tick=${tickNo} at=${current.x.toFixed(2)},${current.z.toFixed(2)} target=${align.x.toFixed(2)},${align.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status} follow=${followState} reason=${lastWalk.reason ?? "-"} plan=${lastWalk.plan} index=${ticket.index} granted=${portalQueue.granted(doorId, selfId) ? 1 : 0} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} others=${near || "-"}`);
+          log(`ALIGN seat=${selfId} door=${doorId} tick=${tickNo} at=${current.x.toFixed(2)},${current.z.toFixed(2)} target=${align.x.toFixed(2)},${align.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status} follow=${followState} reason=${lastWalk.reason ?? "-"} plan=${lastWalk.plan} index=${ticket.index} granted=${portalQueue.granted(doorId, selfId) ? 1 : 0} slot1=${slotAt(1).x.toFixed(2)},${slotAt(1).z.toFixed(2)} others=${near || "-"} leaf=${doorId.slice(doorId.lastIndexOf("-"))} rank=${rank} team=${team ?? "-"}`);
         }
         lastAlignStatus = status;
         lastAlignFollow = followState;
@@ -482,6 +485,18 @@ export function navigateCrossPortal(
           height: session.world.pawnHeight,
           alive: true,
         });
+        const walkLenMatch = /len=([0-9.]+)/.exec(lastWalk.plan);
+        const walkLen = walkLenMatch ? Number(walkLenMatch[1]) : 0;
+        // 480 B: the 469 guard's scope extended to the crossPortal align — an
+        // arrived on a wedge shorter than the 0.2 m arrival re-plans the slot
+        // once instead of pressing from the host face.
+        if (status === "arrived" && walkLen > 0 && walkLen < 0.2 && !alignWedgeRetried) {
+          alignWedgeRetried = true;
+          log(`CROSS seat=${selfId} door=${doorId} phase=align-wedge at=${current.x.toFixed(2)},${current.z.toFixed(2)} len=${walkLen.toFixed(2)} retry=1`);
+          follow = undefined;
+          planSlot(current);
+          return "running";
+        }
         if (status === "arrived" || inUse) {
           if (inUse && status !== "arrived") {
             log(`ALIGN-USE seat=${selfId} door=${doorId} at=${current.x.toFixed(2)},${current.z.toFixed(2)} dist=${dist.toFixed(2)} status=${status}`);

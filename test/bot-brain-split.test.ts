@@ -1,5 +1,5 @@
 // Task 361 — the R4 brain split: the four modules exist and own their jobs, the
-// import graph is layered, the 56-name public surface through `src/brain.ts` is
+// import graph is layered, the 50-name public surface through `src/brain.ts` is
 // preserved and the thin entry stays under the operator's 1,200-line relaxation.
 // The module imports are the fail-first on the R3 base (the split modules are
 // not in the single-file src yet).
@@ -19,19 +19,18 @@ const BRAIN = "packages/bot-client/src/brain.ts";
 const DIR = "packages/bot-client/src/brain";
 const read = (file: string): string => readFileSync(file, "utf8");
 
-/** The 56-name public surface of the R3/359 brain (the base `src/brain.ts` export set). */
-const PUBLIC_56 = [
-  "APPROACH_GRID_CELL", "BrainOptions", "DoorDone", "DoorThreadGeometry", "DoorThreadStep",
+/** The 50-name public surface of the R3/359 brain after the 486 grid export removal. */
+const PUBLIC_50 = [
+  "BrainOptions", "DoorDone", "DoorThreadGeometry", "DoorThreadStep",
   "PROTECTED_REPLANS", "PatrolLegOutcome", "Running", "Step", "THREAD_ENTER_M", "THREAD_EXIT_M",
   "THREAD_LOOKAHEAD", "THREAD_MAX_RETHREAD", "THREAD_MIN_HALF", "THREAD_SPEED_SCALE", "TickStatus",
-  "UseState", "VocabularyInput", "WALK_CLEARANCE", "WALK_GRID_CELL", "Walk", "actionsForGoal",
+  "UseState", "VocabularyInput", "WALK_CLEARANCE", "Walk", "actionsForGoal",
   "approachStalled", "canonPlace", "chooseCombatGoal", "claimGoal", "clampClearEnd",
   "combatActionsFor", "combatFactsFor", "combatGoalsFor", "combatHeuristic", "createDoorThread",
   "createStepRuntime", "crossingArm", "crossingGuard", "doneClaimKey", "doorThreadGeometry",
-  "gridFor", "heuristicFor", "isCrossingStep", "landingStand", "nearestFreeCell",
-  "patrolLegOutcome", "portalGap", "pursuitStalled", "queueGate", "runAttack", "runBrain",
-  "runMission", "shutNearStand", "slideYaw", "standFree", "teamDoorPin", "teamDoorStep",
-  "walkCell", "wallAhead",
+  "heuristicFor", "isCrossingStep", "landingStand", "patrolLegOutcome", "portalGap",
+  "pursuitStalled", "queueGate", "runAttack", "runBrain", "runMission", "shutNearStand",
+  "standFree", "teamDoorPin", "teamDoorStep", "wallAhead",
 ];
 
 function exportsOf(file: string): string[] {
@@ -117,8 +116,8 @@ test("brain_split_keeps_the_loop_and_the_team_pin_in_the_brain", () => {
 });
 
 test("brain_split_preserves_the_public_exports", () => {
-  assert.equal(PUBLIC_56.length, 56);
-  assert.deepEqual(exportsOf(BRAIN), [...PUBLIC_56].sort());
+  assert.equal(PUBLIC_50.length, 50);
+  assert.deepEqual(exportsOf(BRAIN), [...PUBLIC_50].sort());
 });
 
 test("brain_split_brain_entry_is_thin", () => {

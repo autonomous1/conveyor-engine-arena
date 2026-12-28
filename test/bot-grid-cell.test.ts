@@ -1,52 +1,140 @@
+// Task 487 — the 486 proto grid export removal. The bot brain no longer exposes
+// the occupancy-grid helpers; the point walk/AABB helpers remain. The fail-first
+// on 5b94347 is the removed surface still being present and planPointDag absent.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { APPROACH_GRID_CELL, WALK_CLEARANCE, WALK_GRID_CELL, gridFor } from "../packages/bot-client/src/brain.ts";
+import * as brain from "../packages/bot-client/src/brain.ts";
+import { createBotFollower } from "../packages/bot-client/src/nav/follow.ts";
+import { loadArena } from "../src/server/world-loader.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
-import type { SceneGraph } from "../src/shared/scene-graph.ts";
 
-test("the approach and walk-leg grids use 0.1 m and 0.25 m", () => {
-  assert.equal(APPROACH_GRID_CELL, 0.1);
-  assert.equal(WALK_GRID_CELL, 0.25);
+const REMOVED = ["APPROACH_GRID_CELL", "WALK_GRID_CELL", "gridFor", "nearestFreeCell", "walkCell"] as const;
+
+test("the bot grid exports are removed from the brain surface", () => {
+  const surface = brain as unknown as Record<string, unknown>;
+  for (const name of REMOVED) {
+    assert.equal(surface[name], undefined, `${name} must not be exported by brain.ts`);
+  }
+  assert.equal(typeof brain.WALK_CLEARANCE, "number");
 });
 
-function gridSession(): BotSession {
+test("the walk type no longer carries a grid", () => {
+  const types = readFileSync("packages/bot-client/src/nav/types.ts", "utf8");
+  assert.doesNotMatch(types, /\bgrid\s*:\s*Grid\b/);
+  assert.doesNotMatch(types, /from "\.\.\/\.\.\/\.\.\/\.\.\/src\/shared\/nav\/grid\.js"/);
+});
+
+test("createBotFollower takes only the path and options (no grid argument)", () => {
+  assert.equal(createBotFollower.length, 1);
+  const follower = createBotFollower([[0, 0, 0], [5, 0, 0]], { selfId: 1, boxes: [] });
+  const step = follower.step({ x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 }, [], 1);
+  assert.ok(Number.isFinite(step.input.moveX) && Number.isFinite(step.input.moveZ));
+});
+
+const arena = loadArena();
+const graph = arena.sceneGraph!;
+const dag = arena.spatialDag!;
+const FROM = { x: -35.46, y: 0, z: -32.87 };
+const TO = { x: -14.67, y: 0, z: 29.32 };
+
+type TestBox = { id: number; minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number; source?: string };
+
+/** A synthetic session over the real arena graph/DAG: only the DAG and boxes matter to the planner. */
+function session(aabbs: TestBox[] = []): BotSession {
   return {
     world: {
-      // The box face at x=0.93: a cell centre at x=0.45 is 0.48 m off it, i.e.
-      // beyond the 0.45 radius but inside the 0.45+0.06 margin.
-      aabbs: [{ id: "wall", minX: 0.93, maxX: 2, minY: 0, maxY: 2, minZ: -1, maxZ: 1, source: "wall" }],
+      spatialDag: () => dag,
+      aabbs,
       doors: () => [],
       doorBody: () => undefined,
-      pawnRadius: 0.45,
-      pawnHeight: 1.8,
       cabs: () => [],
+      pawnRadius: arena.view.pawnRadius,
+      pawnHeight: arena.view.pawnHeight,
     },
   } as unknown as BotSession;
 }
 
-/** An empty graph is enough: navBoxes only reads the view's boxes with no source shift. */
-const GRAPH = {
-  formatVersion: 1,
-  units: "meters",
-  places: [],
-  portals: [],
-  placeById: new Map(),
-  portalsOf: new Map(),
-  shafts: [],
-  skip: new Set(),
-} as unknown as SceneGraph;
-
-test("walk_clearance_widens_the_grid_radius", () => {
+test("planPointDag is exported and walks the DAG macro path", async () => {
+  const move = (await import("../packages/bot-client/src/nav/move.ts")) as Record<string, unknown>;
+  assert.equal(typeof move.planPointDag, "function", "planPointDag must be exported from nav/move.ts");
+  const planPointDag = move.planPointDag as (
+    session: BotSession,
+    graph: NonNullable<typeof graph>,
+    from: { x: number; y: number; z: number },
+    to: { x: number; y: number; z: number },
+    gate: () => "open",
+    opts?: { trace?: (line: string) => void },
+  ) => { ok: true; points: Array<[number, number, number]>; placeId: string } | { ok: false; reason: string };
   const lines: string[] = [];
-  const base = gridFor(gridSession(), GRAPH, [[0, 0, 0]], new Set(), 0, (line) => lines.push(line), APPROACH_GRID_CELL, 0);
-  const wide = gridFor(gridSession(), GRAPH, [[0, 0, 0]], new Set(), 0, (line) => lines.push(line), APPROACH_GRID_CELL, WALK_CLEARANCE);
-  assert.equal(WALK_CLEARANCE, 0.06);
-  // The trace names the margin: the 281 regression check.
-  assert.match(lines[0]!, /GRID cell=0\.1 .* margin=0$/);
-  assert.match(lines[1]!, /GRID cell=0\.1 .* margin=0\.06$/);
-  const i = Math.floor((0.45 - base.minX) / base.cell);
-  const j = Math.floor((0.05 - base.minZ) / base.cell);
-  const idx = j * base.w + i;
-  assert.equal(base.blocked[idx], 0, "the 0.45 radius leaves the 0.48 m cell free");
-  assert.equal(wide.blocked[idx], 1, "the +0.06 margin blocks the 0.48 m cell");
+  const plan = planPointDag(session(), graph, FROM, TO, () => "open", { trace: (line) => lines.push(line) });
+  assert.equal(plan.ok, true, plan.ok ? "" : plan.reason);
+  assert.equal(plan.placeId, "outside");
+  assert.deepEqual(plan.points[0], [FROM.x, FROM.y, FROM.z]);
+  assert.deepEqual(plan.points.at(-1), [TO.x, TO.y, TO.z]);
+  assert.ok(
+    lines.some((line) => line.startsWith("DAGPATH start=brutalist-building-1-cbake-0.floor-1.hall goal=outside")),
+    `the DAG path evidence must name both nodes: ${lines.join(" | ")}`,
+  );
+});
+
+test("planPointDag refuses a blocked start as start-blocked", async () => {
+  const move = (await import("../packages/bot-client/src/nav/move.ts")) as Record<string, unknown>;
+  const planPointDag = move.planPointDag as (
+    session: BotSession,
+    graph: NonNullable<typeof graph>,
+    from: { x: number; y: number; z: number },
+    to: { x: number; y: number; z: number },
+    gate: () => "open",
+    opts?: { trace?: (line: string) => void },
+  ) => { ok: true; points: Array<[number, number, number]>; placeId: string } | { ok: false; reason: string };
+  const startWall: TestBox = {
+    id: 1,
+    minX: FROM.x - 0.5,
+    maxX: FROM.x + 0.5,
+    minY: 0,
+    maxY: 2,
+    minZ: FROM.z - 0.5,
+    maxZ: FROM.z + 0.5,
+    source: "wall",
+  };
+  const lines: string[] = [];
+  const plan = planPointDag(session([startWall]), graph, FROM, TO, () => "open", { trace: (line) => lines.push(line) });
+  assert.equal(plan.ok, false);
+  assert.equal(plan.ok ? "ok" : plan.reason, "start-blocked");
+  assert.ok(lines.some((line) => line.startsWith("DAGPATH start=blocked")), lines.join(" | "));
+});
+
+test("planPointDag snaps a blocked target to a same-place clear endpoint", async () => {
+  const move = (await import("../packages/bot-client/src/nav/move.ts")) as Record<string, unknown>;
+  const planPointDag = move.planPointDag as (
+    session: BotSession,
+    graph: NonNullable<typeof graph>,
+    from: { x: number; y: number; z: number },
+    to: { x: number; y: number; z: number },
+    gate: () => "open",
+    opts?: { clearance?: number; trace?: (line: string) => void },
+  ) => { ok: true; points: Array<[number, number, number]>; placeId: string } | { ok: false; reason: string };
+  // Blocked only at the follower clearance (0.51 m), clear at the body radius
+  // (0.45 m), so the 402/403 planWedge can escape from the actual face.
+  const targetWall: TestBox = {
+    id: 2,
+    minX: TO.x + 0.46,
+    maxX: TO.x + 1.0,
+    minY: 0,
+    maxY: 2,
+    minZ: TO.z - 0.5,
+    maxZ: TO.z + 0.5,
+    source: "wall",
+  };
+  const lines: string[] = [];
+  const plan = planPointDag(session([targetWall]), graph, FROM, TO, () => "open", {
+    clearance: 0.06,
+    trace: (line) => lines.push(line),
+  });
+  assert.equal(plan.ok, true, plan.ok ? "" : plan.reason);
+  const end = plan.points.at(-1)!;
+  assert.ok(Math.hypot(end[0] - TO.x, end[2] - TO.z) > 0, "the target must move to the clear endpoint");
+  assert.ok(Math.hypot(end[0] - TO.x, end[2] - TO.z) <= 1 + 1e-9, "the clear endpoint stays within the 1 m wedge");
+  assert.ok(lines.some((line) => /DAGPATH .*snap=1/.test(line)), lines.join(" | "));
 });

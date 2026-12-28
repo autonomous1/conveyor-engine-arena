@@ -21,19 +21,6 @@ import { createNavCache } from "../src/shared/nav/legs.ts";
 import { placeAt } from "../src/shared/scene-graph.ts";
 import { createNavigator, type NavState } from "../packages/bot-client/src/nav/service.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
-import type { Grid } from "../src/shared/nav/grid.ts";
-
-function flatGrid(): Grid {
-  return {
-    minX: 0,
-    minZ: 0,
-    cell: 0.25,
-    w: 80,
-    h: 80,
-    floor: new Float32Array(80 * 80),
-    blocked: new Uint8Array(80 * 80),
-  };
-}
 
 const POSE = { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0 };
 
@@ -92,7 +79,6 @@ test("bot_follower_runs_the_orca_with_the_shared_safety_and_logs_the_params", ()
       [0, 0, 0],
       [10, 0, 0],
     ],
-    flatGrid(),
     {
       selfId: 1,
       log: (line) => {
@@ -122,8 +108,8 @@ test("bot_follower_shared_safety_yields_the_higher_id", () => {
     [0, 0, 0],
     [10, 0, 0],
   ];
-  const lower = createBotFollower(path, flatGrid(), { selfId: 1 });
-  const higher = createBotFollower(path, flatGrid(), { selfId: 2 });
+  const lower = createBotFollower(path, { selfId: 1 });
+  const higher = createBotFollower(path, { selfId: 2 });
   const peer = { x: 0.6, z: 0.05, radius: 0.45 };
   const a = lower.step(POSE, [{ ...peer, id: 2 }], 1);
   const b = higher.step(POSE, [{ ...peer, id: 1 }], 1);
@@ -149,7 +135,7 @@ test("the 470 A creep floor moves the 0.30 m at-rest wedge", () => {
     [goal.x, 0, goal.z],
   ];
   const base = { radius: 0.4, height: 1.8, boxes: [], clearance: 0.06, selfId: 10, brakeMarginM: 0.5 };
-  const withFloor = createBotFollower(path, flatGrid(), { ...base, creepFloor: 0.08 });
+  const withFloor = createBotFollower(path, { ...base, creepFloor: 0.08 });
   const moved = withFloor.step(start, [], 1);
   assert.ok(
     Math.hypot(moved.input.moveX, moved.input.moveZ) > 0,
@@ -158,13 +144,13 @@ test("the 470 A creep floor moves the 0.30 m at-rest wedge", () => {
   assert.ok(Math.abs(moved.rem - 0.30) < 0.01, `the 476 rem is ${moved.rem}`);
   assert.ok(Math.abs(moved.scale - 0.08) < 0.01, `the 476 scale is ${moved.scale}`);
   assert.match(followerTrace(10), /rem=0\.30 scale=0\.08/, followerTrace(10));
-  const defaultFloor = createBotFollower(path, flatGrid(), base);
+  const defaultFloor = createBotFollower(path, base);
   const defaultStep = defaultFloor.step(start, [], 1);
   assert.ok(
     Math.hypot(defaultStep.input.moveX, defaultStep.input.moveZ) > 0,
     "the default creep floor is 0.08, not 0",
   );
-  const noFloor = createBotFollower(path, flatGrid(), { ...base, creepFloor: 0 });
+  const noFloor = createBotFollower(path, { ...base, creepFloor: 0 });
   const dead = noFloor.step(start, [], 1);
   assert.equal(dead.input.moveX, 0, "the dead zone is the 409 brake, not a missing follower");
   assert.equal(dead.input.moveZ, 0, "the dead zone is the 409 brake, not a missing follower");
@@ -179,7 +165,6 @@ test("the 409 approach at 1.14 m keeps scale 0.88 above the creep floor", () => 
       [start.x, 0, start.z],
       [goal.x, 0, goal.z],
     ],
-    flatGrid(),
     { radius: 0.4, height: 1.8, boxes: [], clearance: 0.06, selfId: 11, brakeMarginM: 0.5 },
   );
   follower.step(start, [], 1);
@@ -199,7 +184,6 @@ test("the creep floor does not apply inside the ARRIVE_XZ arrival", () => {
       [start.x, 0, start.z],
       [goal.x, 0, goal.z],
     ],
-    flatGrid(),
     { radius: 0.4, height: 1.8, boxes: [], clearance: 0.06, selfId: 12, brakeMarginM: 0.5, creepFloor: 0.08 },
   );
   const step = follower.step(start, [], 1);
@@ -233,7 +217,7 @@ function pickupContext(
     weapon: () => "",
     ammo: () => 0,
     scope: () => ["scene-graph"],
-    spatialDag: () => undefined,
+    spatialDag: () => arena.spatialDag,
     sceneGraph: () => arenaGraph,
     sceneGraphHash: () => "real",
     regions: () => arena.regions,

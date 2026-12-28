@@ -2,7 +2,6 @@
 // Wiring: `move.ts`, `service.ts` and `navigate.ts` import these types; `brain.ts` re-exports `Running`/`TickStatus`/`Walk`/`UseState`/`DoorThreadGeometry`/`DoorThreadStep` for the existing test surface.
 // Order: type-only module; no runtime state.
 // Invariants: the types have one owner here; the dependency direction is brain -> nav; `TickStatus` remains the one step-result vocabulary.
-import type { Grid } from "../../../../src/shared/nav/grid.js";
 import type { Passage } from "../../../../src/shared/nav/follow.js";
 import type { Pose } from "../../../../src/shared/nav/follow.js";
 import type { NavFailureReason } from "./failures.js";
@@ -31,14 +30,13 @@ export type Running = {
   failure?: NavFailureReason;
 };
 
-/** A planned walk: the path points, grid, door and the optional passage/thread data. */
+/** A planned walk: the path points, door and the optional passage/thread data. */
 export type Walk = {
   points: Triple[];
-  grid: Grid;
   doorId?: string;
   /** 214: a shut door blocks the point route; the walk is to its near side. */
   door?: { id: string; target: { x: number; y: number; z: number } };
-  /** 257: open door strips the follower may cross on this walk's 0.25 m grid. */
+  /** 257: open door strips the follower may cross on this walk. */
   passages?: Passage[];
   /** 267: the open door's threading corridor, if the walk crosses one. */
   thread?: DoorThreadGeometry;

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildGrid } from "../src/shared/nav/grid.ts";
 import {
   clampClearEnd,
   createDoorThread,
@@ -8,11 +7,9 @@ import {
   crossingArm,
   crossingGuard,
   doorThreadGeometry,
-  nearestFreeCell,
   queueGate,
   slideYaw,
   standFree,
-  walkCell,
   type DoorDone,
 } from "../packages/bot-client/src/brain.ts";
 import type { BotSession } from "../packages/bot-client/src/connection.ts";
@@ -137,11 +134,6 @@ test("crossingGuard_suppresses_the_reverse_step_within_10s", () => {
   assert.equal(crossingGuard(undefined, done, 5_000), false);
 });
 
-test("walkCell_uses_the_approach_cell_on_a_door_route", () => {
-  assert.equal(walkCell({ steps: [{ portal: { kind: "door" } }] }), 0.1);
-  assert.equal(walkCell({ steps: [] }), 0.25);
-});
-
 test("crossingArm_returns_the_pending_door_only_on_a_place_change", () => {
   const pending: DoorDone = { id: "d1", at: 1_000, place: "hall" };
   assert.deepEqual(crossingArm(pending, "outside"), pending);
@@ -169,14 +161,4 @@ test("doorThreadGeometry_enters_and_exits_the_wall_plane", () => {
   assert.ok(Math.abs(enter.lat) < 1e-9, `lat ${enter.lat}`);
   const done = thread.tick({ x: 0, z: 1.3 });
   assert.equal(done.done, true);
-});
-
-test("nearestFreeCell_leaves_a_blocked_start_cell", () => {
-  const box = { minX: 1, maxX: 3, minZ: 1, maxZ: 3, minY: 0, maxY: 2 };
-  const grid = buildGrid({ minX: 0, minZ: 0, maxX: 4, maxZ: 4 }, [box], { cell: 0.25, radius: 0.2, height: 1.8, baseY: 0 });
-  const free = nearestFreeCell(grid, 2, 2, 1.5, 0);
-  assert.ok(free, "no free cell within 1.5 m");
-  const i = Math.floor((free!.x - grid.minX) / grid.cell);
-  const j = Math.floor((free!.z - grid.minZ) / grid.cell);
-  assert.equal(grid.blocked[j * grid.w + i], 0);
 });
