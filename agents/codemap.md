@@ -8,11 +8,11 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (16 files, 7942 lines)
+packages/bot-client/src/ (16 files, 7950 lines)
   brain-genome.ts 145L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1537L 43x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
   brain.ts 1116L 13x — 20 Hz executor.
-  cli.ts 369L 1x — `ce-bot` — connect and idle, or run a mission.
+  cli.ts 377L 1x — `ce-bot` — connect and idle, or run a mission.
   commands.ts 2345L 18x — The bot command layer: twenty-two typed handlers over a connected BotSession.
   connection.ts 542L 8x — Headless arena client.
   input.ts 117L 4x — Player-equivalent frames.
@@ -393,20 +393,20 @@ used by: packages/bot-client/src/brain/planner.ts, packages/bot-client/src/brain
 - `sleepRest` async fn (local) :1089 `(started: number): Promise<void>`
   calls: `delay`
 
-### packages/bot-client/src/cli.ts (369)
+### packages/bot-client/src/cli.ts (377)
 `ce-bot` — connect and idle, or run a mission.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/missions.ts, packages/bot-client/src/node-socket.ts, packages/bot-client/src/team-json.ts
 pkgs: node:fs, node:url
-- `HELP` const (local) :16 `= `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player] [--team…`
-- `Role` type (local) :52 `= "bot" | "qa" | "player"`
-- `Args` type (local) :54 `= { help: boolean; command?: string; url?: string; tokenFile?: string; name?: string; model?: string; sceneGraph?: string; regions?: string; role?: Role; goal?…`
-- `Io` type (local) :75 `= { log: (line: string) => void; error: (line: string) => void; signals?: boolean; }`
-- `parseArgs` fn (local) :82 `(argv: readonly string[]): Args`
-- `rejectCode` fn (local) :141 `(err: unknown): number`
-- `rejectLine` fn (local) :147 `(err: unknown): string`
-- `runCli` async fn :156 `(argv: readonly string[], io: Partial<Io> = {}): Promise<number>` — Parse argv and run.
+- `HELP` const (local) :20 `= `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player] [--team…`
+- `Role` type (local) :58 `= "bot" | "qa" | "player"`
+- `Args` type (local) :60 `= { help: boolean; command?: string; url?: string; tokenFile?: string; name?: string; model?: string; sceneGraph?: string; regions?: string; role?: Role; goal?…`
+- `Io` type (local) :81 `= { log: (line: string) => void; error: (line: string) => void; signals?: boolean; }`
+- `parseArgs` fn (local) :88 `(argv: readonly string[]): Args`
+- `rejectCode` fn (local) :147 `(err: unknown): number`
+- `rejectLine` fn (local) :153 `(err: unknown): string`
+- `runCli` async fn :162 `(argv: readonly string[], io: Partial<Io> = {}): Promise<number>` — Parse argv and run.
   calls: `connectBot`, `loadTeam`, `memberAt`, `parseArgs`, `parseMission`, `rejectCode`, `rejectLine`, `resolveBrainChoice`, `resolveMemberBrain`, `runMission`
-- `isMain` const (local) :361 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
+- `isMain` const (local) :369 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
 
 ### packages/bot-client/src/commands.ts (2345)
 The bot command layer: twenty-two typed handlers over a connected BotSession.
@@ -4580,7 +4580,7 @@ used by: src/util/bake-map-page.ts
 `ArenaView` src/shared/arena-view.ts:118 type
 `arenaVisualGlb` src/arena-assets.ts:29 fn
 `arg` src/run.ts:3 const
-`Args` packages/bot-client/src/cli.ts:54 type
+`Args` packages/bot-client/src/cli.ts:60 type
 `armCandidate` packages/bot-client/src/commands.ts:465 fn
 `armUp` src/shared/bots/goals.ts:58 fn
 `ARRIVE_XZ` packages/bot-client/src/nav/follow.ts:124 const
@@ -5457,7 +5457,7 @@ used by: src/util/bake-map-page.ts
 `HelloAuth` src/server/auth/gate.ts:23 type
 `helloFrame` packages/bot-client/src/connection.ts:449 fn
 `helloModel` src/shared/model-choice.ts:8 fn
-`HELP` packages/bot-client/src/cli.ts:16 const
+`HELP` packages/bot-client/src/cli.ts:20 const
 `heuristicFor` packages/bot-client/src/brain/planner.ts:62 fn
 `HIDDEN` src/client/placements.ts:6 const
 `HIT_DAMAGE` src/shared/health.ts:19 const
@@ -5530,7 +5530,7 @@ used by: src/util/bake-map-page.ts
 `interpretPlacements` src/server/placements-file.ts:67 fn
 `InventoryFrame` src/shared/bot-protocol.ts:24 type
 `INVERT_Y_STORAGE_KEY` src/client/options.ts:38 const
-`Io` packages/bot-client/src/cli.ts:75 type
+`Io` packages/bot-client/src/cli.ts:81 type
 `isAbsolute` src/client/node-stub.ts:29 const
 `isArenaFrame` src/server/host-path.ts:38 fn
 `isArenaSolo` src/client/auth-key.ts:47 fn
@@ -5542,7 +5542,7 @@ used by: src/util/bake-map-page.ts
 `isEditable` src/client/input.ts:506 fn
 `isElevatorShaft` src/shared/scene-graph.ts:200 fn
 `isExpr` packages/bot-client/src/brain-json.ts:452 fn
-`isMain` packages/bot-client/src/cli.ts:361 const
+`isMain` packages/bot-client/src/cli.ts:369 const
 `isMain` src/server/main.ts:408 const
 `isMoveKey` src/shared/look.ts:256 fn
 `isObj` packages/bot-client/src/brain-json.ts:445 fn
@@ -5935,7 +5935,7 @@ used by: src/util/bake-map-page.ts
 `ParamLike` src/client/audio.ts:26 type
 `PARKED` src/server/doors.ts:60 const
 `parseArenaFrame` src/shared/bot-protocol.ts:189 fn
-`parseArgs` packages/bot-client/src/cli.ts:82 fn
+`parseArgs` packages/bot-client/src/cli.ts:88 fn
 `parseArgs` src/server/auth/token-cli.ts:115 fn
 `parseAudit` src/shared/audit.ts:70 fn
 `parseBakedRegions` src/shared/nav/regions.ts:184 fn
@@ -6323,8 +6323,8 @@ used by: src/util/bake-map-page.ts
 `RegionPortal` src/shared/nav/regions.ts:36 type
 `RegionsFrame` src/shared/bot-protocol.ts:42 type
 `regionsOf` src/shared/nav/regions.ts:141 fn
-`rejectCode` packages/bot-client/src/cli.ts:141 fn
-`rejectLine` packages/bot-client/src/cli.ts:147 fn
+`rejectCode` packages/bot-client/src/cli.ts:147 fn
+`rejectLine` packages/bot-client/src/cli.ts:153 fn
 `relative` src/client/node-stub.ts:37 const
 `releasePickupObstacle` src/server/pickups.ts:59 fn
 `relevantPlaces` src/shared/bots/actions.ts:699 fn
@@ -6386,7 +6386,7 @@ used by: src/util/bake-map-page.ts
 `RoadCache` src/shared/nav/route.ts:102 type
 `RoadNet` src/shared/nav/route.ts:97 type
 `Roads` src/shared/nav/route.ts:232 type
-`Role` packages/bot-client/src/cli.ts:52 type
+`Role` packages/bot-client/src/cli.ts:58 type
 `Role` src/server/auth/tokens.ts:17 type
 `RoleMap` packages/bot-client/src/brain-json.ts:1452 type
 `RoleMapEntry` packages/bot-client/src/brain-json.ts:1449 type
@@ -6417,7 +6417,7 @@ used by: src/util/bake-map-page.ts
 `runBench` src/bench.ts:22 fn
 `runBrain` packages/bot-client/src/brain.ts:385 async fn
 `runBrainInner` packages/bot-client/src/brain.ts:416 async fn
-`runCli` packages/bot-client/src/cli.ts:156 async fn
+`runCli` packages/bot-client/src/cli.ts:162 async fn
 `runMission` packages/bot-client/src/brain.ts:173 async fn
 `Running` packages/bot-client/src/nav/types.ts:16 type
 `runtime` src/client/elevator-room.ts:183 fn
