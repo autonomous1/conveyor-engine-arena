@@ -8,7 +8,9 @@
 //   breaks line-of-sight shooting and door use on the first tick.
 // Invariants: SnapshotStore's two maps hold the same jobs (mutual
 //   membership). sceneGraphHash and regionsHash are unset until
-//   sceneGraphReady settles, then stable for the session.
+//   sceneGraphReady settles, then stable for the session. An NPC seat keeps
+//   its agent's id/place/team/loadout, takes no player pad, and the host NPC
+//   brain is idle while any NPC seat is attached.
 import { decodeFrame, encodeFrame, EngineWsServer } from "conveyor-engine-transport-ws";
 import type { TransportSocket } from "conveyor-engine-transport-ws";
 import { createAudit } from "../shared/audit.js";
@@ -135,6 +137,10 @@ export type ArenaSession = {
 /**
  * Authoritative arena host with no Node imports. `main.ts` serves it over HTTP.
  * The solo page attaches a `memoryPair` server socket instead.
+ * @invariant A hello `seat` naming an existing agent owns that agent. An NPC
+ *            seat (role !== "player") keeps its id and place, never takes a
+ *            player pad, and its roster team is the host team
+ *            (test: hello_seat_claims_an_npc_at_its_own_place).
  */
 export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession {
   const holdNpcs = opts.holdNpcs ?? false;
@@ -163,6 +169,10 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
   let snapSeq = 0;
   /** Pads chosen since the last commit. The next hello treats them as occupied. */
   const reservedPads = new Map<number, SpawnPick>();
+  /** The hello seat role/name, keyed by the client that requested it. */
+  const seatInfo = new Map<number, { role?: string; name?: string }>();
+  /** Pawns seated as host NPCs. The host NPC brain is idle while this is non-empty. */
+  const npcSeats = new Set<number>();
   const health = createPawnHealth();
   const kit = createPawnKit();
   const seatRender = new Map<number, unknown>();
@@ -222,6 +232,9 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     if (claims) {
       welcome.role = claims.role;
       welcome.scope = [...claims.scope];
+    } else {
+      const info = seatInfo.get(typeof welcome.clientId === "number" ? welcome.clientId : -1);
+      if (info?.role !== undefined) welcome.role = info.role;
     }
     return JSON.stringify(welcome);
   };
@@ -274,42 +287,66 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       const reused = previous?.connected && previous.ownedEntity !== undefined && !used.has(previous.ownedEntity)
         ? previous.ownedEntity
         : undefined;
+      const request = parseSeatRequest(hello);
+      const requestedAgent = request.seat === undefined
+        ? undefined
+        : loaded.agents.find((agent) => agent.id === request.seat);
+      const requestedSeat = requestedAgent !== undefined && !used.has(requestedAgent.id) ? requestedAgent.id : undefined;
       const seats = loaded.agents.filter((agent) => agent.role === "player");
-      const owned = reused ?? seats.find((agent) => !used.has(agent.id))?.id;
+      const owned = reused ?? requestedSeat ?? seats.find((agent) => !used.has(agent.id))?.id;
       if (owned === undefined) {
         refused.add(session.clientId);
         console.log(`hello full client=${session.clientId} reason=SERVER_FULL`);
         return undefined;
       }
+      const agent = loaded.agents.find((item) => item.id === owned);
+      const npcSeat = agent !== undefined && agent.role !== "player";
+      if (request.role !== undefined || request.name !== undefined) {
+        seatInfo.set(session.clientId, {
+          ...(request.role === undefined ? {} : { role: request.role }),
+          ...(request.name === undefined ? {} : { name: request.name }),
+        });
+      }
+      // An NPC seat keeps its host identity. The hello team is the only team
+      // write: the NPC's loader team stays when the hello omits one.
+      if (npcSeat && agent !== undefined && request.team !== undefined) agent.team = request.team;
       const render = seatRender.get(owned);
       if (render !== undefined) setSeatAlive(loaded.world, owned, render);
       if (reused !== undefined) {
         held.drop(owned);
-        kit.forget(owned);
-        pickupHost.forget(owned);
         fire.forgetBot(owned);
+        // A reconnect to a player seat resets its session loadout. An NPC seat
+        // keeps the loadout/pickup history it owns as a host agent.
+        if (!npcSeat) {
+          kit.forget(owned);
+          pickupHost.forget(owned);
+        }
       }
-      const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-      const shut = [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
-      const claimed = claimClearSpawn(loaded.world, owned, loaded.playerSpawns, reservedPads, loaded.spatialDag, shut);
-      const agent = loaded.agents.find((item) => item.id === owned);
-      // The seat's team is its loader pad's. The claim may place the pawn
-      // elsewhere for clearance, but it never re-teams the seat; a failed claim
-      // falls back to a pad of the seat's own team, not pad 0's.
-      const seatTeam = agent?.team;
-      const pad = claimed
-        ?? (seatTeam === undefined ? undefined : loaded.playerSpawns.find((row) => row.team === seatTeam))
-        ?? loaded.playerSpawns[0];
-      if (pad) {
-        placePawn(loaded.world, owned, pad);
-        if (agent) agent.heading = pad.yaw;
-        reservedPads.set(owned, pad);
-        // One frame to everyone: this pawn just appeared on the pad (a client beams it in).
-        const joined = encodeFrame(spawnFrame(owned, pad.x, pad.y, pad.z));
-        for (const clientId of engine.connected) engine.session(clientId)?.socket.send(joined);
+      if (npcSeat) npcSeats.add(owned);
+      let pad: SpawnPick | undefined;
+      if (!npcSeat) {
+        const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
+        const shut = [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
+        const claimed = claimClearSpawn(loaded.world, owned, loaded.playerSpawns, reservedPads, loaded.spatialDag, shut);
+        // The seat's team is its loader pad's. The claim may place the pawn
+        // elsewhere for clearance, but it never re-teams the seat; a failed claim
+        // falls back to a pad of the seat's own team, not pad 0's.
+        const seatTeam = agent?.team;
+        pad = claimed
+          ?? (seatTeam === undefined ? undefined : loaded.playerSpawns.find((row) => row.team === seatTeam))
+          ?? loaded.playerSpawns[0];
+        if (pad) {
+          placePawn(loaded.world, owned, pad);
+          if (agent) agent.heading = pad.yaw;
+          reservedPads.set(owned, pad);
+          // One frame to everyone: this pawn just appeared on the pad (a client beams it in).
+          const joined = encodeFrame(spawnFrame(owned, pad.x, pad.y, pad.z));
+          for (const clientId of engine.connected) engine.session(clientId)?.socket.send(joined);
+        }
       }
       const pose = loaded.world.store.view(owned)?.position;
-      console.log(`hello client=${session.clientId} reused=${reused ?? "no"} owned=${owned} pad=${pad ? `${pad.x.toFixed(2)},${pad.z.toFixed(2)}` : "no"} pose=${pose ? `${pose.x.toFixed(2)},${pose.y.toFixed(2)},${pose.z.toFixed(2)}` : "none"}`);
+      const seatName = (request.name ?? "-").replace(/\s+/g, " ").slice(0, 64);
+      console.log(`hello client=${session.clientId} reused=${reused ?? "no"} owned=${owned} npc=${npcSeat ? "yes" : "no"} role=${request.role ?? "-"} name=${seatName} pad=${pad ? `${pad.x.toFixed(2)},${pad.z.toFixed(2)}` : "no"} pose=${pose ? `${pose.x.toFixed(2)},${pose.y.toFixed(2)},${pose.z.toFixed(2)}` : "none"}`);
       applyPawnModel(loaded.world, owned, helloModel(hello), loaded.view.modelChoices);
       return owned;
     },
@@ -532,7 +569,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     }
     grenades.tick();
     botSense.update(bodies);
-    botBrain?.update();
+    if (npcSeats.size === 0) botBrain?.update();
     botLabels.update();
   }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry, seed, (id) => blockedByFor(loaded.world, loaded.view, id));
   const propClips = startPropAnimation(loaded.view.props);
@@ -698,16 +735,26 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
           const record = engine.gateway.get(clientId);
           const pawnId = ownedForClient(engine, clientId);
           if (pawnId !== undefined) {
-            despawnSeat(loaded.world, pawnId);
+            const agent = loaded.agents.find((item) => item.id === pawnId);
+            const npcSeat = agent !== undefined && agent.role !== "player";
             held.drop(pawnId);
             fire.forgetBot(pawnId);
-            claimHost.drop(pawnId);
             msgHost.drop(pawnId);
-            health.forget(pawnId);
-            kit.forget(pawnId);
             grenades.drop(pawnId);
-            reservedPads.delete(pawnId);
+            if (npcSeat) {
+              // The NPC is a host agent, not a player seat: its place, health,
+              // loadout and claims survive the bot disconnect (the TTL expires
+              // the claims) so the next instance rejoins the same actor.
+              npcSeats.delete(pawnId);
+            } else {
+              despawnSeat(loaded.world, pawnId);
+              claimHost.drop(pawnId);
+              health.forget(pawnId);
+              kit.forget(pawnId);
+              reservedPads.delete(pawnId);
+            }
           }
+          seatInfo.delete(clientId);
           console.log(closeLine(clientId, pawnId, record?.connected === true, conn.closeEvent));
           doorHost.drop(clientId);
         }
@@ -784,6 +831,26 @@ export function socketFromConn(
 
 function spectateHello(hello: object): boolean {
   return (hello as { spectate?: unknown }).spectate === true;
+}
+
+type SeatRequestRole = "bot" | "qa" | "player";
+
+/** The seat fields the bot-client's hello adds to the wire `HelloMsg`. */
+type SeatRequest = { seat?: number; team?: string; role?: SeatRequestRole; name?: string };
+
+/**
+ * Read the 492 seat/team/role/name hello fields.
+ * @post Bad types are omitted rather than refused; the seat selection falls
+ *       back to a free player seat.
+ */
+function parseSeatRequest(hello: object): SeatRequest {
+  const rec = hello as { seat?: unknown; team?: unknown; role?: unknown; name?: unknown };
+  const out: SeatRequest = {};
+  if (typeof rec.seat === "number" && Number.isInteger(rec.seat) && rec.seat > 0) out.seat = rec.seat;
+  if (typeof rec.team === "string" && rec.team.length > 0 && rec.team.length <= 64) out.team = rec.team;
+  if (rec.role === "bot" || rec.role === "qa" || rec.role === "player") out.role = rec.role;
+  if (typeof rec.name === "string" && rec.name.length > 0) out.name = rec.name.slice(0, 64);
+  return out;
 }
 
 const SNAP_TIMEOUT_MS = 3_000;

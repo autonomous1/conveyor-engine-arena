@@ -85,8 +85,8 @@ src/client/ (36 files, 10735 lines)
   solo-main.ts 5L
   solo.ts 112L 1x
   viewmodel.ts 101L 3x
-src/server/ (31 files, 9352 lines)
-  arena-host.ts 941L 8x
+src/server/ (31 files, 9419 lines)
+  arena-host.ts 1008L 8x
   audit.ts 22L 1x
   bot-brain.ts 978L 8x — Host brain for the unowned wander bots.
   bot-label.ts 101L 4x — Host debug labels for unowned wander bots.
@@ -1966,48 +1966,53 @@ used by: src/client/boot.ts
 - `createViewModel` fn :61 `(camera: THREE.Camera, scene: THREE.Scene, renderer?: THREE.WebGLRenderer): ViewModel` — Creates View Model.
   calls: `attachKtx2Loader`, `mountWeaponMesh`
 
-### src/server/arena-host.ts (941)
+### src/server/arena-host.ts (1008)
 imports: src/server/bot-brain.ts, src/server/bot-label.ts, src/server/bot-sense.ts, src/server/claims.ts, src/server/doors.ts, src/server/elevators.ts, src/server/fire.ts, src/server/game.ts, src/server/grenade.ts, src/server/host-path.ts, src/server/messages.ts, src/server/pickups.ts, src/server/players.ts, src/server/rate-limited-log.ts, src/server/seats.ts, src/server/snapshot-store.ts, src/server/telemetry.ts, src/server/world-loader.ts, src/shared/arena-view.ts, src/shared/audit.ts, src/shared/bots/cover.ts, src/shared/bots/sense.ts, src/shared/health.ts, src/shared/hitscan.ts, src/shared/model-choice.ts, src/shared/movements.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spawn-frame.ts
 pkgs: conveyor-engine-transport-ws
 used by: src/client/solo.ts, src/server/main.ts
-- `HostClaims` type :48 `= { sub: string; role: string; scope: readonly string[]; jti: string; iat: number; exp: number; }` — Verified access claims.
+- `HostClaims` type :50 `= { sub: string; role: string; scope: readonly string[]; jti: string; iat: number; exp: number; }` — Verified access claims.
   `@why` Declared here so this module does not import the Node token signer.
-- `HostConn` type :61 `= { send(text: string): void; close(): void; onText(handler: (text: string) => void): void; onClose(handler: () => void): void; isOpen(): boolean; closeEvent?:…` — A duplex the host can attach.
+- `HostConn` type :63 `= { send(text: string): void; close(): void; onText(handler: (text: string) => void): void; onClose(handler: () => void): void; isOpen(): boolean; closeEvent?:…` — A duplex the host can attach.
   `@why` The Node wrapper adapts `ws`; Solo adapts `memoryPair`.
-- `closeLine` fn :79 `(clientId: number, pawnId: number | undefined, gateway: boolean, ev?: { code?: number; reason?: string }): string` — The one-line close record: the client, its pawn, the gateway state, and the raw close event the peer sent.
+- `closeLine` fn :81 `(clientId: number, pawnId: number | undefined, gateway: boolean, ev?: { code?: number; reason?: string }): string` — The one-line close record: the client, its pawn, the gateway state, and the raw close event the peer sent.
   `@post` One line; `code=none` when the event carried none; reason whitespace-collapsed.
-- `ArenaHostOptions` type :92 `= { holdNpcs?: boolean; botDebug?: boolean; grantSceneGraph?: boolean; seed?: number; preloadAmmo?: number; }` — Arena Host Options type.
-- `ArenaSession` type :112 `= { arenaJson: string; blockedBy(id: number): BlockedBy | undefined; sceneGraphJson?: string; sceneGraphHash?: string; regionsJson?: string; regionsHash?: stri…` — Arena Session type.
-- `createArenaHost` fn :139 `(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession` — Authoritative arena host with no Node imports.
-  calls: `applyPawnModel`, `blockedByFor`, `canonicalJson`, `claimClearSpawn`, `clientIdFor`, `closeLine`, `createArenaClaims`, `createArenaDoors`, `createArenaElevators`, `createArenaFire`, `createArenaGrenades`, `createArenaMessages`, `createAudit`, `createBotLabelHost`, `createDoorBlockers`, `createHeldInputs`, `createHostBotBrain`, `createHostBotSense`, `createMatchTelemetry`, `createPawnHealth`, `createPawnKit`, `createPickupHost`, `createRateLimitedLog`, `createSnapshotStore` … (+30 more)
-- `socketFromConn` fn :729 `(conn: HostConn, refused: Set<number>, drop: (clientId: number) => void, onArena: (socket: TransportSocket, frame: unknown) => void, stamp: (text: string) => s…` — socket From Conn.
+- `ArenaHostOptions` type :94 `= { holdNpcs?: boolean; botDebug?: boolean; grantSceneGraph?: boolean; seed?: number; preloadAmmo?: number; }` — Arena Host Options type.
+- `ArenaSession` type :114 `= { arenaJson: string; blockedBy(id: number): BlockedBy | undefined; sceneGraphJson?: string; sceneGraphHash?: string; regionsJson?: string; regionsHash?: stri…` — Arena Session type.
+- `createArenaHost` fn :145 `(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession` — Authoritative arena host with no Node imports.
+  `@invariant` A hello `seat` naming an existing agent owns that agent. An NPC seat (role !== "player") keeps its id and place, never takes a player pad, and its roster team is the host team (test: hello_seat_claims_an_npc_at_its_own_place).
+  calls: `applyPawnModel`, `blockedByFor`, `canonicalJson`, `claimClearSpawn`, `clientIdFor`, `closeLine`, `createArenaClaims`, `createArenaDoors`, `createArenaElevators`, `createArenaFire`, `createArenaGrenades`, `createArenaMessages`, `createAudit`, `createBotLabelHost`, `createDoorBlockers`, `createHeldInputs`, `createHostBotBrain`, `createHostBotSense`, `createMatchTelemetry`, `createPawnHealth`, `createPawnKit`, `createPickupHost`, `createRateLimitedLog`, `createSnapshotStore` … (+31 more)
+- `socketFromConn` fn :776 `(conn: HostConn, refused: Set<number>, drop: (clientId: number) => void, onArena: (socket: TransportSocket, frame: unknown) => void, stamp: (text: string) => s…` — socket From Conn.
   calls: `createHostSocketPaths`, `isWelcomeText`, `refusedWelcome`
-- `spectateHello` fn (local) :785 `(hello: object): boolean`
-- `SNAP_TIMEOUT_MS` const (local) :789 `= 3_000`
-- `PNG_PREFIX` const (local) :790 `= "data:image/png;base64,"`
-- `PNG_MAX_CHARS` const (local) :791 `= 4_000_000`
-- `SNAP_ID_MAX` const (local) :792 `= 64`
-- `SnapVec` type (local) :794 `= { x: number; y: number; z: number }`
-- `SnapLook` type (local) :796 `= { eye: SnapVec; target: SnapVec; fovDeg: number }`
-- `SnapFollow` type (local) :798 `= { entityId: number; back: number; up: number }`
-- `SnapAsk` type (local) :800 `= { id?: string; lookFrom?: SnapLook; follow?: SnapFollow; waitFrames?: number; }`
-- `isQaSnapshotFrame` fn (local) :807 `(frame: unknown): frame is { t: "qaSnapshot" }`
-- `isQaSnapshotDataFrame` fn (local) :811 `(frame: unknown): frame is { t: "qaSnapshotData" }`
-- `parseQaSnapshotAsk` fn (local) :815 `(frame: { t: "qaSnapshot" }): { ok: true; ask: SnapAsk } | { ok: false; id?: string }`
+- `spectateHello` fn (local) :832 `(hello: object): boolean`
+- `SeatRequestRole` type (local) :836 `= "bot" | "qa" | "player"`
+- `SeatRequest` type (local) :839 `= { seat?: number; team?: string; role?: SeatRequestRole; name?: string }` — The seat fields the bot-client's hello adds to the wire `HelloMsg`.
+- `parseSeatRequest` fn (local) :846 `(hello: object): SeatRequest` — Read the 492 seat/team/role/name hello fields.
+  `@post` Bad types are omitted rather than refused; the seat selection falls back to a free player seat.
+- `SNAP_TIMEOUT_MS` const (local) :856 `= 3_000`
+- `PNG_PREFIX` const (local) :857 `= "data:image/png;base64,"`
+- `PNG_MAX_CHARS` const (local) :858 `= 4_000_000`
+- `SNAP_ID_MAX` const (local) :859 `= 64`
+- `SnapVec` type (local) :861 `= { x: number; y: number; z: number }`
+- `SnapLook` type (local) :863 `= { eye: SnapVec; target: SnapVec; fovDeg: number }`
+- `SnapFollow` type (local) :865 `= { entityId: number; back: number; up: number }`
+- `SnapAsk` type (local) :867 `= { id?: string; lookFrom?: SnapLook; follow?: SnapFollow; waitFrames?: number; }`
+- `isQaSnapshotFrame` fn (local) :874 `(frame: unknown): frame is { t: "qaSnapshot" }`
+- `isQaSnapshotDataFrame` fn (local) :878 `(frame: unknown): frame is { t: "qaSnapshotData" }`
+- `parseQaSnapshotAsk` fn (local) :882 `(frame: { t: "qaSnapshot" }): { ok: true; ask: SnapAsk } | { ok: false; id?: string }`
   calls: `parseSnapFollow`, `parseSnapLook`
-- `parseSnapLook` fn (local) :847 `(value: unknown): SnapLook | undefined`
+- `parseSnapLook` fn (local) :914 `(value: unknown): SnapLook | undefined`
   calls: `parseSnapVec`
-- `parseSnapFollow` fn (local) :858 `(value: unknown): SnapFollow | undefined`
-- `parseSnapVec` fn (local) :875 `(value: unknown): SnapVec | undefined`
-- `readQaSnapshotData` fn (local) :883 `(frame: { t: "qaSnapshotData" }): { id: string; png: string } | undefined`
-- `isTeleportFrame` fn (local) :890 `(frame: unknown): frame is { t: "teleport" }`
-- `finiteTeleport` fn (local) :894 `(frame: { t: "teleport" }): { x: number; y: number; z: number; yaw: number } | undefined`
-- `clientIdFor` fn (local) :905 `(engine: EngineWsServer, socket: TransportSocket): number | undefined`
-- `mayBeWelcome` fn :918 `(text: string): boolean` — Cheap pre-check before parsing an outbound frame.
+- `parseSnapFollow` fn (local) :925 `(value: unknown): SnapFollow | undefined`
+- `parseSnapVec` fn (local) :942 `(value: unknown): SnapVec | undefined`
+- `readQaSnapshotData` fn (local) :950 `(frame: { t: "qaSnapshotData" }): { id: string; png: string } | undefined`
+- `isTeleportFrame` fn (local) :957 `(frame: unknown): frame is { t: "teleport" }`
+- `finiteTeleport` fn (local) :961 `(frame: { t: "teleport" }): { x: number; y: number; z: number; yaw: number } | undefined`
+- `clientIdFor` fn (local) :972 `(engine: EngineWsServer, socket: TransportSocket): number | undefined`
+- `mayBeWelcome` fn :985 `(text: string): boolean` — Cheap pre-check before parsing an outbound frame.
   `@why` Every frame on this path is produced by JSON.stringify (encodeFrame), so a welcome always contains this exact token. False positives fall through to the full parse; there are no false negatives for stringify output.
-- `isWelcomeText` fn (local) :922 `(text: string): boolean`
+- `isWelcomeText` fn (local) :989 `(text: string): boolean`
   calls: `mayBeWelcome`
-- `refusedWelcome` fn (local) :932 `(text: string, refused: Set<number>): number | undefined`
+- `refusedWelcome` fn (local) :999 `(text: string, refused: Set<number>): number | undefined`
   calls: `mayBeWelcome`
 
 ### src/server/audit.ts (22)
@@ -4560,14 +4565,14 @@ used by: src/util/bake-map-page.ts
 `ArenaGrenades` src/server/grenade.ts:33 interface
 `ArenaHelloView` packages/bot-client/src/connection.ts:137 type
 `ArenaHost` src/server/main.ts:278 type
-`ArenaHostOptions` src/server/arena-host.ts:92 type
+`ArenaHostOptions` src/server/arena-host.ts:94 type
 `ArenaLight` src/shared/arena-view.ts:101 type
 `arenaManifest` src/arena-assets.ts:36 fn
 `ArenaMessages` src/server/messages.ts:24 type
 `ArenaScene` src/client/arena-scene.ts:26 type
 `ArenaSceneOptions` src/client/arena-scene.ts:42 type
 `ArenaServerOptions` src/server/main.ts:287 type
-`ArenaSession` src/server/arena-host.ts:112 type
+`ArenaSession` src/server/arena-host.ts:114 type
 `ArenaSoundEffect` src/shared/arena-view.ts:396 type
 `ArenaSoundName` src/shared/arena-view.ts:413 type
 `ArenaSounds` src/shared/arena-view.ts:418 type
@@ -4826,7 +4831,7 @@ used by: src/util/bake-map-page.ts
 `clearWalk` src/server/game.ts:505 fn
 `ClientDiag` src/client/diag.ts:70 type
 `clientFaultText` src/shared/fire-debug.ts:151 fn
-`clientIdFor` src/server/arena-host.ts:905 fn
+`clientIdFor` src/server/arena-host.ts:972 fn
 `clientSeesPawn` src/server/health.ts:15 fn
 `ClipRate` src/shared/anim-speed.ts:33 type
 `clipTimeScale` src/shared/anim-speed.ts:46 fn
@@ -4836,7 +4841,7 @@ used by: src/util/bake-map-page.ts
 `CLOSED` src/client/solo.ts:9 const
 `closeInfo` packages/bot-client/src/connection.ts:503 fn
 `closeInfo` src/client/net.ts:119 fn
-`closeLine` src/server/arena-host.ts:79 fn
+`closeLine` src/server/arena-host.ts:81 fn
 `closerFloorHit` src/shared/grenade.ts:403 fn
 `closestPointToPoint` src/shared/spatial-dag.ts:217 fn
 `collect` src/shared/nav/grid.ts:249 fn
@@ -4909,7 +4914,7 @@ used by: src/util/bake-map-page.ts
 `createArenaElevators` src/server/elevators.ts:89 fn
 `createArenaFire` src/server/fire.ts:62 fn
 `createArenaGrenades` src/server/grenade.ts:63 fn
-`createArenaHost` src/server/arena-host.ts:139 fn
+`createArenaHost` src/server/arena-host.ts:145 fn
 `createArenaMessages` src/server/messages.ts:48 fn
 `createArenaScene` src/client/arena-scene.ts:218 fn
 `createAudit` src/shared/audit.ts:111 fn
@@ -5264,7 +5269,7 @@ used by: src/util/bake-map-page.ts
 `finitePoint` src/client/laser.ts:90 fn
 `finitePoint` src/server/fire.ts:281 fn
 `finitePoint` src/server/grenade.ts:204 fn
-`finiteTeleport` src/server/arena-host.ts:894 fn
+`finiteTeleport` src/server/arena-host.ts:961 fn
 `finiteVec` src/client/shot-view.ts:11 fn
 `finiteVec` src/shared/info-probe.ts:523 fn
 `FIRE_DEBUG_PREFIX` src/shared/fire-debug.ts:11 const
@@ -5473,9 +5478,9 @@ used by: src/util/bake-map-page.ts
 `HostBotBrainOptions` src/server/bot-brain.ts:81 type
 `HostBotSense` src/server/bot-sense.ts:34 type
 `HostBotSenseOptions` src/server/bot-sense.ts:50 type
-`HostClaims` src/server/arena-host.ts:48 type
+`HostClaims` src/server/arena-host.ts:50 type
 `hostConn` src/client/solo.ts:32 fn
-`HostConn` src/server/arena-host.ts:61 type
+`HostConn` src/server/arena-host.ts:63 type
 `hostFrameKind` src/server/host-path.ts:26 fn
 `hostiles` packages/bot-client/src/brain-json.ts:985 fn
 `HostSnapFrame` src/server/host-path.ts:17 type
@@ -5552,8 +5557,8 @@ used by: src/util/bake-map-page.ts
 `isProfiles` src/server/game-files-node.ts:76 fn
 `isPublicAssetPath` src/server/game-manifest.ts:829 fn
 `isQaMode` src/client/qa.ts:65 fn
-`isQaSnapshotDataFrame` src/server/arena-host.ts:811 fn
-`isQaSnapshotFrame` src/server/arena-host.ts:807 fn
+`isQaSnapshotDataFrame` src/server/arena-host.ts:878 fn
+`isQaSnapshotFrame` src/server/arena-host.ts:874 fn
 `isRole` src/client/auth-key.ts:126 fn
 `isRole` src/server/auth/tokens.ts:81 fn
 `isRoomModel` src/client/arena-scene.ts:118 fn
@@ -5565,9 +5570,9 @@ used by: src/util/bake-map-page.ts
 `Issued` src/server/auth/token-cli.ts:199 type
 `issuedFile` src/server/auth/token-cli.ts:53 fn
 `ISSUER` src/server/auth/tokens.ts:56 const
-`isTeleportFrame` src/server/arena-host.ts:890 fn
+`isTeleportFrame` src/server/arena-host.ts:957 fn
 `isWedge` packages/bot-client/src/nav/service.ts:55 fn
-`isWelcomeText` src/server/arena-host.ts:922 fn
+`isWelcomeText` src/server/arena-host.ts:989 fn
 `isWhitelisted` packages/bot-client/src/brain-genome.ts:90 fn
 `joinBase` src/server/game-files-fetch.ts:129 fn
 `joseCode` src/server/auth/tokens.ts:267 fn
@@ -5750,7 +5755,7 @@ used by: src/util/bake-map-page.ts
 `MAX_TEXT` src/client/diag.ts:14 const
 `MAX_TEXT` src/server/messages.ts:17 const
 `maybeDumpWanderStall` src/server/game.ts:323 fn
-`mayBeWelcome` src/server/arena-host.ts:918 fn
+`mayBeWelcome` src/server/arena-host.ts:985 fn
 `MEASURE_EPS` src/shared/elevators.ts:30 const
 `MEMBER_KEYS` packages/bot-client/src/team-json.ts:57 const
 `member` packages/bot-client/src/team-json.ts:150 fn
@@ -5970,19 +5975,20 @@ used by: src/util/bake-map-page.ts
 `parsePlayers` src/shared/bot-protocol.ts:270 fn
 `parsePortal` src/shared/nav/regions.ts:310 fn
 `parseQaCapture` src/shared/bot-protocol.ts:317 fn
-`parseQaSnapshotAsk` src/server/arena-host.ts:815 fn
+`parseQaSnapshotAsk` src/server/arena-host.ts:882 fn
 `parseRegion` src/shared/nav/regions.ts:287 fn
 `parseRegionsFrame` src/shared/bot-protocol.ts:422 fn
 `parseSceneGraph` src/shared/scene-graph.ts:275 fn
 `parseSceneGraphFrame` src/shared/bot-protocol.ts:406 fn
 `parseScopes` src/server/auth/token-cli.ts:149 fn
-`parseSnapFollow` src/server/arena-host.ts:858 fn
-`parseSnapLook` src/server/arena-host.ts:847 fn
+`parseSeatRequest` src/server/arena-host.ts:846 fn
+`parseSnapFollow` src/server/arena-host.ts:925 fn
+`parseSnapLook` src/server/arena-host.ts:914 fn
 `parseSnapshotFollow` src/shared/bot-protocol.ts:352 fn
 `parseSnapshotLook` src/shared/bot-protocol.ts:341 fn
 `parseSnapshotResult` src/shared/bot-protocol.ts:299 fn
 `parseSnapshotVec` src/shared/bot-protocol.ts:368 fn
-`parseSnapVec` src/server/arena-host.ts:875 fn
+`parseSnapVec` src/server/arena-host.ts:942 fn
 `parseSpawn` src/shared/spawn-frame.ts:22 fn
 `parseStand` src/shared/nav/regions.ts:332 fn
 `parseTeleportResult` src/shared/bot-protocol.ts:379 fn
@@ -6115,8 +6121,8 @@ used by: src/util/bake-map-page.ts
 `playPropClip` src/client/arena-scene.ts:674 fn
 `PlaySample` src/client/input.ts:51 type
 `PNG_LIMIT` src/util/bake-map.ts:21 const
-`PNG_MAX_CHARS` src/server/arena-host.ts:791 const
-`PNG_PREFIX` src/server/arena-host.ts:790 const
+`PNG_MAX_CHARS` src/server/arena-host.ts:858 const
+`PNG_PREFIX` src/server/arena-host.ts:857 const
 `PNG_SIGNATURE` src/server/main.ts:54 const
 `png` src/util/bake-map.ts:48 const
 `Point` packages/bot-client/src/nav/follow.ts:156 type
@@ -6288,7 +6294,7 @@ used by: src/util/bake-map-page.ts
 `readPolygon` src/shared/scene-graph.ts:645 fn
 `readPortal` src/shared/scene-graph.ts:526 fn
 `readPose` packages/bot-client/src/world.ts:594 fn
-`readQaSnapshotData` src/server/arena-host.ts:883 fn
+`readQaSnapshotData` src/server/arena-host.ts:950 fn
 `readRevoked` src/server/auth/token-cli.ts:231 fn
 `readRings` src/shared/building-profile.ts:276 fn
 `readSceneText` src/server/load-game.ts:148 fn
@@ -6303,7 +6309,7 @@ used by: src/util/bake-map-page.ts
 `reasonText` packages/bot-client/src/connection.ts:510 fn
 `receiveRoomLights` src/client/arena-scene.ts:125 fn
 `rectAreaLightsReady` src/client/arena-scene.ts:549 let
-`refusedWelcome` src/server/arena-host.ts:932 fn
+`refusedWelcome` src/server/arena-host.ts:999 fn
 `Region` src/shared/nav/regions.ts:24 type
 `regionBefore` src/shared/nav/regions.ts:534 fn
 `RegionCache` src/shared/nav/regions.ts:109 type
@@ -6466,6 +6472,8 @@ used by: src/util/bake-map-page.ts
 `search` src/shared/nav/grid.ts:321 fn
 `search` src/shared/nav/regions.ts:467 fn
 `search` src/shared/nav/route.ts:409 fn
+`SeatRequest` src/server/arena-host.ts:839 type
+`SeatRequestRole` src/server/arena-host.ts:836 type
 `section` packages/bot-client/src/brain-json.ts:234 fn
 `section` packages/bot-client/src/team-json.ts:72 fn
 `sectorFor` packages/bot-client/src/tactics.ts:360 fn
@@ -6564,16 +6572,16 @@ used by: src/util/bake-map-page.ts
 `Slot` src/client/placements.ts:8 type
 `Slot` src/server/bot-brain.ts:136 type
 `smooth` src/shared/nav/grid.ts:377 fn
-`SNAP_ID_MAX` src/server/arena-host.ts:792 const
-`SNAP_TIMEOUT_MS` src/server/arena-host.ts:789 const
+`SNAP_ID_MAX` src/server/arena-host.ts:859 const
+`SNAP_TIMEOUT_MS` src/server/arena-host.ts:856 const
 `Snap` src/shared/nav/grid.ts:444 type
 `SNAP` src/shared/nav/grid.ts:55 const
 `SNAP` src/shared/nav/regions.ts:17 const
-`SnapAsk` src/server/arena-host.ts:800 type
-`SnapFollow` src/server/arena-host.ts:798 type
+`SnapAsk` src/server/arena-host.ts:867 type
+`SnapFollow` src/server/arena-host.ts:865 type
 `snapFree` src/shared/nav/grid.ts:446 fn
 `SnapJob` src/server/snapshot-store.ts:10 type
-`SnapLook` src/server/arena-host.ts:796 type
+`SnapLook` src/server/arena-host.ts:863 type
 `snapQuarter` src/shared/building-profile.ts:175 fn
 `SNAPSHOT_REASONS` src/shared/bot-protocol.ts:294 const
 `SnapshotBlockedBy` src/shared/arena-view.ts:341 type
@@ -6584,9 +6592,9 @@ used by: src/util/bake-map-page.ts
 `SnapshotStore` src/server/snapshot-store.ts:22 type
 `SnapshotVec3` src/shared/bot-protocol.ts:62 type
 `snapSurfaceNormal` src/shared/grenade.ts:190 fn
-`SnapVec` src/server/arena-host.ts:794 type
+`SnapVec` src/server/arena-host.ts:861 type
 `SocketEvent` packages/bot-client/src/socket.ts:7 type
-`socketFromConn` src/server/arena-host.ts:729 fn
+`socketFromConn` src/server/arena-host.ts:776 fn
 `SocketLike` packages/bot-client/src/socket.ts:16 type
 `socketUrl` src/client/main.ts:12 fn
 `solo` src/client/solo-main.ts:4 const
@@ -6612,7 +6620,7 @@ used by: src/util/bake-map-page.ts
 `SPEC_BY_PATH` packages/bot-client/src/brain-genome.ts:88 const
 `specForCrossing` src/shared/nav/nav-boxes.ts:113 fn
 `specForPlace` src/shared/nav/nav-boxes.ts:103 fn
-`spectateHello` src/server/arena-host.ts:785 fn
+`spectateHello` src/server/arena-host.ts:832 fn
 `splitMix` src/server/game.ts:130 fn
 `staggeredLos` src/server/bot-brain.ts:950 fn
 `StairsPlace` src/shared/scene-graph.ts:41 type
