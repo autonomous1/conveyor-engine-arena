@@ -88,8 +88,6 @@ export function closeLine(
  */
 export type ArenaHostOptions = {
   holdNpcs?: boolean;
-  /** `ARENA_BOT_DEBUG=1`, read once by `main`. Off does no per-tick label work. */
-  botDebug?: boolean;
   /**
    * In-tab solo passes true. There is no JWT. `build:solo` copies `web/game`
    * into `dist/solo/game`, so `scene-graph.json` is public next to the page.
@@ -311,7 +309,6 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       if (render !== undefined) setSeatAlive(loaded.world, owned, render);
       if (reused !== undefined) {
         held.drop(owned);
-        fire.forgetBot(owned);
         // A reconnect to a player seat resets its session loadout. An NPC seat
         // keeps the loadout/pickup history it owns as a host agent.
         if (!npcSeat) {
@@ -652,7 +649,6 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
             const agent = loaded.agents.find((item) => item.id === pawnId);
             const npcSeat = agent !== undefined && agent.role !== "player";
             held.drop(pawnId);
-            fire.forgetBot(pawnId);
             msgHost.drop(pawnId);
             grenades.drop(pawnId);
             if (npcSeat) {

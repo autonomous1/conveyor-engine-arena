@@ -1,9 +1,9 @@
-// ARCHITECTURE: Hitscan for owned pawns and bots: fire gates, traces, laser
-//   frames, and wound application.
-// Wiring: arena-host.ts builds it and hands `fireAsBot`/`forgetBot` to
-//   bot-brain.ts; the inbound `fire` frames arrive through arena-host.ts.
-// Invariants: A bot's seq is `lastSeq + 1` on its own gate, so bot shots do not
-//   consume a client's fire gate.
+// ARCHITECTURE: Hitscan for owned pawns: fire gates, traces, laser frames, and
+//   wound application.
+// Wiring: arena-host.ts builds it; the inbound `fire` frames arrive through
+//   arena-host.ts. The bot-client instances send the player fire frames.
+// Invariants: A client's fire gate is keyed by client/session; a bot seat's
+//   shots use its own client gate and do not consume another client's gate.
 import type { EngineWsServer } from "conveyor-engine-transport-ws";
 import type { AuthoritativeWorld } from "conveyor-engine-world";
 import { aimDirection, clampPitch, EYE_HEIGHT } from "../shared/look.js";
@@ -44,13 +44,6 @@ export interface ArenaFire {
    * `debug` prints the same trace lines as a debug fire frame.
    */
   fireAs(entity: number, yaw: number, pitch: number, opts?: { debug?: boolean }): "dead" | "done";
-  /**
-   * Host shot for a pawn with no client. Each entity has its own seq and gate.
-   * Publishes the audit. `dead` means the shot was admitted and the pawn is dead, so nothing is sent.
-   */
-  fireAsBot(entity: number, yaw: number, pitch: number): "accept" | "repeat" | "fast" | "dead";
-  /** Drops that entity's gate so the next shot is not limited by the old one. */
-  forgetBot(entity: number): void;
 }
 
 /**
@@ -77,8 +70,6 @@ export function createArenaFire(opts: {
 }): ArenaFire {
   const now = opts.now ?? Date.now;
   const gates = new Map<number, { sessionId: number; gate: FireGate }>();
-  /** Host pawns. Seq is `lastSeq + 1` on that gate, so bots do not share a counter. */
-  const botGates = new Map<number, FireGate>();
   const watched = watchPawnWrites(opts.world.store);
   const audit = opts.audit ?? createAudit();
 
@@ -139,27 +130,6 @@ export function createArenaFire(opts: {
     return "done";
   }
 
-  function fireAsBot(entity: number, yaw: number, pitch: number): "accept" | "repeat" | "fast" | "dead" {
-    let gate = botGates.get(entity);
-    if (!gate) {
-      gate = freshFireGate();
-      botGates.set(entity, gate);
-    }
-    const admitted = admitFire(gate, gate.lastSeq + 1, now());
-    audit.gate(admitted);
-    let result: "accept" | "repeat" | "fast" | "dead" = admitted;
-    try {
-      if (admitted === "accept" && fireAs(entity, yaw, pitch) === "dead") result = "dead";
-      return result;
-    } finally {
-      publishAudit(opts.server, audit);
-    }
-  }
-
-  function forgetBot(entity: number): void {
-    botGates.delete(entity);
-  }
-
   return {
     get counters() {
       return audit.counts;
@@ -203,8 +173,6 @@ export function createArenaFire(opts: {
       }
     },
     fireAs,
-    fireAsBot,
-    forgetBot,
   };
 }
 

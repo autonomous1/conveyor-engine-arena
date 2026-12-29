@@ -7,8 +7,9 @@
  */
 // ARCHITECTURE: Runtime door state: open/locked/hold, use gating, and one live
 //   blocker box per door.
-// Wiring: arena-host.ts builds it (:241) and hands `useDoorAs` to bot-brain.ts
-//   as `useDoor`; elevators.ts rides the `ride` surface for cab doors.
+// Wiring: arena-host.ts builds it and the inbound `use` frames arrive through it;
+//   elevators.ts rides the `ride` surface for cab doors. The bot-client
+//   instances send the player use frames.
 // Order: blockers are created before the doors; the first sync adds each box
 //   before the first tick.
 import type { ArenaView } from "../shared/arena-view.js";
@@ -95,10 +96,9 @@ export function createDoorBlockers(world: ObstacleWorld): DoorBlockers {
 }
 
 /**
- * What a use press did. `none`: no door in reach. `open`: the door was already
- * open and was left alone (a brain press only). `lift`: it rides a moving cab.
+ * What a use press did. `none`: no door in reach. `lift`: it rides a moving cab.
  */
-export type DoorUseResult = "none" | "open" | "lift" | "locked" | "opened" | "closed";
+export type DoorUseResult = "none" | "lift" | "locked" | "opened" | "closed";
 
 /**
  * Open, locked, and held doors, plus the use-seq gate. In memory, lost on restart.
@@ -113,11 +113,6 @@ export interface ArenaDoors {
    * A toggle mutates the door, syncs its blocker, and broadcasts.
    */
   onFrame(clientId: number, frame: unknown): boolean;
-  /**
-   * Same reach, lock, and key rules as a player. A dead or missing pawn returns `none`.
-   * Only that door is considered, and an open door is left alone.
-   */
-  useDoorAs(pawnId: number, only: { door: string }): DoorUseResult;
   /** Shifts the door to home y + `dy` metres and re-syncs its blocker. An unknown id is a no-op. */
   offset(id: string, dy: number): void;
   /** Sets open or shut, syncs the blocker, and broadcasts. No-op if missing or unchanged. */
@@ -182,16 +177,14 @@ export function createArenaDoors(opts: {
     },
   };
 
-  /** One use press by `pawn`. `only` limits it to that door, and never closes it. */
-  function press(pawnId: number, pawn: PawnBody, at: string, only?: string): DoorUseResult {
-    let pool = [...state.values()];
-    if (only !== undefined) pool = pool.filter((item) => item.id === only);
+  /** One use press by `pawn` at the nearest door in reach. */
+  function press(pawnId: number, pawn: PawnBody, at: string): DoorUseResult {
+    const pool = [...state.values()];
     const door = pickDoorForUse(pool, pawn);
     if (!door) {
-      if (only === undefined) opts.log?.(`[door] use ${at}: no door in reach${nearestNote(pool, pawn)}`);
+      opts.log?.(`[door] use ${at}: no door in reach${nearestNote(pool, pawn)}`);
       return "none";
     }
-    if (only !== undefined && door.open) return "open";
     if (held.has(door.id)) {
       opts.log?.(`[door] use ${at}: ${door.id} rides a moving lift`);
       return "lift";
@@ -241,18 +234,6 @@ export function createArenaDoors(opts: {
       if (!pawn || !pawn.alive) return true;
       const at = `client=${clientId} pawn=${pawnId} at (${pawn.x.toFixed(2)}, ${pawn.y.toFixed(2)}, ${pawn.z.toFixed(2)})`;
       return press(pawnId, pawn, at) !== "none";
-    },
-    /**
-     * A host brain presses use for a pawn it drives. Same reach volume, lift,
-     * lock and key rules as a player's frame. Only `door` is considered, and
-     * an open door is left alone, so a bot never closes one.
-     */
-    useDoorAs(pawnId: number, only: { door: string }): DoorUseResult {
-      const pawn = opts.pawnOf(pawnId);
-      if (!pawn || !pawn.alive) return "none";
-      if (opts.alive && !opts.alive(pawnId)) return "none";
-      const at = `bot pawn=${pawnId} at (${pawn.x.toFixed(2)}, ${pawn.y.toFixed(2)}, ${pawn.z.toFixed(2)})`;
-      return press(pawnId, pawn, at, only.door);
     },
     offset: ride.offset,
     force: ride.force,

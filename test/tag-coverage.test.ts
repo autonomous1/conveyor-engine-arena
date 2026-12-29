@@ -86,7 +86,6 @@ const SUMMARY_ONLY: readonly string[] = [
   "src/server/auth/gate.ts:authMode",
   "src/server/auth/gate.ts:checkHelloAuth",
   "src/server/auth/tokens.ts:REVOCATION_RELOAD_MS",
-  "src/server/bot-label.ts:deliverBotLabelFrames",
   "src/server/doors.ts:ArenaDoors",
   "src/server/doors.ts:DoorUseResult",
   "src/server/elevators.ts:ArenaElevators",
