@@ -8,13 +8,13 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (16 files, 7921 lines)
+packages/bot-client/src/ (16 files, 7934 lines)
   brain-genome.ts 145L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1537L 43x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
   brain.ts 1108L 13x — 20 Hz executor.
   cli.ts 369L 1x — `ce-bot` — connect and idle, or run a mission.
-  commands.ts 2357L 18x — The bot command layer: twenty-two typed handlers over a connected BotSession.
-  connection.ts 517L 8x — Headless arena client.
+  commands.ts 2345L 18x — The bot command layer: twenty-two typed handlers over a connected BotSession.
+  connection.ts 542L 8x — Headless arena client.
   input.ts 117L 4x — Player-equivalent frames.
   mailbox.ts 154L 6x — The bot file mailbox: commands in `<dir>/inbox.ndjson`, events out `<dir>/outbox.ndjson`, `status.json`, `transcript.ndjson`, `notes.md`, a…
   missions.ts 82L 2x — CLI mission text.
@@ -408,9 +408,9 @@ pkgs: node:fs, node:url
   calls: `connectBot`, `loadTeam`, `memberAt`, `parseArgs`, `parseMission`, `rejectCode`, `rejectLine`, `resolveBrainChoice`, `resolveMemberBrain`, `runMission`
 - `isMain` const (local) :361 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
 
-### packages/bot-client/src/commands.ts (2357)
+### packages/bot-client/src/commands.ts (2345)
 The bot command layer: twenty-two typed handlers over a connected BotSession.
-imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/missions.ts, src/shared/bots/actions.ts, src/shared/bots/goap.ts, src/shared/bots/state.ts, src/shared/grenade.ts, src/shared/health.ts, src/shared/hitscan.ts, src/shared/look.ts, src/shared/nav/follow.ts, src/shared/nav/legs.ts, src/shared/nav/path.ts
+imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/missions.ts, packages/bot-client/src/nav/move.ts, src/shared/bots/actions.ts, src/shared/bots/goap.ts, src/shared/bots/state.ts, src/shared/grenade.ts, src/shared/health.ts, src/shared/hitscan.ts, src/shared/look.ts, src/shared/nav/follow.ts
 pkgs: node:crypto, node:fs, node:path
 - `TASK_TIMEOUT_MS` const (local) :49 `= 180_000`
 - `MAX_TEXT` const (local) :51 `= 256` — The packed status is capped for the host's text frame.
@@ -450,43 +450,43 @@ pkgs: node:crypto, node:fs, node:path
 - `createCommandHost` fn :484 `(options: CreateCommandHostOptions): CommandHost` — Create the command host for one connected session.
   `@pre` The session is connected and owns a pawn.
   `@post` The projectile's trace/attempts/rows come back on the result's `artifact`; the host never writes a file.
-  calls: `AbortMission`, `armCandidate`, `availableProps`, `canonicalJson`, `createBotContext`, `createNavCache`, `hasLineOfSight`, `nextReloadCandidate`, `observeCombat`, `parseCommand`, `parseMission`, `planPath`, `policyFacts`, `policyGoals`, `policyOrder`, `reloadVerdict`, `resolveBrain`, `resolveBrainFile`, `runBrain`, `runMission`, `teamAssignedCrate`, `wishTo`
+  calls: `AbortMission`, `armCandidate`, `availableProps`, `canonicalJson`, `createBotContext`, `doorGate`, `hasLineOfSight`, `nextReloadCandidate`, `observeCombat`, `parseCommand`, `parseMission`, `planPointDag`, `policyFacts`, `policyGoals`, `policyOrder`, `reloadVerdict`, `resolveBrain`, `resolveBrainFile`, `runBrain`, `runMission`, `teamAssignedCrate`, `wishTo`
 
-### packages/bot-client/src/connection.ts (517)
+### packages/bot-client/src/connection.ts (542)
 Headless arena client.
 imports: packages/bot-client/src/input.ts, packages/bot-client/src/socket.ts, packages/bot-client/src/world.ts, src/shared/arena-view.ts, src/shared/bot-protocol.ts, src/shared/wire.ts
 pkgs: conveyor-engine-client
 used by: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain.ts, packages/bot-client/src/brain/planner.ts, packages/bot-client/src/brain/policy.ts, packages/bot-client/src/brain/sense.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/cli.ts, packages/bot-client/src/commands.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/service.ts
-- `BotAuthRejected` class :19 `extends Error` — Hello auth failed with 4401 (bad/missing token) or 4403 (scope/role refused).
-  - `code` readonly prop :20 `: 4401 | 4403`
-  - `reason` readonly prop :21 `: string`
-  - `constructor` ctor :23 `(code: 4401 | 4403, reason: string)`
-- `BotRejected` class :34 `extends Error` — The host refused the seat with a non-auth code (for example SERVER_FULL).
-  - `code` readonly prop :35 `: string`
-  - `constructor` ctor :37 `(code: string)`
-- `ACK_COALESCE_MS` const (local) :45 `= 50` — Ack coalescing window: one ack per 50 ms, carrying the highest seq (190).
-- `createAckCoalescer` fn :58 `(send: (seq: number) => void, tickMs: number): (seq: number) => void` — Coalesce acks to one send per `tickMs` window, carrying the highest seq.
+- `BotAuthRejected` class :21 `extends Error` — Hello auth failed with 4401 (bad/missing token) or 4403 (scope/role refused).
+  - `code` readonly prop :22 `: 4401 | 4403`
+  - `reason` readonly prop :23 `: string`
+  - `constructor` ctor :25 `(code: 4401 | 4403, reason: string)`
+- `BotRejected` class :36 `extends Error` — The host refused the seat with a non-auth code (for example SERVER_FULL).
+  - `code` readonly prop :37 `: string`
+  - `constructor` ctor :39 `(code: string)`
+- `ACK_COALESCE_MS` const (local) :47 `= 50` — Ack coalescing window: one ack per 50 ms, carrying the highest seq (190).
+- `createAckCoalescer` fn :60 `(send: (seq: number) => void, tickMs: number): (seq: number) => void` — Coalesce acks to one send per `tickMs` window, carrying the highest seq.
   `@invariant` One send per window, carrying the highest pending seq; a non-positive or non-finite seq never sends. (test: ack_coalescer_one_send_per_window_highest_seq)
   `@why` The host's ack is monotonic (`max(lastAckSeq)`), so intermediate acks carry no information. Acking every snapshot made an event-loop block (a plan, a cover scan) flush one ack per buffered snapshot in a single host tick and cross the transport's 16 frames/tick limit (`input-rate`); 3 seats on one loop crossed it together (190).
-- `ConnectBotOptions` type :77 `= { url: string; token: string; name: string; role?: "bot" | "qa" | "player"; model?: string; spectate?: boolean; openSocket?: (url: string) => SocketLike; rec…` — How to open one bot session: URL, token, name, optional socket factory, preloaded scene graph/regions, and log hook.
-- `BotSession` type :100 `= { world: BotWorld; input: BotInput; claims: { acquire(key: string, ttlMs: number): void; release(key: string): void; }; messages: { say(text: string, to?: nu…` — A live bot seat: world view, input frames, claim and message senders, and close().
-- `ArenaHelloView` type (local) :125 `= WorldView & { world: string; bundleId: string; authoritativeHash: string; modelChoices?: string[]; }`
-- `WELCOME_MS` const (local) :132 `= 8_000`
-- `BACKOFF_START_MS` const (local) :133 `= 1_000`
-- `BACKOFF_MAX_MS` const (local) :134 `= 30_000`
-- `connectBot` async fn :141 `(o: ConnectBotOptions): Promise<BotSession>` — Open and welcome one bot session.
+- `ConnectBotOptions` type :79 `= { url: string; token: string; name: string; role?: "bot" | "qa" | "player"; seat?: number; team?: string; model?: string; spectate?: boolean; openSocket?: (u…` — How to open one bot session: URL, token, name, optional socket factory, preloaded scene graph/regions, and log hook.
+- `BotSession` type :106 `= { world: BotWorld; input: BotInput; claims: { acquire(key: string, ttlMs: number): void; release(key: string): void; }; messages: { say(text: string, to?: nu…` — A live bot seat: world view, input frames, claim and message senders, and close().
+- `ArenaHelloView` type (local) :137 `= WorldView & { world: string; bundleId: string; authoritativeHash: string; modelChoices?: string[]; }`
+- `WELCOME_MS` const (local) :144 `= 8_000`
+- `BACKOFF_START_MS` const (local) :145 `= 1_000`
+- `BACKOFF_MAX_MS` const (local) :146 `= 30_000`
+- `connectBot` async fn :153 `(o: ConnectBotOptions): Promise<BotSession>` — Open and welcome one bot session.
   `@post` The returned session owns a pawn; the caller must close it. By default a close aborts the session (`reconnect: "abort"`); `"auto"` keeps retrying.
   calls: `BotAuthRejected`, `BotRejected`, `applyArenaText`, `asSnapshot`, `closeInfo`, `createAckCoalescer`, `createBotInput`, `createBotWorld`, `frameText`, `helloFrame`, `httpOf`, `parseWelcomeExtras`, `revive`, `wsOf`
-- `helloFrame` fn (local) :427 `(view: ArenaHelloView, o: ConnectBotOptions, token: string | undefined, model: string | undefined): Record<string, unknown>` — Same fields as `connectLive` in `src/client/net.ts`, plus optional `name`.
-- `applyArenaText` fn (local) :447 `(world: BotWorld, text: string, onLog?: (line: string) => void): void`
+- `helloFrame` fn (local) :449 `(view: ArenaHelloView, o: ConnectBotOptions, token: string | undefined, model: string | undefined): Record<string, unknown>` — Same fields as `connectLive` in `src/client/net.ts`, plus optional `name`.
+- `applyArenaText` fn (local) :472 `(world: BotWorld, text: string, onLog?: (line: string) => void): void`
   calls: `parseArenaFrame`
-- `frameText` fn (local) :471 `(data: unknown): string`
-- `closeInfo` fn (local) :478 `(ev: { code?: number; reason?: unknown }): { code?: number; reason: string }`
+- `frameText` fn (local) :496 `(data: unknown): string`
+- `closeInfo` fn (local) :503 `(ev: { code?: number; reason?: unknown }): { code?: number; reason: string }`
   calls: `reasonText`
-- `reasonText` fn (local) :485 `(reason: unknown): string`
-- `httpOf` fn :494 `(url: string): URL` — HTTP URL for `/arena.json`, with the WebSocket scheme mapped to http(s).
-- `wsOf` fn :505 `(url: string): string` — WebSocket URL for hello, with http(s) mapped to ws(s).
-- `defaultOpen` fn (local) :513 `(url: string): SocketLike`
+- `reasonText` fn (local) :510 `(reason: unknown): string`
+- `httpOf` fn :519 `(url: string): URL` — HTTP URL for `/arena.json`, with the WebSocket scheme mapped to http(s).
+- `wsOf` fn :530 `(url: string): string` — WebSocket URL for hello, with http(s) mapped to ws(s).
+- `defaultOpen` fn (local) :538 `(url: string): SocketLike`
 
 ### packages/bot-client/src/input.ts (117)
 Player-equivalent frames.
@@ -953,7 +953,7 @@ used by: packages/bot-client/src/nav/follow.ts
 
 ### packages/bot-client/src/nav/move.ts (1542)
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/types.ts, packages/bot-client/src/nav/velocity.ts, src/shared/movements.ts, src/shared/nav/follow.ts, src/shared/nav/funnel.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/path.ts, src/shared/nav/regions.ts, src/shared/nav/route.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
-used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/service.ts
+used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/commands.ts, packages/bot-client/src/nav/navigate.ts, packages/bot-client/src/nav/service.ts
 - `WedgeWalk` type (local) :35 `= Walk & { wedge?: true; clearance?: number }` — 403: a wedge walk has a body-radius first leg and its own follower clearance.
 - `extendWedgeGoal` fn :46 `(session: BotSession, graph: SceneGraph, pose: Pose, wedge: WedgePlan, omit: ReadonlySet<string>, maxM: number, clearance: number, diag?: string[]): { clear: T…` — 403: the 402 wedge ends at the nearest clear start (sometimes only 0.08 m from the host face); the follower's ARRIVE_XZ is 0.2 m, so a two-…
   calls: `capsuleOverlapsAabb`, `navView`, `placeAt`
@@ -4135,7 +4135,7 @@ used by: packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/servic
 ### src/shared/nav/legs.ts (494)
 Walks each leg of a portal route.
 imports: src/shared/arena-view.ts, src/shared/doors.ts, src/shared/movements.ts, src/shared/nav/funnel.ts, src/shared/nav/grid.ts, src/shared/nav/nav-boxes.ts, src/shared/nav/path.ts, src/shared/nav/regions.ts, src/shared/nav/route.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
-used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/commands.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/service.ts, src/server/bot-brain.ts, src/server/game.ts, src/shared/nav/path.ts
+used by: packages/bot-client/src/brain.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/service.ts, src/server/bot-brain.ts, src/server/game.ts, src/shared/nav/path.ts
 - `LegPlan` type :45 `= | { ok: true; points: Vec3[] } | { ok: false; step: number }` — Leg Plan type.
 - `NavCache` type :52 `= { get(key: string): Grid | undefined; set(key: string, grid: Grid): void; misses: number; regions: RegionCache; }` — Reused occupancy grids and the region overlays beside them.
 - `PlanLegsOptions` type :66 `= { doorsShut?: ReadonlySet<string>; cabs?: readonly CabState[]; cache?: NavCache; cell?: number; regions?: BakedRegionsFile; dag?: SpatialDAG; clearance?: num…` — Plan Legs Options type.
@@ -4200,7 +4200,7 @@ used by: src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/path.ts
 
 ### src/shared/nav/path.ts (731)
 imports: src/shared/arena-view.ts, src/shared/movements.ts, src/shared/nav/funnel.ts, src/shared/nav/grid.ts, src/shared/nav/legs.ts, src/shared/nav/nav-boxes.ts, src/shared/nav/regions.ts, src/shared/nav/route.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spatial-dag.ts
-used by: packages/bot-client/src/commands.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move.ts, src/shared/nav/legs.ts
+used by: packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move.ts, src/shared/nav/legs.ts
 - `PathReason` type :28 `= "no-portal" | "start-blocked" | "target-blocked" | "no-floor" | "no-cell"` — Why a point-to-point plan failed.
 - `PathPlan` type :31 `= { ok: true; points: Vec3[]; placeId: string } | { ok: false; reason: PathReason }` — A complete polyline, or the named failure.
 - `WedgeReason` type :34 `= "already-clear" | "no-clear-start"` — Why a start wedge was not returned.
@@ -4497,7 +4497,7 @@ used by: src/util/bake-map-page.ts
 `absPath` src/server/auth/token-cli.ts:35 fn
 `absSq` packages/bot-client/src/nav/follow.ts:160 fn
 `absSq` packages/bot-client/src/nav/gap.ts:100 fn
-`ACK_COALESCE_MS` packages/bot-client/src/connection.ts:45 const
+`ACK_COALESCE_MS` packages/bot-client/src/connection.ts:47 const
 `ACT_S` src/shared/bots/actions.ts:38 const
 `Action` src/shared/bots/goap.ts:9 type
 `actionsForGoal` packages/bot-client/src/brain/planner.ts:41 fn
@@ -4534,7 +4534,7 @@ used by: src/util/bake-map-page.ts
 `appendPoints` src/server/game.ts:836 fn
 `apply` src/shared/bots/goap.ts:32 fn
 `apply` src/shared/building-profile.ts:332 fn
-`applyArenaText` packages/bot-client/src/connection.ts:447 fn
+`applyArenaText` packages/bot-client/src/connection.ts:472 fn
 `applyDoorLock` src/shared/scene-graph.ts:403 fn
 `applyDoorSwing` src/client/arena-scene.ts:402 fn
 `applyHostNoclip` src/shared/movements.ts:620 fn
@@ -4558,7 +4558,7 @@ used by: src/util/bake-map-page.ts
 `arenaFixtures` src/arena-assets.ts:43 fn
 `ArenaFrame` src/shared/bot-protocol.ts:143 type
 `ArenaGrenades` src/server/grenade.ts:33 interface
-`ArenaHelloView` packages/bot-client/src/connection.ts:125 type
+`ArenaHelloView` packages/bot-client/src/connection.ts:137 type
 `ArenaHost` src/server/main.ts:278 type
 `ArenaHostOptions` src/server/arena-host.ts:92 type
 `ArenaLight` src/shared/arena-view.ts:101 type
@@ -4639,8 +4639,8 @@ used by: src/util/bake-map-page.ts
 `b` src/run.ts:11 const
 `backdropMesh` src/client/arena-scene.ts:334 fn
 `BackdropShape` src/shared/arena-view.ts:25 type
-`BACKOFF_MAX_MS` packages/bot-client/src/connection.ts:134 const
-`BACKOFF_START_MS` packages/bot-client/src/connection.ts:133 const
+`BACKOFF_MAX_MS` packages/bot-client/src/connection.ts:146 const
+`BACKOFF_START_MS` packages/bot-client/src/connection.ts:145 const
 `BAKE_MS` src/util/bake-map.ts:22 const
 `BakedBox` src/server/placements-file.ts:33 type
 `BakedBuilding` src/server/placements-file.ts:22 type
@@ -4677,9 +4677,9 @@ used by: src/util/bake-map-page.ts
 `BOT_LABEL_MAX` src/shared/bot-label.ts:14 const
 `BOT_LABELS_STORAGE_KEY` src/client/options.ts:42 const
 `BOT_TUNING` src/shared/bots/bot-tuning.ts:10 const
-`BotAuthRejected.code` packages/bot-client/src/connection.ts:20 readonly prop
-`BotAuthRejected.reason` packages/bot-client/src/connection.ts:21 readonly prop
-`BotAuthRejected` packages/bot-client/src/connection.ts:19 class
+`BotAuthRejected.code` packages/bot-client/src/connection.ts:22 readonly prop
+`BotAuthRejected.reason` packages/bot-client/src/connection.ts:23 readonly prop
+`BotAuthRejected` packages/bot-client/src/connection.ts:21 class
 `BotCtx` src/shared/bots/actions.ts:45 type
 `BotFollower` packages/bot-client/src/nav/follow.ts:108 type
 `BotFollowerOptions` packages/bot-client/src/nav/follow.ts:64 type
@@ -4691,12 +4691,12 @@ used by: src/util/bake-map-page.ts
 `BotLabelLayer` src/client/bot-label.ts:39 type
 `botLabelText` src/shared/bot-label.ts:30 fn
 `BotPathPoint` packages/bot-client/src/nav/follow.ts:45 type
-`BotRejected.code` packages/bot-client/src/connection.ts:35 readonly prop
-`BotRejected` packages/bot-client/src/connection.ts:34 class
+`BotRejected.code` packages/bot-client/src/connection.ts:37 readonly prop
+`BotRejected` packages/bot-client/src/connection.ts:36 class
 `BotSense` src/shared/bots/sense.ts:119 type
 `BotSenseReader` src/shared/bots/sense.ts:202 type
 `BotSensor` src/shared/bots/sense.ts:182 type
-`BotSession` packages/bot-client/src/connection.ts:100 type
+`BotSession` packages/bot-client/src/connection.ts:106 type
 `BotTuning` src/shared/bots/bot-tuning.ts:62 type
 `BotWorld` packages/bot-client/src/world.ts:132 type
 `bounceVelocity` src/shared/grenade.ts:417 fn
@@ -4834,7 +4834,7 @@ used by: src/util/bake-map-page.ts
 `cloneDoorPiece` src/client/arena-scene.ts:501 fn
 `CLOSE` src/shared/nav/funnel.ts:19 const
 `CLOSED` src/client/solo.ts:9 const
-`closeInfo` packages/bot-client/src/connection.ts:478 fn
+`closeInfo` packages/bot-client/src/connection.ts:503 fn
 `closeInfo` src/client/net.ts:119 fn
 `closeLine` src/server/arena-host.ts:79 fn
 `closerFloorHit` src/shared/grenade.ts:403 fn
@@ -4875,8 +4875,8 @@ used by: src/util/bake-map-page.ts
 `computeOrca` packages/bot-client/src/nav/gap.ts:208 fn
 `configDir` src/server/auth/token-cli.ts:45 fn
 `configureClip` src/client/presentation.ts:15 fn
-`connectBot` packages/bot-client/src/connection.ts:141 async fn
-`ConnectBotOptions` packages/bot-client/src/connection.ts:77 type
+`connectBot` packages/bot-client/src/connection.ts:153 async fn
+`ConnectBotOptions` packages/bot-client/src/connection.ts:79 type
 `connectLive` src/client/net.ts:144 fn
 `connFromWs` src/server/main.ts:175 fn
 `CONSOLE_HINT` src/client/diag.ts:214 const
@@ -4903,7 +4903,7 @@ used by: src/util/bake-map-page.ts
 `CrateObs` packages/bot-client/src/brain-json.ts:940 type
 `crateRowsFor` packages/bot-client/src/brain-json.ts:1067 fn
 `createAabbDebug` src/client/aabb-debug.ts:89 fn
-`createAckCoalescer` packages/bot-client/src/connection.ts:58 fn
+`createAckCoalescer` packages/bot-client/src/connection.ts:60 fn
 `createArenaClaims` src/server/claims.ts:23 fn
 `createArenaDoors` src/server/doors.ts:132 fn
 `createArenaElevators` src/server/elevators.ts:89 fn
@@ -5026,7 +5026,7 @@ used by: src/util/bake-map-page.ts
 `default` src/client/node-stub.ts:13 export
 `defaultContext` src/client/audio.ts:134 fn
 `defaultFetch` src/client/audio.ts:140 async fn
-`defaultOpen` packages/bot-client/src/connection.ts:513 fn
+`defaultOpen` packages/bot-client/src/connection.ts:538 fn
 `Deferred` src/util/bake-map.ts:396 type
 `deferred` src/util/bake-map.ts:398 fn
 `DEG` src/shared/bots/aim.ts:9 const
@@ -5337,7 +5337,7 @@ used by: src/util/bake-map-page.ts
 `Found` src/shared/nav/route.ts:80 type
 `Frame` src/client/elevator-room.ts:22 type
 `frameFromGamepad` src/client/input.ts:141 fn
-`frameText` packages/bot-client/src/connection.ts:471 fn
+`frameText` packages/bot-client/src/connection.ts:496 fn
 `freeCellNear` src/shared/nav/path.ts:701 fn
 `freePort` src/util/bake-map.ts:380 fn
 `freshFireGate` src/shared/hitscan.ts:161 fn
@@ -5450,7 +5450,7 @@ used by: src/util/bake-map-page.ts
 `HeldInput` src/server/game.ts:66 type
 `HeldInputs` src/server/game.ts:80 interface
 `HelloAuth` src/server/auth/gate.ts:23 type
-`helloFrame` packages/bot-client/src/connection.ts:427 fn
+`helloFrame` packages/bot-client/src/connection.ts:449 fn
 `helloModel` src/shared/model-choice.ts:8 fn
 `HELP` packages/bot-client/src/cli.ts:16 const
 `heuristicFor` packages/bot-client/src/brain/planner.ts:62 fn
@@ -5482,7 +5482,7 @@ used by: src/util/bake-map-page.ts
 `hostSnapPath` src/server/host-path.ts:47 fn
 `HostSocketPaths` src/server/host-path.ts:68 type
 `HpClock` packages/bot-client/src/brain-json.ts:954 type
-`httpOf` packages/bot-client/src/connection.ts:494 fn
+`httpOf` packages/bot-client/src/connection.ts:519 fn
 `Hud` src/client/hud.ts:27 interface
 `HURT_MS` src/shared/bots/arbiter.ts:67 const
 `ID_RE` src/server/placements-file.ts:11 const
@@ -6300,7 +6300,7 @@ used by: src/util/bake-map-page.ts
 `readUnderWeb` src/server/game-files-node.ts:66 fn
 `readVec3` src/shared/scene-graph.ts:689 fn
 `readXZ` src/shared/nav/grid.ts:486 fn
-`reasonText` packages/bot-client/src/connection.ts:485 fn
+`reasonText` packages/bot-client/src/connection.ts:510 fn
 `receiveRoomLights` src/client/arena-scene.ts:125 fn
 `rectAreaLightsReady` src/client/arena-scene.ts:549 let
 `refusedWelcome` src/server/arena-host.ts:932 fn
@@ -6896,7 +6896,7 @@ used by: src/util/bake-map-page.ts
 `WedgeWalk` packages/bot-client/src/nav/move.ts:35 type
 `WedgeWalk` packages/bot-client/src/nav/service.ts:54 type
 `weigh` src/shared/nav/route.ts:296 fn
-`WELCOME_MS` packages/bot-client/src/connection.ts:132 const
+`WELCOME_MS` packages/bot-client/src/connection.ts:144 const
 `WelcomeExtras` src/shared/bot-protocol.ts:168 type
 `WelcomeState` packages/bot-client/src/world.ts:101 type
 `wind` src/shared/nav/funnel.ts:58 fn
@@ -6923,7 +6923,7 @@ used by: src/util/bake-map-page.ts
 `writeQaSnapshot` src/server/main.ts:95 async fn
 `writeWanderStallDump` src/server/wander-debug.ts:102 fn
 `writeY` src/shared/hitscan.ts:441 fn
-`wsOf` packages/bot-client/src/connection.ts:505 fn
+`wsOf` packages/bot-client/src/connection.ts:530 fn
 `XZ_EPS` src/shared/hitscan.ts:500 const
 `xz` packages/bot-client/src/nav/follow.ts:166 fn
 `xz` src/shared/nav/follow.ts:481 fn

@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "extends": "soldier-default.json",
+  "id": "npc-default",
+  "role": "npc",
+  "risk": "medium"
+}

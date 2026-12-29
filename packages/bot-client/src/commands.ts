@@ -10,7 +10,8 @@
 // Order: create the host after the session owns a pawn; `dispatch` is
 //   one-at-a-time (the busy invariant); an explicit combat verb forces its goal
 //   at 100 except `regroup` (45), and `defend` is a posture loop, not the
-//   one-shot 198 goal.
+//   one-shot 198 goal; the reachability probe uses the bot-client's
+//   `planPointDag`/`doorGate`, never the shared `planPath`.
 // Invariants: a second `dispatch` while busy rejects with `code:1,
 //   why:"busy"` (test: dispatch_rejects_while_busy); every handler default
 //   (arm/reload attempts and mission ms, hunt/patrol/defend minutes, defend
@@ -42,9 +43,8 @@ import { hasLineOfSight } from "../../../src/shared/hitscan.js";
 import { EYE_HEIGHT, PITCH_LIMIT } from "../../../src/shared/look.js";
 import { GRENADE_BLAST_MIN_PERCENT, GRENADE_BLAST_RADIUS, GRENADE_GRAVITY, GRENADE_SPEED, type GrenadePose } from "../../../src/shared/grenade.js";
 import { MAX_HP } from "../../../src/shared/health.js";
-import { createNavCache } from "../../../src/shared/nav/legs.js";
-import { planPath } from "../../../src/shared/nav/path.js";
 import { wishTo } from "../../../src/shared/nav/follow.js";
+import { doorGate, planPointDag } from "./nav/move.js";
 
 const TASK_TIMEOUT_MS = 180_000;
 /** The packed status is capped for the host's text frame. */
@@ -1578,7 +1578,6 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
   };
 
   // --- trial trace + reachability probe (task 112) -------------------------
-  const planCache = createNavCache();
   const traceStart = (): void => {
     let prev: { x: number; z: number; t: number } | null = null;
     let stuckStart: number | null = null;
@@ -1637,28 +1636,17 @@ const createProjectile = (opts: { bands: number[]; throws: number; seconds: numb
     const graph = world.sceneGraph();
     const me = world.self();
     if (!graph || !me) return { ok: false, reason: "no-graph" };
-    const live = new Map(world.doors().map((d) => [d.id, d] as const));
-    const doors = world
-      .doors()
-      .map((d) => {
-        const body = world.doorBody(d.id);
-        return body ? { ...body, open: d.open, locked: d.locked } : undefined;
-      })
-      .filter((d) => d !== undefined);
-    const gate = (portal: any): any => {
-      if (portal.kind !== "door") return "open";
-      const id = portal.door ?? portal.id;
-      const door = live.get(id);
-      if (!door) return portal.locked === true ? "locked" : "closed-unlocked";
-      if (door.open) return "open";
-      if (door.locked) return "locked";
-      return "closed-unlocked";
-    };
-    const plan = planPath(graph as any, { x: me.x, y: me.y, z: me.z }, { x: point.x, y: 0, z: point.z }, gate, {
-      view: { aabbs: [...world.aabbs], doors: doors as any, pawnRadius: world.pawnRadius, pawnHeight: world.pawnHeight },
-      cache: planCache,
-      regions: world.regions(),
-    });
+    // 492: the bot-client's own DAG point route (the 488/489 design), not the
+    // shared `planPath` grid/no-dag call; the walk clearance is the same one
+    // `walkToPoint` plans with.
+    const plan = planPointDag(
+      session,
+      graph,
+      { x: me.x, y: me.y, z: me.z },
+      { x: point.x, y: 0, z: point.z },
+      doorGate(session),
+      { clearance: doctrine.movement.walkClearanceM },
+    );
     return plan.ok ? { ok: true, reason: null } : { ok: false, reason: plan.reason };
   };
   const walkPlace = async (place: string, timeoutMs: number, label: string): Promise<boolean> => {

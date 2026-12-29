@@ -10,6 +10,11 @@
       "path": "brains/commander-flank.json",
       "role": "commander",
       "risk": "high"
+    },
+    "npc-default": {
+      "path": "brains/npc-default.json",
+      "role": "npc",
+      "risk": "medium"
     }
   },
   "roles": {
@@ -22,6 +27,11 @@
       "default": "commander-flank",
       "high": "commander-flank",
       "medium": "soldier-default"
+    },
+    "npc": {
+      "default": "npc-default",
+      "medium": "npc-default",
+      "low": "npc-default"
     }
   }
 }
