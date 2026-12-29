@@ -1,6 +1,7 @@
 // ARCHITECTURE: Composition root for the authoritative arena. No Node imports;
 //   main.ts serves it over HTTP, and solo attaches a memoryPair directly.
-// Wiring: main.ts and solo → createArenaHost → EngineWsServer. Sub-hosts are
+// Wiring: main.ts and solo → createArenaHost → EngineWsServer; main.ts also
+//   reads npcPatrolPlaces for the 495 external NPC launcher. Sub-hosts are
 //   built below in dependency order and shared through the returned
 //   ArenaSession.
 // Order: fire is constructed before botBrain (FightBack needs the callbacks);
@@ -133,6 +134,15 @@ export type ArenaSession = {
   attach(conn: HostConn): void;
   stop(): void;
 };
+
+/**
+ * The host's walkable place ids in baked-region order: the 493 patrol's place
+ * list and the set the old host wander sampled.
+ * @post A fresh array; absent regions are an empty list.
+ */
+export function npcPatrolPlaces(loaded: LoadedArena): string[] {
+  return (loaded.regions?.places ?? []).map((place) => place.placeId);
+}
 
 /**
  * Authoritative arena host with no Node imports. `main.ts` serves it over HTTP.

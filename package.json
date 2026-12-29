@@ -25,7 +25,7 @@
     "brains:check": "node --import ./scripts/ts-ext-register.mjs scripts/brains.ts check",
     "build:solo": "node scripts/build-solo.mjs && node scripts/check-web-bundle.mjs solo",
     "check:web": "node scripts/check-web-bundle.mjs web",
-    "build": "npm run clean && npm run build:server && npm run build:client && npm run check:web && npm run build:solo",
+    "build": "npm run clean && npm run build:server && npm run build:bot && npm run build:client && npm run check:web && npm run build:solo",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.util.json --noEmit && tsc -p tsconfig.bot.json --noEmit",
     "test": "node --import ./scripts/ts-ext-register.mjs --test test/*.test.ts",
     "test:unit": "node scripts/test-lane.mjs unit",

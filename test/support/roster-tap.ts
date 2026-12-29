@@ -49,6 +49,8 @@ export async function openRosterTap(arena: LiveArena, name = "roster-tap", spect
   const ws = openNodeSocket(arena.url);
   let welcome: RosterFrame | undefined;
   const frames: RosterFrame[] = [];
+  // A close during CONNECTING emits an error; the tap is a fire-and-forget viewer.
+  ws.addEventListener("error", () => undefined);
   ws.addEventListener("open", () => {
     ws.send(JSON.stringify({
       v: 1,
@@ -102,7 +104,11 @@ export async function openRosterTap(arena: LiveArena, name = "roster-tap", spect
       }
     },
     close() {
-      ws.close();
+      try {
+        ws.close();
+      } catch {
+        // The socket was still CONNECTING; there is nothing to close.
+      }
     },
   };
 }

@@ -1,20 +1,25 @@
-// ARCHITECTURE: The Node entry: static files, auth routes, WS upgrade, and the
-//   arena host lifecycle.
-// Wiring: imports arena-host.ts, world-loader.ts, and auth/gate.ts; no other
-//   server module imports it.
-// Order: auth and static routes are installed before the host attaches.
+// ARCHITECTURE: The Node entry: static files, auth routes, WS upgrade, the
+//   arena host lifecycle, and the 495 out-of-process NPC launcher.
+// Wiring: imports arena-host.ts, world-loader.ts, and auth/gate.ts; spawns the
+//   built packages/bot-client/dist/ce-bot.mjs per host NPC; no other server
+//   module imports it.
+// Order: auth and static routes are installed before the host attaches; the
+//   NPC launcher starts after the host listens and stops before the server closes.
+// Invariants: The launcher runs only when requested; a missing token file halts
+//   the launcher, not the host; close stops every child and cancels its restart.
 import { randomUUID } from "node:crypto";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path, { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { authMode, checkHelloAuth, checkQaSnapshotAuth, checkSceneGraphAuth, type AuthMode } from "./auth/gate.js";
 import { createRevocationList, loadVerifier, type RevocationList } from "./auth/tokens.js";
-import { createArenaHost, type HostConn } from "./arena-host.js";
+import { createArenaHost, npcPatrolPlaces, type HostConn } from "./arena-host.js";
 import { nodeGameFiles } from "./game-files-node.js";
-import { loadArena } from "./world-loader.js";
+import { loadArena, type LoadedArena } from "./world-loader.js";
 import { installWanderDebug } from "./wander-debug-node.js";
 
 installWanderDebug();
@@ -279,6 +284,8 @@ export type ArenaHost = {
   port: number;
   url: string;
   close: () => Promise<void>;
+  /** PIDs of the running external NPC instances; absent when the launcher was not requested. */
+  npcPids?: () => readonly number[];
 };
 
 /**
@@ -287,10 +294,250 @@ export type ArenaHost = {
 export type ArenaServerOptions = {
   /** Disk arena root. `ARENA_GAME_ROOT` is the fallback. Omit both to load the installed game. */
   gameRoot?: string;
+  /** Start the out-of-process NPC instances after the host listens (the 495). */
+  npcInstances?: boolean;
+  /** The operator-provisioned NPC token file; defaults to ARENA_NPC_TOKEN_FILE. */
+  npcTokenFile?: string;
+  /** The NPC supervisor's restart delay; defaults to 1 000 ms. */
+  npcRestartMs?: number;
 };
+
+/** One out-of-process NPC instance: its host seat and the ce-bot argv. */
+export type NpcLaunchSpec = {
+  seat: number;
+  name: string;
+  teamId: string;
+  teamFile: string;
+  ceBot: string;
+  cwd: string;
+  args: readonly string[];
+};
+
+type NpcTeamFile = {
+  id: string;
+  members: Array<{ seat: number; name?: string }>;
+};
+
+/** The 498 ce-bot CLI's `--no-npcs`/`ARENA_NO_NPCS` switch. */
+export function npcLauncherRequested(
+  argv: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (argv.includes("--no-npcs")) return false;
+  const value = env.ARENA_NO_NPCS?.trim().toLowerCase();
+  return value !== "1" && value !== "true";
+}
+
+function repoRoot(): string {
+  return fileURLToPath(new URL("../..", import.meta.url));
+}
+
+function ceBotPath(): string {
+  return join(repoRoot(), "packages/bot-client/dist/ce-bot.mjs");
+}
+
+/**
+ * The external NPC plan: one ce-bot per host NPC, its team from the 4v4 team
+ * files, and the host's place list as the patrol.
+ * @post The 4v4 team file with the most members at the seat wins; the host
+ *       team is the file's id, never its display name; the ce-bot's model is
+ *       the `npc-default` sentinel the host ignores, so an NPC keeps its model.
+ */
+export async function npcLaunchSpecs(opts: {
+  loaded: LoadedArena;
+  url: string;
+  tokenFile: string;
+  teamDir?: string;
+  timeoutS?: number;
+}): Promise<NpcLaunchSpec[]> {
+  const teamDir = opts.teamDir ?? join(repoRoot(), "packages/bot-client/teams");
+  const names = (await readdir(teamDir)).filter((name) => /^team-.*\.json$/.test(name)).sort();
+  const teams: Array<NpcTeamFile & { path: string }> = [];
+  for (const name of names) {
+    const file = resolve(teamDir, name);
+    try {
+      const raw = JSON.parse(await readFile(file, "utf8")) as { id?: unknown; members?: unknown };
+      if (typeof raw.id !== "string" || !Array.isArray(raw.members)) continue;
+      const members = raw.members.flatMap((row) => {
+        if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+        const rec = row as { seat?: unknown; name?: unknown };
+        if (typeof rec.seat !== "number" || !Number.isInteger(rec.seat)) return [];
+        return [{ seat: rec.seat, ...(typeof rec.name === "string" ? { name: rec.name } : {}) }];
+      });
+      teams.push({ id: raw.id, members, path: file });
+    } catch {
+      // A malformed team file is not an NPC roster; the seat has no team.
+    }
+  }
+  const places = npcPatrolPlaces(opts.loaded);
+  const goal = `patrol:${places.join(",")}`;
+  const timeoutS = opts.timeoutS ?? 86_400;
+  const ceBot = ceBotPath();
+  const cwd = repoRoot();
+  const specs: NpcLaunchSpec[] = [];
+  for (const agent of opts.loaded.agents) {
+    if (agent.role === "player") continue;
+    const candidates = teams.filter((team) => team.members.some((member) => member.seat === agent.id));
+    const team = candidates.sort((a, b) => b.members.length - a.members.length || a.path.localeCompare(b.path))[0];
+    if (!team) continue;
+    const member = team.members.find((row) => row.seat === agent.id);
+    if (!member) continue;
+    const name = member.name && member.name.length > 0 ? member.name : `npc-${agent.id}`;
+    specs.push({
+      seat: agent.id,
+      name,
+      teamId: team.id,
+      teamFile: team.path,
+      ceBot,
+      cwd,
+      args: [
+        "run",
+        "--url", opts.url,
+        "--token-file", opts.tokenFile,
+        "--name", name,
+        "--model", "npc-default",
+        "--role", "bot",
+        "--seat", String(agent.id),
+        "--team", team.path,
+        "--goal", goal,
+        "--brain", "brains/npc-default.json",
+        "--brain-role", "npc",
+        "--risk", "medium",
+        "--timeout-s", String(timeoutS),
+      ],
+    });
+  }
+  return specs;
+}
+
+type NpcLauncher = {
+  pids(): number[];
+  stop(): Promise<void>;
+};
+
+const NPC_RESTART_MS = 1_000;
+const NPC_STOP_GRACE_MS = 3_000;
+
+/**
+ * The supervisor: one child per NPC seat, restarted on exit while the host is
+ * open. `stop` is final: no timer survives it.
+ * @post A child's exit while running schedules one replacement; stop clears
+ *       every timer and waits the grace, then SIGKILLs a straggler.
+ */
+function startNpcLauncher(specs: readonly NpcLaunchSpec[], restartMs = NPC_RESTART_MS): NpcLauncher {
+  const children = new Map<number, ChildProcess>();
+  const timers = new Map<number, ReturnType<typeof setTimeout>>();
+  let stopping = false;
+  const start = (spec: NpcLaunchSpec): void => {
+    if (stopping) return;
+    const child = spawn(process.execPath, [spec.ceBot, ...spec.args], {
+      cwd: spec.cwd,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.set(spec.seat, child);
+    const prefix = `[npc:${spec.seat}] `;
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      for (const line of String(chunk).split(/\r?\n/)) if (line.length > 0) console.log(prefix + line);
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      for (const line of String(chunk).split(/\r?\n/)) if (line.length > 0) console.error(prefix + line);
+    });
+    child.on("error", (err) => {
+      console.error(`${prefix}spawn failed: ${err.message}`);
+    });
+    child.on("close", (code, signal) => {
+      if (children.get(spec.seat) === child) children.delete(spec.seat);
+      if (stopping) return;
+      console.log(`${prefix}exit code=${code ?? "none"} signal=${signal ?? "none"}; restarting in ${restartMs} ms`);
+      const timer = setTimeout(() => {
+        timers.delete(spec.seat);
+        start(spec);
+      }, restartMs);
+      timer.unref?.();
+      timers.set(spec.seat, timer);
+    });
+  };
+  for (const spec of specs) start(spec);
+  return {
+    pids() {
+      return [...children.values()].map((child) => child.pid).filter((pid): pid is number => typeof pid === "number");
+    },
+    async stop() {
+      stopping = true;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      const live = [...children.values()];
+      for (const child of live) child.kill("SIGTERM");
+      const deadline = Date.now() + NPC_STOP_GRACE_MS;
+      while (live.some((child) => child.exitCode === null && child.signalCode === null) && Date.now() < deadline) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+      }
+      for (const child of live) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      children.clear();
+    },
+  };
+}
+
+/**
+ * Start the 495 launcher after the host listens.
+ * @post A missing/unreadable token, fewer than two places, a missing bundle or
+ *       an uncovered NPC seat halts the launcher (not the host) with one log
+ *       line; otherwise one ce-bot per NPC seat runs under the supervisor.
+ */
+async function launchNpcInstances(
+  loaded: LoadedArena,
+  url: string,
+  opts: ArenaServerOptions,
+  gate: AuthGate,
+): Promise<NpcLauncher | undefined> {
+  const raw = opts.npcTokenFile ?? process.env.ARENA_NPC_TOKEN_FILE;
+  if (raw === undefined || raw.trim() === "") {
+    console.log(`[npc] launcher halted: ARENA_NPC_TOKEN_FILE is missing${gate.mode === "required" ? " (ARENA_AUTH=required needs an operator token)" : ""}`);
+    return undefined;
+  }
+  const tokenFile = resolve(raw.trim());
+  try {
+    await readFile(tokenFile);
+  } catch {
+    console.log(`[npc] launcher halted: ARENA_NPC_TOKEN_FILE is not readable: ${tokenFile}`);
+    return undefined;
+  }
+  const places = npcPatrolPlaces(loaded);
+  if (places.length < 2) {
+    console.log(`[npc] launcher halted: fewer than two host places (${places.length})`);
+    return undefined;
+  }
+  const ceBot = ceBotPath();
+  try {
+    await stat(ceBot);
+  } catch {
+    console.log(`[npc] launcher halted: the ce-bot bundle is missing: ${ceBot}; run npm run build`);
+    return undefined;
+  }
+  let specs: NpcLaunchSpec[];
+  try {
+    specs = await npcLaunchSpecs({ loaded, url, tokenFile });
+  } catch (err) {
+    console.log(`[npc] launcher halted: ${err instanceof Error ? err.message : String(err)}`);
+    return undefined;
+  }
+  const npcCount = loaded.agents.filter((agent) => agent.role !== "player").length;
+  if (specs.length !== npcCount) {
+    console.log(`[npc] launcher halted: the team files cover ${specs.length}/${npcCount} NPC seats`);
+    return undefined;
+  }
+  const launcher = startNpcLauncher(specs, opts.npcRestartMs);
+  console.log(`[npc] launcher started instances=${specs.length} seats=${specs.map((spec) => spec.seat).join(",")} places=${places.length}`);
+  return launcher;
+}
 
 /**
  * Starts Arena Server.
+ * @invariant With `opts.npcInstances`, one ce-bot child per host NPC is spawned
+ *            from the host's place list and redirected seat/team; a missing
+ *            token file halts the launcher, and close stops every child
+ *            (test: the_launcher_spawns_external_npc_seats).
  */
 export async function startArenaServer(
   port = Number(process.env.PORT ?? 4173),
@@ -393,15 +640,23 @@ export async function startArenaServer(
   const address = httpServer.address();
   const bound = typeof address === "object" && address ? address.port : port;
 
+  const url = `http://127.0.0.1:${bound}`;
+  let launcher: NpcLauncher | undefined;
+  if (opts?.npcInstances === true) {
+    launcher = await launchNpcInstances(loaded, url, opts, gate);
+  }
   return {
     port: bound,
-    url: `http://127.0.0.1:${bound}`,
-    close: () =>
-      new Promise((resolveClose, reject) => {
-        host.stop();
-        wss.close();
+    url,
+    ...(opts?.npcInstances === true ? { npcPids: () => launcher?.pids() ?? [] } : {}),
+    close: async () => {
+      host.stop();
+      await launcher?.stop();
+      wss.close();
+      await new Promise<void>((resolveClose, reject) => {
         httpServer.close((err) => (err ? reject(err) : resolveClose()));
-      }),
+      });
+    },
   };
 }
 
@@ -414,6 +669,8 @@ if (isMain) {
   process.exit(130);
 });
 */
-  const host = await startArenaServer();
+  const host = await startArenaServer(undefined, true, {
+    npcInstances: npcLauncherRequested(process.argv, process.env),
+  });
   console.log(JSON.stringify({ url: host.url, ws: host.url.replace(/^http/, "ws") }));
 }

@@ -16,12 +16,21 @@ export type LiveArena = {
   close(): Promise<void>;
 };
 
-const AUTH_ENV = ["ARENA_AUTH", "ARENA_VERIFY_KEY_FILE", "ARENA_REVOKED_FILE"] as const;
+const AUTH_ENV = ["ARENA_AUTH", "ARENA_VERIFY_KEY_FILE", "ARENA_REVOKED_FILE", "ARENA_NPC_TOKEN_FILE"] as const;
 
-export async function startLiveArena(): Promise<LiveArena> {
+/** The 495 launcher options for `startLiveArena`. */
+export type LiveArenaOptions = {
+  /** Start the host's out-of-process NPC instances (the 495). */
+  npcInstances?: boolean;
+  /** The restart delay for the launcher's supervisor; tests shorten it. */
+  npcRestartMs?: number;
+};
+
+export async function startLiveArena(options: LiveArenaOptions = {}): Promise<LiveArena> {
   const dir = mkdtempSync(join(tmpdir(), "arena-live-"));
   const keyFile = join(dir, "ed25519.key.pem");
   const pubFile = join(dir, "ed25519.pub.pem");
+  const tokenFile = join(dir, "npc-bot-token.txt");
   const pair = generateKeyPairSync("ed25519");
   const priv = pair.privateKey.export({ type: "pkcs8", format: "pem" });
   const pub = pair.publicKey.export({ type: "spki", format: "pem" });
@@ -30,12 +39,17 @@ export async function startLiveArena(): Promise<LiveArena> {
   writeFileSync(pubFile, pub);
   const signer = await loadSigner(keyFile);
   const bot = await mint(signer, { sub: "bot-live", role: "bot", scope: ["scene-graph", "chat"], ttlS: HOUR_S });
+  writeFileSync(tokenFile, bot.token, { mode: 0o600 });
   const previous = new Map<string, string | undefined>();
   for (const key of AUTH_ENV) previous.set(key, process.env[key]);
   process.env.ARENA_AUTH = "required";
   process.env.ARENA_VERIFY_KEY_FILE = pubFile;
   process.env.ARENA_REVOKED_FILE = join(dir, "revoked.json");
-  const host = await startArenaServer(0, true);
+  if (options.npcInstances) process.env.ARENA_NPC_TOKEN_FILE = tokenFile;
+  const host = await startArenaServer(0, true, {
+    ...(options.npcInstances ? { npcInstances: true } : {}),
+    ...(options.npcRestartMs === undefined ? {} : { npcRestartMs: options.npcRestartMs }),
+  });
   return {
     url: host.url,
     token: bot.token,

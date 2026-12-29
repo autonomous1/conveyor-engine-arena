@@ -85,8 +85,8 @@ src/client/ (36 files, 10735 lines)
   solo-main.ts 5L
   solo.ts 112L 1x
   viewmodel.ts 101L 3x
-src/server/ (31 files, 9419 lines)
-  arena-host.ts 1008L 8x
+src/server/ (31 files, 9686 lines)
+  arena-host.ts 1018L 9x
   audit.ts 22L 1x
   bot-brain.ts 978L 8x — Host brain for the unowned wander bots.
   bot-label.ts 101L 4x — Host debug labels for unowned wander bots.
@@ -104,7 +104,7 @@ src/server/ (31 files, 9419 lines)
   health.ts 78L 3x
   host-path.ts 114L 7x
   load-game.ts 157L 4x
-  main.ts 419L 4x
+  main.ts 676L 7x
   messages.ts 128L 2x
   pickups.ts 70L 3x
   placements-file.ts 252L 6x
@@ -1966,53 +1966,55 @@ used by: src/client/boot.ts
 - `createViewModel` fn :61 `(camera: THREE.Camera, scene: THREE.Scene, renderer?: THREE.WebGLRenderer): ViewModel` — Creates View Model.
   calls: `attachKtx2Loader`, `mountWeaponMesh`
 
-### src/server/arena-host.ts (1008)
+### src/server/arena-host.ts (1018)
 imports: src/server/bot-brain.ts, src/server/bot-label.ts, src/server/bot-sense.ts, src/server/claims.ts, src/server/doors.ts, src/server/elevators.ts, src/server/fire.ts, src/server/game.ts, src/server/grenade.ts, src/server/host-path.ts, src/server/messages.ts, src/server/pickups.ts, src/server/players.ts, src/server/rate-limited-log.ts, src/server/seats.ts, src/server/snapshot-store.ts, src/server/telemetry.ts, src/server/world-loader.ts, src/shared/arena-view.ts, src/shared/audit.ts, src/shared/bots/cover.ts, src/shared/bots/sense.ts, src/shared/health.ts, src/shared/hitscan.ts, src/shared/model-choice.ts, src/shared/movements.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/spawn-frame.ts
 pkgs: conveyor-engine-transport-ws
 used by: src/client/solo.ts, src/server/main.ts
-- `HostClaims` type :50 `= { sub: string; role: string; scope: readonly string[]; jti: string; iat: number; exp: number; }` — Verified access claims.
+- `HostClaims` type :51 `= { sub: string; role: string; scope: readonly string[]; jti: string; iat: number; exp: number; }` — Verified access claims.
   `@why` Declared here so this module does not import the Node token signer.
-- `HostConn` type :63 `= { send(text: string): void; close(): void; onText(handler: (text: string) => void): void; onClose(handler: () => void): void; isOpen(): boolean; closeEvent?:…` — A duplex the host can attach.
+- `HostConn` type :64 `= { send(text: string): void; close(): void; onText(handler: (text: string) => void): void; onClose(handler: () => void): void; isOpen(): boolean; closeEvent?:…` — A duplex the host can attach.
   `@why` The Node wrapper adapts `ws`; Solo adapts `memoryPair`.
-- `closeLine` fn :81 `(clientId: number, pawnId: number | undefined, gateway: boolean, ev?: { code?: number; reason?: string }): string` — The one-line close record: the client, its pawn, the gateway state, and the raw close event the peer sent.
+- `closeLine` fn :82 `(clientId: number, pawnId: number | undefined, gateway: boolean, ev?: { code?: number; reason?: string }): string` — The one-line close record: the client, its pawn, the gateway state, and the raw close event the peer sent.
   `@post` One line; `code=none` when the event carried none; reason whitespace-collapsed.
-- `ArenaHostOptions` type :94 `= { holdNpcs?: boolean; botDebug?: boolean; grantSceneGraph?: boolean; seed?: number; preloadAmmo?: number; }` — Arena Host Options type.
-- `ArenaSession` type :114 `= { arenaJson: string; blockedBy(id: number): BlockedBy | undefined; sceneGraphJson?: string; sceneGraphHash?: string; regionsJson?: string; regionsHash?: stri…` — Arena Session type.
-- `createArenaHost` fn :145 `(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession` — Authoritative arena host with no Node imports.
+- `ArenaHostOptions` type :95 `= { holdNpcs?: boolean; botDebug?: boolean; grantSceneGraph?: boolean; seed?: number; preloadAmmo?: number; }` — Arena Host Options type.
+- `ArenaSession` type :115 `= { arenaJson: string; blockedBy(id: number): BlockedBy | undefined; sceneGraphJson?: string; sceneGraphHash?: string; regionsJson?: string; regionsHash?: stri…` — Arena Session type.
+- `npcPatrolPlaces` fn :143 `(loaded: LoadedArena): string[]` — The host's walkable place ids in baked-region order: the 493 patrol's place list and the set the old host wander sampled.
+  `@post` A fresh array; absent regions are an empty list.
+- `createArenaHost` fn :155 `(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession` — Authoritative arena host with no Node imports.
   `@invariant` A hello `seat` naming an existing agent owns that agent. An NPC seat (role !== "player") keeps its id and place, never takes a player pad, and its roster team is the host team (test: hello_seat_claims_an_npc_at_its_own_place).
   calls: `applyPawnModel`, `blockedByFor`, `canonicalJson`, `claimClearSpawn`, `clientIdFor`, `closeLine`, `createArenaClaims`, `createArenaDoors`, `createArenaElevators`, `createArenaFire`, `createArenaGrenades`, `createArenaMessages`, `createAudit`, `createBotLabelHost`, `createDoorBlockers`, `createHeldInputs`, `createHostBotBrain`, `createHostBotSense`, `createMatchTelemetry`, `createPawnHealth`, `createPawnKit`, `createPickupHost`, `createRateLimitedLog`, `createSnapshotStore` … (+31 more)
-- `socketFromConn` fn :776 `(conn: HostConn, refused: Set<number>, drop: (clientId: number) => void, onArena: (socket: TransportSocket, frame: unknown) => void, stamp: (text: string) => s…` — socket From Conn.
+- `socketFromConn` fn :786 `(conn: HostConn, refused: Set<number>, drop: (clientId: number) => void, onArena: (socket: TransportSocket, frame: unknown) => void, stamp: (text: string) => s…` — socket From Conn.
   calls: `createHostSocketPaths`, `isWelcomeText`, `refusedWelcome`
-- `spectateHello` fn (local) :832 `(hello: object): boolean`
-- `SeatRequestRole` type (local) :836 `= "bot" | "qa" | "player"`
-- `SeatRequest` type (local) :839 `= { seat?: number; team?: string; role?: SeatRequestRole; name?: string }` — The seat fields the bot-client's hello adds to the wire `HelloMsg`.
-- `parseSeatRequest` fn (local) :846 `(hello: object): SeatRequest` — Read the 492 seat/team/role/name hello fields.
+- `spectateHello` fn (local) :842 `(hello: object): boolean`
+- `SeatRequestRole` type (local) :846 `= "bot" | "qa" | "player"`
+- `SeatRequest` type (local) :849 `= { seat?: number; team?: string; role?: SeatRequestRole; name?: string }` — The seat fields the bot-client's hello adds to the wire `HelloMsg`.
+- `parseSeatRequest` fn (local) :856 `(hello: object): SeatRequest` — Read the 492 seat/team/role/name hello fields.
   `@post` Bad types are omitted rather than refused; the seat selection falls back to a free player seat.
-- `SNAP_TIMEOUT_MS` const (local) :856 `= 3_000`
-- `PNG_PREFIX` const (local) :857 `= "data:image/png;base64,"`
-- `PNG_MAX_CHARS` const (local) :858 `= 4_000_000`
-- `SNAP_ID_MAX` const (local) :859 `= 64`
-- `SnapVec` type (local) :861 `= { x: number; y: number; z: number }`
-- `SnapLook` type (local) :863 `= { eye: SnapVec; target: SnapVec; fovDeg: number }`
-- `SnapFollow` type (local) :865 `= { entityId: number; back: number; up: number }`
-- `SnapAsk` type (local) :867 `= { id?: string; lookFrom?: SnapLook; follow?: SnapFollow; waitFrames?: number; }`
-- `isQaSnapshotFrame` fn (local) :874 `(frame: unknown): frame is { t: "qaSnapshot" }`
-- `isQaSnapshotDataFrame` fn (local) :878 `(frame: unknown): frame is { t: "qaSnapshotData" }`
-- `parseQaSnapshotAsk` fn (local) :882 `(frame: { t: "qaSnapshot" }): { ok: true; ask: SnapAsk } | { ok: false; id?: string }`
+- `SNAP_TIMEOUT_MS` const (local) :866 `= 3_000`
+- `PNG_PREFIX` const (local) :867 `= "data:image/png;base64,"`
+- `PNG_MAX_CHARS` const (local) :868 `= 4_000_000`
+- `SNAP_ID_MAX` const (local) :869 `= 64`
+- `SnapVec` type (local) :871 `= { x: number; y: number; z: number }`
+- `SnapLook` type (local) :873 `= { eye: SnapVec; target: SnapVec; fovDeg: number }`
+- `SnapFollow` type (local) :875 `= { entityId: number; back: number; up: number }`
+- `SnapAsk` type (local) :877 `= { id?: string; lookFrom?: SnapLook; follow?: SnapFollow; waitFrames?: number; }`
+- `isQaSnapshotFrame` fn (local) :884 `(frame: unknown): frame is { t: "qaSnapshot" }`
+- `isQaSnapshotDataFrame` fn (local) :888 `(frame: unknown): frame is { t: "qaSnapshotData" }`
+- `parseQaSnapshotAsk` fn (local) :892 `(frame: { t: "qaSnapshot" }): { ok: true; ask: SnapAsk } | { ok: false; id?: string }`
   calls: `parseSnapFollow`, `parseSnapLook`
-- `parseSnapLook` fn (local) :914 `(value: unknown): SnapLook | undefined`
+- `parseSnapLook` fn (local) :924 `(value: unknown): SnapLook | undefined`
   calls: `parseSnapVec`
-- `parseSnapFollow` fn (local) :925 `(value: unknown): SnapFollow | undefined`
-- `parseSnapVec` fn (local) :942 `(value: unknown): SnapVec | undefined`
-- `readQaSnapshotData` fn (local) :950 `(frame: { t: "qaSnapshotData" }): { id: string; png: string } | undefined`
-- `isTeleportFrame` fn (local) :957 `(frame: unknown): frame is { t: "teleport" }`
-- `finiteTeleport` fn (local) :961 `(frame: { t: "teleport" }): { x: number; y: number; z: number; yaw: number } | undefined`
-- `clientIdFor` fn (local) :972 `(engine: EngineWsServer, socket: TransportSocket): number | undefined`
-- `mayBeWelcome` fn :985 `(text: string): boolean` — Cheap pre-check before parsing an outbound frame.
+- `parseSnapFollow` fn (local) :935 `(value: unknown): SnapFollow | undefined`
+- `parseSnapVec` fn (local) :952 `(value: unknown): SnapVec | undefined`
+- `readQaSnapshotData` fn (local) :960 `(frame: { t: "qaSnapshotData" }): { id: string; png: string } | undefined`
+- `isTeleportFrame` fn (local) :967 `(frame: unknown): frame is { t: "teleport" }`
+- `finiteTeleport` fn (local) :971 `(frame: { t: "teleport" }): { x: number; y: number; z: number; yaw: number } | undefined`
+- `clientIdFor` fn (local) :982 `(engine: EngineWsServer, socket: TransportSocket): number | undefined`
+- `mayBeWelcome` fn :995 `(text: string): boolean` — Cheap pre-check before parsing an outbound frame.
   `@why` Every frame on this path is produced by JSON.stringify (encodeFrame), so a welcome always contains this exact token. False positives fall through to the full parse; there are no false negatives for stringify output.
-- `isWelcomeText` fn (local) :989 `(text: string): boolean`
+- `isWelcomeText` fn (local) :999 `(text: string): boolean`
   calls: `mayBeWelcome`
-- `refusedWelcome` fn (local) :999 `(text: string, refused: Set<number>): number | undefined`
+- `refusedWelcome` fn (local) :1009 `(text: string, refused: Set<number>): number | undefined`
   calls: `mayBeWelcome`
 
 ### src/server/audit.ts (22)
@@ -2489,37 +2491,55 @@ used by: src/arena-assets.ts, src/server/world-loader.ts
 - `readSceneText` fn (local) :148 `(files: GameFiles, ref: string, issuePath: string): PlacementFileSource`
   calls: `GameManifestError`
 
-### src/server/main.ts (419)
+### src/server/main.ts (676)
 imports: src/server/arena-host.ts, src/server/auth/gate.ts, src/server/auth/tokens.ts, src/server/game-files-node.ts, src/server/wander-debug-node.ts, src/server/world-loader.ts
-pkgs: node:crypto, node:fs, node:http, node:os, node:path, node:url, ws
-- `webRoot` const (local) :22 `= fileURLToPath(…)`
-- `types` const (local) :24 `: Record<string, string>`
-- `fileUnderWeb` fn (local) :41 `(rel: string): string | undefined`
-- `QA_SNAP_MAX` const (local) :52 `= 4_000_000` — Raw PNG uploads.
-- `PNG_SIGNATURE` const (local) :54 `= Buffer.from(…)`
-- `isPngContentType` fn (local) :56 `(value: string | string[] | undefined): boolean`
-- `isPng` fn (local) :62 `(body: Buffer): boolean`
-- `readLimited` fn (local) :67 `(req: IncomingMessage, max: number): Promise<Buffer | undefined>` — Read at most `max` bytes.
-- `writeQaSnapshot` async fn (local) :95 `(body: Buffer): Promise<{ id: string; file: string }>` — `<webRoot>/qa-snaps/<uuid>.png`.
+pkgs: node:child_process, node:crypto, node:fs, node:http, node:os, node:path, node:url, ws
+- `webRoot` const (local) :27 `= fileURLToPath(…)`
+- `types` const (local) :29 `: Record<string, string>`
+- `fileUnderWeb` fn (local) :46 `(rel: string): string | undefined`
+- `QA_SNAP_MAX` const (local) :57 `= 4_000_000` — Raw PNG uploads.
+- `PNG_SIGNATURE` const (local) :59 `= Buffer.from(…)`
+- `isPngContentType` fn (local) :61 `(value: string | string[] | undefined): boolean`
+- `isPng` fn (local) :67 `(body: Buffer): boolean`
+- `readLimited` fn (local) :72 `(req: IncomingMessage, max: number): Promise<Buffer | undefined>` — Read at most `max` bytes.
+- `writeQaSnapshot` async fn (local) :100 `(body: Buffer): Promise<{ id: string; file: string }>` — `<webRoot>/qa-snaps/<uuid>.png`.
   calls: `fileUnderWeb`
-- `send` fn (local) :112 `(res: ServerResponse, status: number, body: string | Uint8Array, contentType: string, extra?: Record<string, string>): void`
-- `decodeWsData` fn (local) :123 `(data: Buffer | ArrayBuffer | Buffer[] | string): string`
-- `AuthGate` type (local) :127 `= { mode: AuthMode; pub?: CryptoKey; revoked: RevocationList; }`
-- `AUTH_QUEUE_MAX` const (local) :133 `= 8`
-- `AUTH_VERIFY_MS` const (local) :134 `= 5_000`
-- `logField` fn (local) :137 `(value: string): string` — One line.
-- `peerIp` fn (local) :141 `(req: IncomingMessage): string`
-- `openAuthGate` async fn :151 `(env: NodeJS.ProcessEnv = process.env): Promise<AuthGate>` — Fail fast when auth is required and the verify key cannot be read.
+- `send` fn (local) :117 `(res: ServerResponse, status: number, body: string | Uint8Array, contentType: string, extra?: Record<string, string>): void`
+- `decodeWsData` fn (local) :128 `(data: Buffer | ArrayBuffer | Buffer[] | string): string`
+- `AuthGate` type (local) :132 `= { mode: AuthMode; pub?: CryptoKey; revoked: RevocationList; }`
+- `AUTH_QUEUE_MAX` const (local) :138 `= 8`
+- `AUTH_VERIFY_MS` const (local) :139 `= 5_000`
+- `logField` fn (local) :142 `(value: string): string` — One line.
+- `peerIp` fn (local) :146 `(req: IncomingMessage): string`
+- `openAuthGate` async fn :156 `(env: NodeJS.ProcessEnv = process.env): Promise<AuthGate>` — Fail fast when auth is required and the verify key cannot be read.
   `@why` A missing revocation file revokes nothing. Unset `ARENA_REVOKED_FILE` uses the CLI default path.
   calls: `authMode`, `createRevocationList`, `loadVerifier`
-- `withAuthRequired` fn (local) :169 `(raw: string, required: boolean): string`
-- `connFromWs` fn (local) :175 `(ws: WebSocket, gate: AuthGate, ip: string): HostConn`
+- `withAuthRequired` fn (local) :174 `(raw: string, required: boolean): string`
+- `connFromWs` fn (local) :180 `(ws: WebSocket, gate: AuthGate, ip: string): HostConn`
   calls: `checkHelloAuth`, `decodeWsData`, `logField`
-- `ArenaHost` type :278 `= { port: number; url: string; close: () => Promise<void>; }` — Arena Host type.
-- `ArenaServerOptions` type :287 `= { gameRoot?: string; }` — Arena Server Options type.
-- `startArenaServer` async fn :295 `(port = Number(process.env.PORT ?? 4173), holdNpcs = false, opts?: ArenaServerOptions): Promise<ArenaHost>` — Starts Arena Server.
-  calls: `checkQaSnapshotAuth`, `checkSceneGraphAuth`, `connFromWs`, `createArenaHost`, `fileUnderWeb`, `isPng`, `isPngContentType`, `loadArena`, `nodeGameFiles`, `openAuthGate`, `peerIp`, `readLimited`, `send`, `withAuthRequired`, `writeQaSnapshot`
-- `isMain` const (local) :408 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
+- `ArenaHost` type :283 `= { port: number; url: string; close: () => Promise<void>; npcPids?: () => readonly number[]; }` — Arena Host type.
+- `ArenaServerOptions` type :294 `= { gameRoot?: string; npcInstances?: boolean; npcTokenFile?: string; npcRestartMs?: number; }` — Arena Server Options type.
+- `NpcLaunchSpec` type :306 `= { seat: number; name: string; teamId: string; teamFile: string; ceBot: string; cwd: string; args: readonly string[]; }` — One out-of-process NPC instance: its host seat and the ce-bot argv.
+- `NpcTeamFile` type (local) :316 `= { id: string; members: Array<{ seat: number; name?: string }>; }`
+- `npcLauncherRequested` fn :322 `(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean` — The 498 ce-bot CLI's `--no-npcs`/`ARENA_NO_NPCS` switch.
+- `repoRoot` fn (local) :331 `(): string`
+- `ceBotPath` fn (local) :335 `(): string`
+  calls: `repoRoot`
+- `npcLaunchSpecs` async fn :346 `(opts: { loaded: LoadedArena; url: string; tokenFile: string; teamDir?: string; timeoutS?: number; }): Promise<NpcLaunchSpec[]>` — The external NPC plan: one ce-bot per host NPC, its team from the 4v4 team files, and the host's place list as the patrol.
+  `@post` The 4v4 team file with the most members at the seat wins; the host team is the file's id, never its display name; the ce-bot's model is the `npc-default` sentinel the host ignores, so an NPC keeps its model.
+  calls: `ceBotPath`, `npcPatrolPlaces`, `repoRoot`
+- `NpcLauncher` type (local) :413 `= { pids(): number[]; stop(): Promise<void>; }`
+- `NPC_RESTART_MS` const (local) :418 `= 1_000`
+- `NPC_STOP_GRACE_MS` const (local) :419 `= 3_000`
+- `startNpcLauncher` fn (local) :427 `(specs: readonly NpcLaunchSpec[], restartMs = NPC_RESTART_MS): NpcLauncher` — The supervisor: one child per NPC seat, restarted on exit while the host is open.
+  `@post` A child's exit while running schedules one replacement; stop clears every timer and waits the grace, then SIGKILLs a straggler.
+- `launchNpcInstances` async fn (local) :488 `(loaded: LoadedArena, url: string, opts: ArenaServerOptions, gate: AuthGate): Promise<NpcLauncher | undefined>` — Start the 495 launcher after the host listens.
+  `@post` A missing/unreadable token, fewer than two places, a missing bundle or an uncovered NPC seat halts the launcher (not the host) with one log line; otherwise one ce-bot per NPC seat runs under the supervisor.
+  calls: `ceBotPath`, `npcLaunchSpecs`, `npcPatrolPlaces`, `startNpcLauncher`
+- `startArenaServer` async fn :542 `(port = Number(process.env.PORT ?? 4173), holdNpcs = false, opts?: ArenaServerOptions): Promise<ArenaHost>` — Starts Arena Server.
+  `@invariant` With `opts.npcInstances`, one ce-bot child per host NPC is spawned from the host's place list and redirected seat/team; a missing token file halts the launcher, and close stops every child (test: the_launcher_spawns_external_npc_seats).
+  calls: `checkQaSnapshotAuth`, `checkSceneGraphAuth`, `connFromWs`, `createArenaHost`, `fileUnderWeb`, `isPng`, `isPngContentType`, `launchNpcInstances`, `loadArena`, `nodeGameFiles`, `openAuthGate`, `peerIp`, `readLimited`, `send`, `withAuthRequired`, `writeQaSnapshot`
+- `isMain` const (local) :663 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
 
 ### src/server/messages.ts (128)
 imports: src/server/rate-limited-log.ts, src/shared/bot-protocol.ts
@@ -4564,15 +4584,15 @@ used by: src/util/bake-map-page.ts
 `ArenaFrame` src/shared/bot-protocol.ts:143 type
 `ArenaGrenades` src/server/grenade.ts:33 interface
 `ArenaHelloView` packages/bot-client/src/connection.ts:137 type
-`ArenaHost` src/server/main.ts:278 type
-`ArenaHostOptions` src/server/arena-host.ts:94 type
+`ArenaHost` src/server/main.ts:283 type
+`ArenaHostOptions` src/server/arena-host.ts:95 type
 `ArenaLight` src/shared/arena-view.ts:101 type
 `arenaManifest` src/arena-assets.ts:36 fn
 `ArenaMessages` src/server/messages.ts:24 type
 `ArenaScene` src/client/arena-scene.ts:26 type
 `ArenaSceneOptions` src/client/arena-scene.ts:42 type
-`ArenaServerOptions` src/server/main.ts:287 type
-`ArenaSession` src/server/arena-host.ts:114 type
+`ArenaServerOptions` src/server/main.ts:294 type
+`ArenaSession` src/server/arena-host.ts:115 type
 `ArenaSoundEffect` src/shared/arena-view.ts:396 type
 `ArenaSoundName` src/shared/arena-view.ts:413 type
 `ArenaSounds` src/shared/arena-view.ts:418 type
@@ -4620,12 +4640,12 @@ used by: src/util/bake-map-page.ts
 `auditFrame` src/shared/audit.ts:55 fn
 `AUTH_KEY` src/client/auth-key.ts:10 const
 `AUTH_MSG` src/client/auth-key.ts:15 const
-`AUTH_QUEUE_MAX` src/server/main.ts:133 const
-`AUTH_VERIFY_MS` src/server/main.ts:134 const
+`AUTH_QUEUE_MAX` src/server/main.ts:138 const
+`AUTH_VERIFY_MS` src/server/main.ts:139 const
 `AuthError.code` src/server/auth/tokens.ts:69 readonly prop
 `AuthError` src/server/auth/tokens.ts:68 class
 `AuthErrorCode` src/server/auth/tokens.ts:54 type
-`AuthGate` src/server/main.ts:127 type
+`AuthGate` src/server/main.ts:132 type
 `AuthMode` src/server/auth/gate.ts:11 type
 `authMode` src/server/auth/gate.ts:16 fn
 `AUTHOR_PROFILE_COLOR` src/client/scene-map.ts:68 const
@@ -4781,6 +4801,7 @@ used by: src/util/bake-map-page.ts
 `cardinalYaw` src/server/placements-file.ts:241 fn
 `Cdp` src/util/bake-map.ts:339 type
 `cdpClient` src/util/bake-map.ts:341 fn
+`ceBotPath` src/server/main.ts:335 fn
 `cellBlocked` src/shared/nav/follow.ts:495 fn
 `cellBlocked` src/shared/nav/grid.ts:194 fn
 `cellBlocked` src/shared/nav/path.ts:694 fn
@@ -4831,7 +4852,7 @@ used by: src/util/bake-map-page.ts
 `clearWalk` src/server/game.ts:505 fn
 `ClientDiag` src/client/diag.ts:70 type
 `clientFaultText` src/shared/fire-debug.ts:151 fn
-`clientIdFor` src/server/arena-host.ts:972 fn
+`clientIdFor` src/server/arena-host.ts:982 fn
 `clientSeesPawn` src/server/health.ts:15 fn
 `ClipRate` src/shared/anim-speed.ts:33 type
 `clipTimeScale` src/shared/anim-speed.ts:46 fn
@@ -4841,7 +4862,7 @@ used by: src/util/bake-map-page.ts
 `CLOSED` src/client/solo.ts:9 const
 `closeInfo` packages/bot-client/src/connection.ts:503 fn
 `closeInfo` src/client/net.ts:119 fn
-`closeLine` src/server/arena-host.ts:81 fn
+`closeLine` src/server/arena-host.ts:82 fn
 `closerFloorHit` src/shared/grenade.ts:403 fn
 `closestPointToPoint` src/shared/spatial-dag.ts:217 fn
 `collect` src/shared/nav/grid.ts:249 fn
@@ -4883,7 +4904,7 @@ used by: src/util/bake-map-page.ts
 `connectBot` packages/bot-client/src/connection.ts:153 async fn
 `ConnectBotOptions` packages/bot-client/src/connection.ts:79 type
 `connectLive` src/client/net.ts:144 fn
-`connFromWs` src/server/main.ts:175 fn
+`connFromWs` src/server/main.ts:180 fn
 `CONSOLE_HINT` src/client/diag.ts:214 const
 `contains` src/client/scene-map.ts:841 fn
 `containsRings` src/client/scene-map.ts:833 fn
@@ -4914,7 +4935,7 @@ used by: src/util/bake-map-page.ts
 `createArenaElevators` src/server/elevators.ts:89 fn
 `createArenaFire` src/server/fire.ts:62 fn
 `createArenaGrenades` src/server/grenade.ts:63 fn
-`createArenaHost` src/server/arena-host.ts:145 fn
+`createArenaHost` src/server/arena-host.ts:155 fn
 `createArenaMessages` src/server/messages.ts:48 fn
 `createArenaScene` src/client/arena-scene.ts:218 fn
 `createAudit` src/shared/audit.ts:111 fn
@@ -5015,7 +5036,7 @@ used by: src/util/bake-map-page.ts
 `decodePart` src/client/auth-key.ts:147 fn
 `decodePngDataUrl` src/client/qa.ts:166 fn
 `DecodeResult` src/client/auth-key.ts:40 type
-`decodeWsData` src/server/main.ts:123 fn
+`decodeWsData` src/server/main.ts:128 fn
 `DEFAULT_ARBITER_TUNING` src/shared/bots/arbiter.ts:32 const
 `DEFAULT_BRAIN_PATH` packages/bot-client/src/brain-json.ts:1428 const
 `DEFAULT_DOCTRINE` packages/bot-client/src/brain-json.ts:148 const
@@ -5254,7 +5275,7 @@ used by: src/util/bake-map-page.ts
 `FightFacts` src/shared/bots/arbiter.ts:144 type
 `fightVerdict` src/shared/bots/arbiter.ts:263 fn
 `FILES` packages/bot-client/src/mailbox.ts:18 const
-`fileUnderWeb` src/server/main.ts:41 fn
+`fileUnderWeb` src/server/main.ts:46 fn
 `fillAlpha` src/client/scene-map.ts:774 fn
 `findClip` src/shared/movements.ts:40 fn
 `findCoverPoints` src/shared/bots/cover.ts:98 fn
@@ -5269,7 +5290,7 @@ used by: src/util/bake-map-page.ts
 `finitePoint` src/client/laser.ts:90 fn
 `finitePoint` src/server/fire.ts:281 fn
 `finitePoint` src/server/grenade.ts:204 fn
-`finiteTeleport` src/server/arena-host.ts:961 fn
+`finiteTeleport` src/server/arena-host.ts:971 fn
 `finiteVec` src/client/shot-view.ts:11 fn
 `finiteVec` src/shared/info-probe.ts:523 fn
 `FIRE_DEBUG_PREFIX` src/shared/fire-debug.ts:11 const
@@ -5478,9 +5499,9 @@ used by: src/util/bake-map-page.ts
 `HostBotBrainOptions` src/server/bot-brain.ts:81 type
 `HostBotSense` src/server/bot-sense.ts:34 type
 `HostBotSenseOptions` src/server/bot-sense.ts:50 type
-`HostClaims` src/server/arena-host.ts:50 type
+`HostClaims` src/server/arena-host.ts:51 type
 `hostConn` src/client/solo.ts:32 fn
-`HostConn` src/server/arena-host.ts:63 type
+`HostConn` src/server/arena-host.ts:64 type
 `hostFrameKind` src/server/host-path.ts:26 fn
 `hostiles` packages/bot-client/src/brain-json.ts:985 fn
 `HostSnapFrame` src/server/host-path.ts:17 type
@@ -5543,7 +5564,7 @@ used by: src/util/bake-map-page.ts
 `isElevatorShaft` src/shared/scene-graph.ts:200 fn
 `isExpr` packages/bot-client/src/brain-json.ts:452 fn
 `isMain` packages/bot-client/src/cli.ts:369 const
-`isMain` src/server/main.ts:408 const
+`isMain` src/server/main.ts:663 const
 `isMoveKey` src/shared/look.ts:256 fn
 `isObj` packages/bot-client/src/brain-json.ts:445 fn
 `isObject` packages/bot-client/src/brain-json.ts:661 fn
@@ -5551,14 +5572,14 @@ used by: src/util/bake-map-page.ts
 `isObject` src/server/game-manifest.ts:127 fn
 `isObject` src/server/placements-file.ts:199 fn
 `isObject` src/shared/scene-graph.ts:733 fn
-`isPng` src/server/main.ts:62 fn
-`isPngContentType` src/server/main.ts:56 fn
+`isPng` src/server/main.ts:67 fn
+`isPngContentType` src/server/main.ts:61 fn
 `isPoint` src/shared/nav/follow.ts:472 fn
 `isProfiles` src/server/game-files-node.ts:76 fn
 `isPublicAssetPath` src/server/game-manifest.ts:829 fn
 `isQaMode` src/client/qa.ts:65 fn
-`isQaSnapshotDataFrame` src/server/arena-host.ts:878 fn
-`isQaSnapshotFrame` src/server/arena-host.ts:874 fn
+`isQaSnapshotDataFrame` src/server/arena-host.ts:888 fn
+`isQaSnapshotFrame` src/server/arena-host.ts:884 fn
 `isRole` src/client/auth-key.ts:126 fn
 `isRole` src/server/auth/tokens.ts:81 fn
 `isRoomModel` src/client/arena-scene.ts:118 fn
@@ -5570,9 +5591,9 @@ used by: src/util/bake-map-page.ts
 `Issued` src/server/auth/token-cli.ts:199 type
 `issuedFile` src/server/auth/token-cli.ts:53 fn
 `ISSUER` src/server/auth/tokens.ts:56 const
-`isTeleportFrame` src/server/arena-host.ts:957 fn
+`isTeleportFrame` src/server/arena-host.ts:967 fn
 `isWedge` packages/bot-client/src/nav/service.ts:55 fn
-`isWelcomeText` src/server/arena-host.ts:989 fn
+`isWelcomeText` src/server/arena-host.ts:999 fn
 `isWhitelisted` packages/bot-client/src/brain-genome.ts:90 fn
 `joinBase` src/server/game-files-fetch.ts:129 fn
 `joseCode` src/server/auth/tokens.ts:267 fn
@@ -5622,6 +5643,7 @@ used by: src/util/bake-map-page.ts
 `lastWanderDump` src/server/game.ts:321 const
 `launchChrome` src/util/bake-map.ts:291 fn
 `launchGrenade` src/shared/grenade.ts:301 fn
+`launchNpcInstances` src/server/main.ts:488 async fn
 `Layout` src/client/explosion.ts:191 type
 `layoutSceneMap` src/client/scene-map.ts:310 fn
 `LEAF_END_SLACK` src/server/game.ts:692 const
@@ -5680,7 +5702,7 @@ used by: src/util/bake-map-page.ts
 `locksFromGraph` src/shared/bots/actions.ts:937 fn
 `locksMatch` src/shared/scene-graph.ts:397 fn
 `logBuiltProp` src/server/game-manifest.ts:745 fn
-`logField` src/server/main.ts:137 fn
+`logField` src/server/main.ts:142 fn
 `logWedge` packages/bot-client/src/nav/move.ts:113 fn
 `LONG_AXIS_TO_FORWARD` src/client/viewmodel.ts:12 const
 `LOOK_PITCH_RATE` src/shared/look.ts:186 const
@@ -5755,7 +5777,7 @@ used by: src/util/bake-map-page.ts
 `MAX_TEXT` src/client/diag.ts:14 const
 `MAX_TEXT` src/server/messages.ts:17 const
 `maybeDumpWanderStall` src/server/game.ts:323 fn
-`mayBeWelcome` src/server/arena-host.ts:985 fn
+`mayBeWelcome` src/server/arena-host.ts:995 fn
 `MEASURE_EPS` src/shared/elevators.ts:30 const
 `MEMBER_KEYS` packages/bot-client/src/team-json.ts:57 const
 `member` packages/bot-client/src/team-json.ts:150 fn
@@ -5860,6 +5882,14 @@ used by: src/util/bake-map-page.ts
 `noteArenaInterest` src/server/game.ts:115 fn
 `noteGroundSpeed` src/shared/anim-speed.ts:73 fn
 `noteVelocitySpeed` src/shared/anim-speed.ts:133 fn
+`NPC_RESTART_MS` src/server/main.ts:418 const
+`NPC_STOP_GRACE_MS` src/server/main.ts:419 const
+`NpcLauncher` src/server/main.ts:413 type
+`npcLauncherRequested` src/server/main.ts:322 fn
+`NpcLaunchSpec` src/server/main.ts:306 type
+`npcLaunchSpecs` src/server/main.ts:346 async fn
+`npcPatrolPlaces` src/server/arena-host.ts:143 fn
+`NpcTeamFile` src/server/main.ts:316 type
 `num` packages/bot-client/src/brain-json.ts:255 fn
 `num` src/server/game-manifest.ts:804 fn
 `num` src/shared/nav/regions.ts:350 fn
@@ -5881,7 +5911,7 @@ used by: src/util/bake-map-page.ts
 `only` packages/bot-client/src/team-json.ts:65 fn
 `onTheWay` src/shared/nav/funnel.ts:197 fn
 `OPEN` src/client/solo.ts:8 const
-`openAuthGate` src/server/main.ts:151 async fn
+`openAuthGate` src/server/main.ts:156 async fn
 `openMailbox` packages/bot-client/src/mailbox.ts:95 fn
 `openNodeSocket` packages/bot-client/src/node-socket.ts:7 fn
 `OpenSocket` src/client/net.ts:63 type
@@ -5975,20 +6005,20 @@ used by: src/util/bake-map-page.ts
 `parsePlayers` src/shared/bot-protocol.ts:270 fn
 `parsePortal` src/shared/nav/regions.ts:310 fn
 `parseQaCapture` src/shared/bot-protocol.ts:317 fn
-`parseQaSnapshotAsk` src/server/arena-host.ts:882 fn
+`parseQaSnapshotAsk` src/server/arena-host.ts:892 fn
 `parseRegion` src/shared/nav/regions.ts:287 fn
 `parseRegionsFrame` src/shared/bot-protocol.ts:422 fn
 `parseSceneGraph` src/shared/scene-graph.ts:275 fn
 `parseSceneGraphFrame` src/shared/bot-protocol.ts:406 fn
 `parseScopes` src/server/auth/token-cli.ts:149 fn
-`parseSeatRequest` src/server/arena-host.ts:846 fn
-`parseSnapFollow` src/server/arena-host.ts:925 fn
-`parseSnapLook` src/server/arena-host.ts:914 fn
+`parseSeatRequest` src/server/arena-host.ts:856 fn
+`parseSnapFollow` src/server/arena-host.ts:935 fn
+`parseSnapLook` src/server/arena-host.ts:924 fn
 `parseSnapshotFollow` src/shared/bot-protocol.ts:352 fn
 `parseSnapshotLook` src/shared/bot-protocol.ts:341 fn
 `parseSnapshotResult` src/shared/bot-protocol.ts:299 fn
 `parseSnapshotVec` src/shared/bot-protocol.ts:368 fn
-`parseSnapVec` src/server/arena-host.ts:942 fn
+`parseSnapVec` src/server/arena-host.ts:952 fn
 `parseSpawn` src/shared/spawn-frame.ts:22 fn
 `parseStand` src/shared/nav/regions.ts:332 fn
 `parseTeleportResult` src/shared/bot-protocol.ts:379 fn
@@ -6020,7 +6050,7 @@ used by: src/util/bake-map-page.ts
 `PawnPick` src/shared/info-probe.ts:233 type
 `pawnPicks` src/client/info-probe.ts:252 fn
 `PawnPose` packages/bot-client/src/world.ts:22 type
-`peerIp` src/server/main.ts:141 fn
+`peerIp` src/server/main.ts:146 fn
 `Pending` src/client/door-sound.ts:29 type
 `Pending` src/client/pickup-sound.ts:51 type
 `Pending` src/server/messages.ts:13 type
@@ -6121,9 +6151,9 @@ used by: src/util/bake-map-page.ts
 `playPropClip` src/client/arena-scene.ts:674 fn
 `PlaySample` src/client/input.ts:51 type
 `PNG_LIMIT` src/util/bake-map.ts:21 const
-`PNG_MAX_CHARS` src/server/arena-host.ts:858 const
-`PNG_PREFIX` src/server/arena-host.ts:857 const
-`PNG_SIGNATURE` src/server/main.ts:54 const
+`PNG_MAX_CHARS` src/server/arena-host.ts:868 const
+`PNG_PREFIX` src/server/arena-host.ts:867 const
+`PNG_SIGNATURE` src/server/main.ts:59 const
 `png` src/util/bake-map.ts:48 const
 `Point` packages/bot-client/src/nav/follow.ts:156 type
 `Point` src/client/audio.ts:108 type
@@ -6243,7 +6273,7 @@ used by: src/util/bake-map-page.ts
 `pushPoint` src/shared/nav/funnel.ts:43 fn
 `pushPortal` src/shared/scene-graph.ts:352 fn
 `pushSample` src/client/scene-map.ts:582 fn
-`QA_SNAP_MAX` src/server/main.ts:52 const
+`QA_SNAP_MAX` src/server/main.ts:57 const
 `qa` src/client/main.ts:18 const
 `QaApi` src/client/qa.ts:47 type
 `QaCaptureFrame` src/shared/bot-protocol.ts:103 type
@@ -6283,7 +6313,7 @@ used by: src/util/bake-map-page.ts
 `readFile` src/client/node-stub.ts:25 const
 `readJoins` src/shared/scene-graph.ts:593 fn
 `readLandings` src/shared/scene-graph.ts:614 fn
-`readLimited` src/server/main.ts:67 fn
+`readLimited` src/server/main.ts:72 fn
 `readManifestSources` src/server/load-game.ts:74 fn
 `readManifestText` src/server/load-game.ts:52 fn
 `readName` src/client/info-probe.ts:283 fn
@@ -6294,7 +6324,7 @@ used by: src/util/bake-map-page.ts
 `readPolygon` src/shared/scene-graph.ts:645 fn
 `readPortal` src/shared/scene-graph.ts:526 fn
 `readPose` packages/bot-client/src/world.ts:594 fn
-`readQaSnapshotData` src/server/arena-host.ts:950 fn
+`readQaSnapshotData` src/server/arena-host.ts:960 fn
 `readRevoked` src/server/auth/token-cli.ts:231 fn
 `readRings` src/shared/building-profile.ts:276 fn
 `readSceneText` src/server/load-game.ts:148 fn
@@ -6309,7 +6339,7 @@ used by: src/util/bake-map-page.ts
 `reasonText` packages/bot-client/src/connection.ts:510 fn
 `receiveRoomLights` src/client/arena-scene.ts:125 fn
 `rectAreaLightsReady` src/client/arena-scene.ts:549 let
-`refusedWelcome` src/server/arena-host.ts:999 fn
+`refusedWelcome` src/server/arena-host.ts:1009 fn
 `Region` src/shared/nav/regions.ts:24 type
 `regionBefore` src/shared/nav/regions.ts:534 fn
 `RegionCache` src/shared/nav/regions.ts:109 type
@@ -6340,6 +6370,7 @@ used by: src/util/bake-map-page.ts
 `RepeatNav` src/shared/gamepad-map.ts:127 class
 `replanNeeded` src/shared/nav/path.ts:726 fn
 `repoRoot` src/server/auth/token-cli.ts:62 fn
+`repoRoot` src/server/main.ts:331 fn
 `repoRoot` src/util/bake-map.ts:64 fn
 `report` src/bench-cli.ts:5 const
 `reportFrameFault` src/client/diag.ts:228 fn
@@ -6472,8 +6503,8 @@ used by: src/util/bake-map-page.ts
 `search` src/shared/nav/grid.ts:321 fn
 `search` src/shared/nav/regions.ts:467 fn
 `search` src/shared/nav/route.ts:409 fn
-`SeatRequest` src/server/arena-host.ts:839 type
-`SeatRequestRole` src/server/arena-host.ts:836 type
+`SeatRequest` src/server/arena-host.ts:849 type
+`SeatRequestRole` src/server/arena-host.ts:846 type
 `section` packages/bot-client/src/brain-json.ts:234 fn
 `section` packages/bot-client/src/team-json.ts:72 fn
 `sectorFor` packages/bot-client/src/tactics.ts:360 fn
@@ -6501,7 +6532,7 @@ used by: src/util/bake-map-page.ts
 `SelfMarker` src/client/map-marker.ts:20 type
 `selfMoved` src/client/map-marker.ts:177 fn
 `SelfPose` src/client/map-marker.ts:15 type
-`send` src/server/main.ts:112 fn
+`send` src/server/main.ts:117 fn
 `send` src/util/bake-map.ts:268 fn
 `sendCommand` packages/bot-client/src/mailbox.ts:151 fn
 `SENSE_TICK_HZ` src/shared/bots/sense.ts:15 const
@@ -6572,16 +6603,16 @@ used by: src/util/bake-map-page.ts
 `Slot` src/client/placements.ts:8 type
 `Slot` src/server/bot-brain.ts:136 type
 `smooth` src/shared/nav/grid.ts:377 fn
-`SNAP_ID_MAX` src/server/arena-host.ts:859 const
-`SNAP_TIMEOUT_MS` src/server/arena-host.ts:856 const
+`SNAP_ID_MAX` src/server/arena-host.ts:869 const
+`SNAP_TIMEOUT_MS` src/server/arena-host.ts:866 const
 `Snap` src/shared/nav/grid.ts:444 type
 `SNAP` src/shared/nav/grid.ts:55 const
 `SNAP` src/shared/nav/regions.ts:17 const
-`SnapAsk` src/server/arena-host.ts:867 type
-`SnapFollow` src/server/arena-host.ts:865 type
+`SnapAsk` src/server/arena-host.ts:877 type
+`SnapFollow` src/server/arena-host.ts:875 type
 `snapFree` src/shared/nav/grid.ts:446 fn
 `SnapJob` src/server/snapshot-store.ts:10 type
-`SnapLook` src/server/arena-host.ts:863 type
+`SnapLook` src/server/arena-host.ts:873 type
 `snapQuarter` src/shared/building-profile.ts:175 fn
 `SNAPSHOT_REASONS` src/shared/bot-protocol.ts:294 const
 `SnapshotBlockedBy` src/shared/arena-view.ts:341 type
@@ -6592,9 +6623,9 @@ used by: src/util/bake-map-page.ts
 `SnapshotStore` src/server/snapshot-store.ts:22 type
 `SnapshotVec3` src/shared/bot-protocol.ts:62 type
 `snapSurfaceNormal` src/shared/grenade.ts:190 fn
-`SnapVec` src/server/arena-host.ts:861 type
+`SnapVec` src/server/arena-host.ts:871 type
 `SocketEvent` packages/bot-client/src/socket.ts:7 type
-`socketFromConn` src/server/arena-host.ts:776 fn
+`socketFromConn` src/server/arena-host.ts:786 fn
 `SocketLike` packages/bot-client/src/socket.ts:16 type
 `socketUrl` src/client/main.ts:12 fn
 `solo` src/client/solo-main.ts:4 const
@@ -6620,7 +6651,7 @@ used by: src/util/bake-map-page.ts
 `SPEC_BY_PATH` packages/bot-client/src/brain-genome.ts:88 const
 `specForCrossing` src/shared/nav/nav-boxes.ts:113 fn
 `specForPlace` src/shared/nav/nav-boxes.ts:103 fn
-`spectateHello` src/server/arena-host.ts:832 fn
+`spectateHello` src/server/arena-host.ts:842 fn
 `splitMix` src/server/game.ts:130 fn
 `staggeredLos` src/server/bot-brain.ts:950 fn
 `StairsPlace` src/shared/scene-graph.ts:41 type
@@ -6635,8 +6666,9 @@ used by: src/util/bake-map-page.ts
 `standKey` src/shared/nav/stand.ts:43 fn
 `standoffPoint` src/shared/grenade.ts:435 fn
 `StandTarget` src/shared/nav/stand.ts:16 type
-`startArenaServer` src/server/main.ts:295 async fn
+`startArenaServer` src/server/main.ts:542 async fn
 `startBoxes` packages/bot-client/src/nav/move.ts:128 fn
+`startNpcLauncher` src/server/main.ts:427 fn
 `startPropAnimation` src/server/game.ts:152 fn
 `startSolo` src/client/solo.ts:14 async fn
 `startWanderLoop` src/server/game.ts:1056 fn
@@ -6801,7 +6833,7 @@ used by: src/util/bake-map-page.ts
 `TURN_SCALE` packages/bot-client/src/nav/follow.ts:122 const
 `TURN_SCALE` src/shared/nav/follow.ts:39 const
 `turnToward` src/shared/bots/aim.ts:55 fn
-`types` src/server/main.ts:24 const
+`types` src/server/main.ts:29 const
 `TYPES` src/util/bake-map.ts:24 const
 `UNBOUNDED_M` src/shared/info-probe.ts:26 const
 `uncoveredBoxes` src/shared/hitscan.ts:480 fn
@@ -6895,7 +6927,7 @@ used by: src/util/bake-map-page.ts
 `WAYPOINT_XZ` src/shared/nav/follow.ts:30 const
 `WAYPOINT_Y` packages/bot-client/src/nav/follow.ts:115 const
 `WAYPOINT_Y` src/shared/nav/follow.ts:32 const
-`webRoot` src/server/main.ts:22 const
+`webRoot` src/server/main.ts:27 const
 `WebSocket` src/client/node-stub.ts:17 const
 `WebSocketLike` src/client/net.ts:76 type
 `WebSocketServer` src/client/node-stub.ts:21 const
@@ -6913,7 +6945,7 @@ used by: src/util/bake-map-page.ts
 `WIRE_KIND` src/server/host-path.ts:10 const
 `wishPlanar` src/shared/movements.ts:138 fn
 `wishTo` src/shared/nav/follow.ts:170 fn
-`withAuthRequired` src/server/main.ts:169 fn
+`withAuthRequired` src/server/main.ts:174 fn
 `withoutPositionTracks` src/client/pawn-feet.ts:106 fn
 `withoutRootMotionY` src/client/pawn-feet.ts:119 fn
 `WorldAabb` packages/bot-client/src/world.ts:44 type
@@ -6928,7 +6960,7 @@ used by: src/util/bake-map-page.ts
 `wrapRad` packages/bot-client/src/nav/gap.ts:270 fn
 `wrapYaw` src/shared/bots/sense.ts:209 fn
 `writeNewFile` src/server/auth/token-cli.ts:173 fn
-`writeQaSnapshot` src/server/main.ts:95 async fn
+`writeQaSnapshot` src/server/main.ts:100 async fn
 `writeWanderStallDump` src/server/wander-debug.ts:102 fn
 `writeY` src/shared/hitscan.ts:441 fn
 `wsOf` packages/bot-client/src/connection.ts:530 fn
