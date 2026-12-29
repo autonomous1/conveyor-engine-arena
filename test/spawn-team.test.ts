@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadReferenceArena } from "./arena-reference.ts";
-import { createHeldInputs, placePawn, startWanderLoop } from "../src/server/game.ts";
+import { createHeldInputs, placePawn, startHostLoop } from "../src/server/game.ts";
 import { createPawnHealth, RESPAWN_MS } from "../src/shared/health.ts";
 
 const near = (x: number, z: number, pad: { x: number; z: number }): boolean => Math.hypot(x - pad.x, z - pad.z) < 0.05;
@@ -56,7 +56,7 @@ test("a_dead_player_respawns_on_a_pad_of_its_own_team", { timeout: 10_000 }, asy
     setTick: () => {},
     sendSnapshot: () => {},
   };
-  const stop = startWanderLoop(loaded.world, loaded.agents, server as never, createHeldInputs(), () => {}, health, undefined, undefined, false, loaded.playerSpawns, true);
+  const stop = startHostLoop(loaded.world, loaded.agents, server as never, createHeldInputs(), () => {}, health, undefined, undefined, false, loaded.playerSpawns);
   try {
     const start = Date.now();
     let at: { x: number; z: number } | undefined;

@@ -85,7 +85,7 @@ const FLOOR: ReadonlyArray<{ file: string; name: string; tag: string }> = [
   { file: "src/shared/nav/route.ts", name: "createRoadCache", tag: "invariant" },
   { file: "src/shared/nav/route.ts", name: "routePlaceCosts", tag: "post" },
   { file: "src/shared/nav/regions.ts", name: "overlayShutDoors", tag: "post" },
-  { file: "src/shared/nav/grid.ts", name: "navBoxes", tag: "why" },
+  { file: "src/shared/nav/nav-boxes.ts", name: "navBoxes", tag: "why" },
   { file: "src/shared/nav/follow.ts", name: "doorStand", tag: "post" },
 ];
 

@@ -20,9 +20,6 @@ import { createRevocationList, loadVerifier, type RevocationList } from "./auth/
 import { createArenaHost, npcPatrolPlaces, type HostConn } from "./arena-host.js";
 import { nodeGameFiles } from "./game-files-node.js";
 import { loadArena, type LoadedArena } from "./world-loader.js";
-import { installWanderDebug } from "./wander-debug-node.js";
-
-installWanderDebug();
 
 const webRoot = fileURLToPath(new URL("../../dist/web/", import.meta.url));
 

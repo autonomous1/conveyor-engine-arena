@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { SnapshotEnvelope } from "conveyor-engine-replication";
 import type { EngineWsServer } from "conveyor-engine-transport-ws";
-import { blockedByFor, createHeldInputs, startWanderLoop } from "../src/server/game.ts";
+import { blockedByFor, createHeldInputs, startHostLoop } from "../src/server/game.ts";
 import { loadArena } from "../src/server/world-loader.ts";
 import type { SnapshotBlockedBy } from "../src/shared/arena-view.ts";
 import { asSnapshot } from "../src/shared/wire.ts";
@@ -61,7 +61,7 @@ test("live_host_path_names_the_qa_elevator", async () => {
     world.enqueue({ kind: "setTransform", entity: 9, position: { x: -34.71, y: 0, z: 28.01 }, rotation: unit, scale });
     world.commit(2n);
   };
-  const stop = startWanderLoop(
+  const stop = startHostLoop(
     world,
     agents,
     server,
@@ -72,17 +72,14 @@ test("live_host_path_names_the_qa_elevator", async () => {
     holdAtElevator,
     false,
     [],
-    true,
     undefined,
     undefined,
-    undefined,
-    1,
     (id) => blockedByFor(world, view, id),
   );
   try {
     const deadline = Date.now() + 3000;
     while (!env.blockedBy && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.ok(env.blockedBy, "the live startWanderLoop per-client path did not set env.blockedBy");
+    assert.ok(env.blockedBy, "the live startHostLoop per-client path did not set env.blockedBy");
     assert.equal(env.blockedBy.kind, "elevator");
     assert.equal(env.blockedBy.source, "lift:brutalist-building-1-cbake.e1");
     assert.deepEqual(asSnapshot(env as unknown as Record<string, unknown>).blockedBy, env.blockedBy);

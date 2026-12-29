@@ -4,33 +4,27 @@
 //   reads npcPatrolPlaces for the 495 external NPC launcher. Sub-hosts are
 //   built below in dependency order and shared through the returned
 //   ArenaSession.
-// Order: fire is constructed before botBrain (FightBack needs the callbacks);
-//   doors and elevators are constructed before startWanderLoop. Reordering
-//   breaks line-of-sight shooting and door use on the first tick.
+// Order: doors and elevators are constructed before startHostLoop. Reordering
+//   breaks door use on the first tick.
 // Invariants: SnapshotStore's two maps hold the same jobs (mutual
 //   membership). sceneGraphHash and regionsHash are unset until
 //   sceneGraphReady settles, then stable for the session. An NPC seat keeps
-//   its agent's id/place/team/loadout, takes no player pad, and the host NPC
-//   brain is idle while any NPC seat is attached.
+//   its agent's id/place/team/loadout and takes no player pad; the host has no
+//   host-side NPC brain or wander (the 495 external instances drive the NPCs).
 import { decodeFrame, encodeFrame, EngineWsServer } from "conveyor-engine-transport-ws";
 import type { TransportSocket } from "conveyor-engine-transport-ws";
 import { createAudit } from "../shared/audit.js";
-import type { BotSenseReader } from "../shared/bots/sense.js";
 import { createPawnHealth, type SpawnPick } from "../shared/health.js";
 import { helloModel, parseModelFrame } from "../shared/model-choice.js";
-import { hasLineOfSight, hasLineOfSightDag } from "../shared/hitscan.js";
 import { createPawnKit, createPickupHost } from "../shared/pickups.js";
 import { decodeMoveButtons } from "../shared/movements.js";
 import { canonicalJson, sceneGraphPayload, sha256Hex } from "../shared/scene-graph.js";
 import { spawnFrame } from "../shared/spawn-frame.js";
-import { createBotLabelHost, type BotLabelHost } from "./bot-label.js";
-import { createHostBotBrain } from "./bot-brain.js";
-import { createHostBotSense } from "./bot-sense.js";
 import { createArenaDoors, createDoorBlockers } from "./doors.js";
 import { createArenaElevators } from "./elevators.js";
 import { createArenaFire } from "./fire.js";
 import { createMatchTelemetry, type MatchTelemetry } from "./telemetry.js";
-import { applyPawnModel, blockedByFor, claimClearSpawn, createHeldInputs, ownedForClient, placePawn, startPropAnimation, startWanderLoop, teleportBlockReason } from "./game.js";
+import { applyPawnModel, blockedByFor, claimClearSpawn, createHeldInputs, ownedForClient, placePawn, startHostLoop, startPropAnimation, teleportBlockReason } from "./game.js";
 import type { BlockedBy } from "../shared/arena-view.js";
 import { playerRoster, playerTeams } from "./players.js";
 import { createArenaClaims } from "./claims.js";
@@ -125,8 +119,6 @@ export type ArenaSession = {
   /** Hex SHA-256 of {@link regionsJson}. Set when {@link sceneGraphReady} resolves. */
   regionsHash?: string;
   sceneGraphReady: Promise<void>;
-  /** Read-only sensed state of the wander bots. */
-  botSense: BotSenseReader;
   /** Per-match host telemetry (fire/wound/death/health); the GA harness reads it. */
   telemetry: MatchTelemetry;
   /** The wander rng seed this host runs on. */
@@ -153,11 +145,8 @@ export function npcPatrolPlaces(loaded: LoadedArena): string[] {
  *            (test: hello_seat_claims_an_npc_at_its_own_place).
  */
 export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}): ArenaSession {
-  const holdNpcs = opts.holdNpcs ?? false;
-  const botDebug = opts.botDebug === true;
   const seed = opts.seed ?? 20_260_917;
   const preloadAmmo = opts.preloadAmmo;
-  if (botDebug) console.log("[bot] labels on");
   const grantSceneGraph = opts.grantSceneGraph === true;
   const sceneGraphJson = loaded.sceneGraph ? canonicalJson(sceneGraphPayload(loaded.sceneGraph)) : undefined;
   const regionsJson = loaded.regions ? canonicalJson(loaded.regions) : undefined;
@@ -181,8 +170,6 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
   const reservedPads = new Map<number, SpawnPick>();
   /** The hello seat role/name, keyed by the client that requested it. */
   const seatInfo = new Map<number, { role?: string; name?: string }>();
-  /** Pawns seated as host NPCs. The host NPC brain is idle while this is non-empty. */
-  const npcSeats = new Set<number>();
   const health = createPawnHealth();
   const kit = createPawnKit();
   const seatRender = new Map<number, unknown>();
@@ -332,7 +319,6 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
           pickupHost.forget(owned);
         }
       }
-      if (npcSeat) npcSeats.add(owned);
       let pad: SpawnPick | undefined;
       if (!npcSeat) {
         const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
@@ -450,41 +436,9 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       return [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
     },
   });
-  const botSense = createHostBotSense({
-    world: loaded.world,
-    agents: loaded.agents,
-    health,
-    sceneGraph: loaded.sceneGraph,
-    doors: () => doorHost.snapshot(),
-    pickups: loaded.view.pickups ?? [],
-    remainingPickups: () => pickupHost.remainingIds(),
-    log: (line) => console.error(line),
-    coverDag: loaded.spatialDag,
-    coverDynamic: () => {
-      const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-      return [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
-    },
-    ownedEntities() {
-      const owned: number[] = [];
-      for (const clientId of engine.connected) {
-        const record = engine.gateway.get(clientId);
-        if (record?.connected && record.ownedEntity !== undefined) owned.push(record.ownedEntity);
-      }
-      return owned;
-    },
-  });
-  const wanderNav = {
-    sceneGraph: loaded.sceneGraph,
-    regions: loaded.regions,
-    aabbs: loaded.view.aabbs,
-    doors: loaded.view.doors,
-    pawnRadius: loaded.view.pawnRadius,
-    pawnHeight: loaded.view.pawnHeight,
-    liveDoors: () => doorHost.snapshot(),
-  };
   // The GA's measurement sink: fire/wound/death/health without a protocol frame.
   const telemetry = createMatchTelemetry();
-  // Fire is built first so the brain can shoot. Without the two callbacks FightBack stays off.
+  // Fire is built before the inbound frames and the tick.
   const fire = createArenaFire({
     world: loaded.world,
     server: engine,
@@ -495,54 +449,8 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       engine.session(clientId)?.socket.send(encodeFrame(frame));
     },
   });
-  // Held bots stand on their pads on purpose, so they would read as trapped.
-  const botBrain = !holdNpcs && wanderNav.sceneGraph && wanderNav.regions
-    ? createHostBotBrain({
-      world: loaded.world,
-      agents: loaded.agents,
-      health,
-      sense: botSense,
-      nav: { ...wanderNav, sceneGraph: wanderNav.sceneGraph, regions: wanderNav.regions },
-      coverDag: loaded.spatialDag,
-      coverDynamic: () => {
-        const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-        return [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()];
-      },
-      pickups: loaded.view.pickups ?? [],
-      log: (line) => console.error(line),
-      useDoor: (pawnId, door) => doorHost.useDoorAs(pawnId, { door }),
-      lineOfSight: (from, to) => {
-        if (!loaded.spatialDag) return hasLineOfSight(from, to, loaded.world.listObstacles());
-        const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
-        return hasLineOfSightDag(loaded.spatialDag, from, to, [...shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open }))), ...liftBoxes()]);
-      },
-      fireAsBot: (id, yaw, pitch) => fire.fireAsBot(id, yaw, pitch),
-      forgetBot: (id) => fire.forgetBot(id),
-    })
-    : undefined;
-  const botIds: number[] = [];
-  if (botDebug && botBrain) {
-    for (const agent of loaded.agents) if (agent.role !== "player") botIds.push(agent.id);
-  }
-  const botLabels: BotLabelHost = botDebug && botBrain
-    ? createBotLabelHost({
-      enabled: true,
-      server: engine,
-      ids: botIds,
-      brain: botBrain,
-      health,
-      sense: botSense,
-    })
-    : createBotLabelHost({
-      enabled: false,
-      server: engine,
-      ids: [],
-      brain: { goalOf: () => undefined },
-      health,
-      sense: botSense,
-    });
   let lastRoster = "";
-  const stopLoop = startWanderLoop(loaded.world, loaded.agents, engine, held, (line) => console.error(line), health, audit, () => {
+  const stopLoop = startHostLoop(loaded.world, loaded.agents, engine, held, (line) => console.error(line), health, audit, () => {
     const rosterIds = roster();
     const rosterTeams = playerTeams(rosterIds, loaded.agents);
     const rosterSig = `${rosterIds.join(",")}|${rosterTeams.map((row) => `${row.id}:${row.team}`).join(",")}`;
@@ -578,10 +486,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       }
     }
     grenades.tick();
-    botSense.update(bodies);
-    if (npcSeats.size === 0) botBrain?.update();
-    botLabels.update();
-  }, loaded.view.noclip === true, loaded.playerSpawns, holdNpcs, elevatorHost, wanderNav, telemetry, seed, (id) => blockedByFor(loaded.world, loaded.view, id));
+  }, loaded.view.noclip === true, loaded.playerSpawns, elevatorHost, telemetry, (id) => blockedByFor(loaded.world, loaded.view, id));
   const propClips = startPropAnimation(loaded.view.props);
   const arenaJson = JSON.stringify({ ...loaded.view, propClips });
 
@@ -615,7 +520,6 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       return regionsHash;
     },
     sceneGraphReady,
-    botSense: { get: (id) => botSense.get(id), ids: () => botSense.ids() },
     telemetry,
     seed,
     attach(conn) {
@@ -755,7 +659,6 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
               // The NPC is a host agent, not a player seat: its place, health,
               // loadout and claims survive the bot disconnect (the TTL expires
               // the claims) so the next instance rejoins the same actor.
-              npcSeats.delete(pawnId);
             } else {
               despawnSeat(loaded.world, pawnId);
               claimHost.drop(pawnId);

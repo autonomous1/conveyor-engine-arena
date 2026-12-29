@@ -5,8 +5,6 @@ import { evaluateCover, findCoverPoints, nearestCover, shutDoorBoxes } from "../
 import { hasLineOfSightDag } from "../src/shared/hitscan.ts";
 import { doorLeafBox } from "../src/shared/doors.ts";
 import { shutDoorBoxes as srcShutDoorBoxes } from "../packages/bot-client/src/brain/steps.ts";
-import { createHostBotSense } from "../src/server/bot-sense.ts";
-import { createPawnHealth } from "../src/shared/health.ts";
 import { createMind, judge } from "../src/shared/bots/arbiter.ts";
 
 const loaded = loadArena();
@@ -134,26 +132,6 @@ test("srcShutDoorBoxes_matches_the_shared_doorLeafBox", () => {
   assert.deepEqual(closed, doors.map((door) => doorLeafBox(door)));
   const mixed = srcShutDoorBoxes(sessionFor(doors.map((_, i) => i % 2 === 1)));
   assert.deepEqual(mixed, doors.filter((_, i) => i % 2 === 0).map((door) => doorLeafBox(door)));
-});
-
-test("host_sense_exposes_a_cover_candidate", () => {
-  const sense = createHostBotSense({
-    world: loaded.world,
-    agents: loaded.agents,
-    health: createPawnHealth(),
-    sceneGraph: graph,
-    doors: () => loaded.view.doors,
-    pickups: loaded.view.pickups ?? [],
-    remainingPickups: () => [],
-    ownedEntities: () => [],
-    coverDag: dag,
-  });
-  const bot = loaded.agents[0]!;
-  const point = sense.coverOf(bot.id, target);
-  assert.ok(point);
-  assert.ok(["ring", "polygon", "node"].includes(point.source));
-  assert.ok(Number.isFinite(point.score));
-  assert.equal(point.block, !point.los);
 });
 
 test("arbiter_raises_evade_priority_for_a_blocked_cover", () => {

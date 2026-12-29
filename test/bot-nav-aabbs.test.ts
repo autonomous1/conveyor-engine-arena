@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createBotWorld } from "../packages/bot-client/src/world.ts";
+import type { BotSession } from "../packages/bot-client/src/connection.ts";
+import { planPointDag } from "../packages/bot-client/src/nav/move.ts";
 import { loadArena } from "../src/server/world-loader.ts";
-import { planPath } from "../src/shared/nav/path.ts";
 import { pickupBoxSource } from "../src/shared/pickups.ts";
 
 // The live bake's shelf weapon, taken by seat 7 in the trap report. Its box
@@ -17,23 +18,17 @@ const live = (arena.view.pickups ?? []).map((pickup) => pickup.id);
 const world = createBotWorld(arena.view);
 world.applyWelcome({ pickups: live, doors: [], ammo: 0, keys: [] });
 
-const nav = () => ({
-  aabbs: world.aabbs,
-  doors: arena.view.doors,
-  pawnRadius: world.pawnRadius,
-  pawnHeight: world.pawnHeight,
-});
-
 function hasBox(id: string): boolean {
   return world.aabbs.some((box) => box.source === pickupBoxSource(id) || box.source === id);
 }
 
-test("a taken pickup's box leaves the nav AABBs and the plan finds a start", () => {
+test("a taken pickup's box leaves the nav AABBs and the DAG plan resolves the pickup trigger", () => {
   assert.ok(hasBox(TAKEN), "the welcome's live box is present");
-  // Control: with the weapon still on the shelf, the corner pose is blocked.
-  const before = planPath(arena.sceneGraph!, FROM, TO, gate, { view: nav() });
-  assert.equal(before.ok, false);
-  if (!before.ok) assert.equal(before.reason, "start-blocked");
+  const session = { world } as unknown as BotSession;
+  // 488: the bot-client's navView filters the pickup trigger boxes, so the
+  // corner pose inside the trigger is clear; the AABB model still shrinks.
+  const before = planPointDag(session, arena.sceneGraph!, FROM, TO, gate);
+  assert.ok(before.ok, before.ok ? "" : before.reason);
 
   const untaken = live.find((id) => id !== TAKEN && hasBox(id));
   assert.ok(untaken, "no untaken pickup with a box");
@@ -42,7 +37,7 @@ test("a taken pickup's box leaves the nav AABBs and the plan finds a start", () 
   assert.equal(hasBox(TAKEN), false, "the taken pickup's box is still in the nav model");
   assert.ok(hasBox(untaken), "an untaken pickup's box must stay");
 
-  const after = planPath(arena.sceneGraph!, FROM, TO, gate, { view: nav() });
+  const after = planPointDag(session, arena.sceneGraph!, FROM, TO, gate);
   assert.ok(after.ok, after.ok ? "" : after.reason);
   assert.ok(after.points.length > 0);
 });

@@ -7,7 +7,7 @@ import { AuthoritativeWorld } from "conveyor-engine-world";
 import { createPawnLayer } from "../src/client/presentation.ts";
 import type { CharacterTemplates } from "../src/client/arena-scene.ts";
 import { createArenaFire } from "../dist/server/fire.js";
-import { createHeldInputs, startWanderLoop } from "../dist/server/game.js";
+import { createHeldInputs, startHostLoop } from "../dist/server/game.js";
 import { loadArena } from "../dist/server/world-loader.js";
 import { startArenaServer } from "../dist/server/main.js";
 import {
@@ -343,7 +343,7 @@ test("a grenade-killed bot stands idle and a laser-killed bot falls", async () =
       setTick: () => {},
       sendSnapshot: () => {},
     };
-    const stop = startWanderLoop(world, [agent], server as never, createHeldInputs(), () => {}, health, undefined, undefined, false, [], true);
+    const stop = startHostLoop(world, [agent], server as never, createHeldInputs(), () => {}, health, undefined, undefined, false, []);
     try {
       return await waitFor(1000, () => (clips.length > 0 ? [...clips] : undefined));
     } finally {

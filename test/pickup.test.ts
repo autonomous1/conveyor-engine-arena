@@ -15,8 +15,9 @@ import { pickupCandidates, releasePickupObstacle } from "../dist/server/pickups.
 import { loadArena } from "../dist/server/world-loader.js";
 import { useFrame } from "../src/shared/doors.ts";
 import { createPawnHealth, MAX_HP } from "../src/shared/health.ts";
-import { createNavCache } from "../src/shared/nav/legs.ts";
-import { planPath } from "../src/shared/nav/path.ts";
+import { createBotWorld } from "../packages/bot-client/src/world.ts";
+import type { BotSession } from "../packages/bot-client/src/connection.ts";
+import { planPointDag } from "../packages/bot-client/src/nav/move.ts";
 import { planRoute, type Gate } from "../src/shared/nav/route.ts";
 import { placeAt, type SceneGraph, type ScenePortal } from "../src/shared/scene-graph.ts";
 import {
@@ -620,7 +621,6 @@ function waitFor<T>(ms: number, read: () => T | undefined): Promise<T> {
 type RouteArena = ReturnType<typeof loadArena>;
 
 let routeArena: RouteArena | undefined;
-const routeCache = createNavCache();
 
 /** The arena footprint, loaded once for the two route cases. */
 function footprint(): { arena: RouteArena; graph: SceneGraph } {
@@ -628,17 +628,6 @@ function footprint(): { arena: RouteArena; graph: SceneGraph } {
   const graph = routeArena.sceneGraph;
   if (!graph) throw new Error("no scene graph");
   return { arena: routeArena, graph };
-}
-
-/** The manifest view with the leaves the actor has seen opened. */
-function livePathView(actor: LiveClient) {
-  const { arena } = footprint();
-  return {
-    aabbs: arena.view.aabbs,
-    doors: arena.view.doors.map((door) => ({ ...door, open: actor.doors.get(door.id) ?? door.open })),
-    pawnRadius: arena.view.pawnRadius,
-    pawnHeight: arena.view.pawnHeight,
-  };
 }
 
 /** Open when the live map says so, `locked` for a locked leaf, else shut-unlocked. */
@@ -748,6 +737,26 @@ async function followPath(
   throw new Error(`walk stalled at point ${index}/${points.length} (${JSON.stringify(actor.poses.get(welcome.ownedEntityId))})`);
 }
 
+/** A bot-client DAG point plan over the actor's live doors and taken pickups. */
+function planPoint(
+  actor: LiveClient,
+  welcome: Welcome,
+  graph: SceneGraph,
+  from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number },
+  gate: (portal: ScenePortal) => Gate,
+) {
+  const { arena } = footprint();
+  const world = createBotWorld(arena.view);
+  world.applyWelcome({ pickups: welcome.pickups, doors: arena.view.doors, ammo: welcome.ammo ?? 0, keys: [] });
+  for (const [id, open] of actor.doors) {
+    const door = arena.view.doors.find((row) => row.id === id);
+    if (door) world.applyDoor({ ...door, open });
+  }
+  for (const frame of actor.gone) if (typeof frame.id === "string") world.applyPickupGone(frame.id);
+  return planPointDag({ world } as unknown as BotSession, graph, from, to, gate, { clearance: 0 });
+}
+
 /**
  * Plan and walk to a pickup, opening at most one shut door on the way.
  * @post the pickup's `gone` frame reaches the actor, or an Error names the stall.
@@ -774,13 +783,12 @@ async function routeTo(actor: LiveClient, welcome: Welcome, targetId: string, de
       continue;
     }
     const gate = gateFor(actor);
-    const opts = { view: livePathView(actor), regions: arena.regions, cache: routeCache };
-    const plan = planPath(graph, pose, to, gate, opts);
+    const plan = planPoint(actor, welcome, graph, pose, to, gate);
     if (plan.ok) {
       console.log(`route ${targetId} attempt ${attempt} points=${plan.points.length} from ${JSON.stringify(pose)}`);
       for (const point of plan.points) console.log(`    ${point.map((value) => Number(value).toFixed(2)).join(",")}`);
       await followPath(actor, welcome, plan.points, deadline, gone);
-      // `planPath` snaps the last point to a free cell; the pickup fires only on
+      // `planPointDag` snaps the last point to a free cell; the pickup fires only on
       // capsule overlap, so push the last 1 m at the crate itself.
       const near = actor.poses.get(welcome.ownedEntityId);
       if (!gone() && near) {
@@ -800,12 +808,12 @@ async function routeTo(actor: LiveClient, welcome: Welcome, targetId: string, de
     if (!step) throw new Error(`no shut door on the ${targetPlace} route`);
     const near = step.from === here ? step.enter : step.exit;
     const doorId = step.portal.door ?? step.portal.id;
-    const toDoor = planPath(graph, pose, { x: near[0], y: near[1], z: near[2] }, gate, opts);
+    const toDoor = planPoint(actor, welcome, graph, pose, { x: near[0], y: near[1], z: near[2] }, gate);
     if (!toDoor.ok) throw new Error(`no path to ${doorId}: ${toDoor.reason}`);
     console.log(`route ${targetId}: door ${doorId} near ${near.map((value) => Number(value).toFixed(2)).join(",")} points=${toDoor.points.length}`);
     await followPath(actor, welcome, toDoor.points, deadline, gone);
     await openDoor(actor, welcome, doorId, deadline);
-    // Cross the threshold before re-planning: `planPath` from the near side of a
+    // Cross the threshold before re-planning: the point route from the near side of a
     // west-lobe hall picked a doubled-back leg (273b-route.log, attempt 1).
     const crossed = actor.poses.get(welcome.ownedEntityId);
     if (crossed) {
