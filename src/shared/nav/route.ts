@@ -7,14 +7,16 @@
  * so the search starts on `<shaft>@<i>` instead of failing. Elevator portals
  * stay unusable unless `opts.elevators` is set.
  */
-// ARCHITECTURE: Portal routing: one compiled net per gate signature, plus the
-//   strict place-cost map the planner reads.
+// ARCHITECTURE: Portal routing: one compiled net per gate signature, the strict
+//   place-cost map the planner reads, and the 490 DAG macro/node resolver.
 // Wiring: server/game.ts calls `planRoute`; server/bot-brain.ts builds the road
-//   cache and calls `routePlaceCosts`; shared/bots/actions.ts plans through it.
+//   cache and calls `routePlaceCosts`; shared/bots/actions.ts plans through it;
+//   the shared DAG route (path.ts) calls the DAG macro/node helpers.
 // Order: a net is compiled once per (graph, gates, elevators) signature, before
 //   `routePlaceCosts` is called for an origin.
 // Invariants: The same signature reuses one compile; `net` returns a new
-//   wrapper each call but the same live roads.
+//   wrapper each call but the same live roads; the DAG macro path starts at
+//   `start` and ends at `goal` when one exists.
 import {
   isElevatorShaft,
   placeAt,
@@ -23,6 +25,7 @@ import {
   type ScenePortal,
   type Vec3,
 } from "../scene-graph.js";
+import { nodeAt, type SpatialDAG, type SpatialNode } from "../spatial-dag.js";
 
 /**
  * Gate type.
@@ -657,4 +660,95 @@ function pop(
     index = best;
   }
   return top;
+}
+
+
+/**
+ * 488: resolve a point to the canonical DAG node: the smallest containing node,
+ * followed by the byId canonical entry (the outside parent/leaf duplicate
+ * resolves to the leaf with the adjacency), and a nearest-adjacent fallback
+ * when the point is just outside every node's bounds.
+ * @see planPath (the shared DAG route)
+ */
+export function resolveDagNode(
+  dag: SpatialDAG,
+  point: { x: number; y: number; z: number },
+  prefer?: string,
+): SpatialNode | undefined {
+  if (prefer !== undefined) {
+    const node = dag.byId.get(prefer);
+    if (node) return node;
+  }
+  const at = nodeAt(dag, point);
+  if (at) {
+    const canonical = dag.byId.get(at.id);
+    if (canonical) return canonical;
+    return at;
+  }
+  const distance = (node: SpatialNode): number => {
+    const b = node.bounds;
+    const dx = point.x < b.min.x ? b.min.x - point.x : point.x > b.max.x ? point.x - b.max.x : 0;
+    const dy = point.y < b.min.y ? b.min.y - point.y : point.y > b.max.y ? point.y - b.max.y : 0;
+    const dz = point.z < b.min.z ? b.min.z - point.z : point.z > b.max.z ? point.z - b.max.z : 0;
+    return Math.hypot(dx, dy, dz);
+  };
+  const rank = (node: SpatialNode): number => {
+    const b = node.bounds;
+    return Math.hypot(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
+  };
+  let best: { node: SpatialNode; d: number; size: number } | undefined;
+  for (const node of dag.byId.values()) {
+    if (node.adjacency.length === 0) continue;
+    const d = distance(node);
+    const size = rank(node);
+    if (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) <= 1e-9 && size < best.size)) best = { node, d, size };
+  }
+  if (best) return best.node;
+  for (const node of dag.byId.values()) {
+    const d = distance(node);
+    const size = rank(node);
+    if (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) <= 1e-9 && size < best.size)) best = { node, d, size };
+  }
+  return best?.node;
+}
+
+/**
+ * 488: the macro DAG path between two nodes (the place-graph adjacency).
+ * @post The returned sequence starts with `start` and ends with `goal`.
+ */
+export function dagMacroPath(dag: SpatialDAG, start: string, goal: string): string[] | undefined {
+  if (start === goal) return [start];
+  const open = new Set([start]);
+  const cameFrom = new Map<string, string>();
+  const cost = new Map<string, number>([[start, 0]]);
+  while (open.size > 0) {
+    let current: string | undefined;
+    let best = Infinity;
+    for (const id of open) {
+      const c = cost.get(id) ?? Infinity;
+      if (c < best) { best = c; current = id; }
+    }
+    if (current === undefined) break;
+    if (current === goal) {
+      const out = [goal];
+      let at = goal;
+      while (at !== start) {
+        const prev = cameFrom.get(at);
+        if (!prev) return undefined;
+        out.unshift(prev);
+        at = prev;
+      }
+      return out;
+    }
+    open.delete(current);
+    for (const next of dag.byId.get(current)?.adjacency ?? []) {
+      if (!dag.byId.has(next)) continue;
+      const nextCost = (cost.get(current) ?? Infinity) + 1;
+      if (nextCost >= (cost.get(next) ?? Infinity)) continue;
+      cost.set(next, nextCost);
+      cameFrom.set(next, current);
+      open.add(next);
+    }
+  }
+  return undefined;
 }

@@ -1,18 +1,22 @@
 /**
  * Walks each leg of a portal route. Elevator portals are left out: riding the
- * cab is a later task. A place uses a string-pulled region path when it has
- * one, and the occupancy grid otherwise. Both are reused until a door or a
- * cab that touches the area changes.
+ * cab is a later task. With a DAG the 490 additive 488 place route is used
+ * (the DAG point route/the baked regions/the open-door straight); without one
+ * a place uses a string-pulled region path when it has one, and the occupancy
+ * grid otherwise. Both are reused until a door or a cab touches the area.
  */
-// ARCHITECTURE: Walks each portal leg of a route, caching a grid and region
-//   overlay per walk.
+// ARCHITECTURE: Walks each portal leg of a route — the 490 DAG place route when
+//   a DAG is given, the cached grid/region legs otherwise.
 // Wiring: server/game.ts plans legs; server/bot-brain.ts uses the same cache.
+//   The 491 migrates the follower/server and removes the grid legs.
 import type { ArenaView } from "../arena-view.js";
 import { doorLeafBox } from "../doors.js";
 import type { FloorBox } from "../movements.js";
-import type { CabState, SceneGraph, Vec3 } from "../scene-graph.js";
+import type { CabState, SceneGraph, ScenePortal, Vec3 } from "../scene-graph.js";
+import type { SpatialDAG } from "../spatial-dag.js";
 import { pullString, type DoorAxis } from "./funnel.js";
-import type { Route, RouteStep, Vec3Like } from "./route.js";
+import { planDagPoint } from "./path.js";
+import type { Gate, Route, RouteStep, Vec3Like } from "./route.js";
 import {
   createRegionCache,
   findRegionPath,
@@ -24,14 +28,16 @@ import {
 } from "./regions.js";
 import {
   buildGrid,
-  navBoxes,
   findLocalPath,
+  type Grid,
+} from "./grid.js";
+import {
+  navBoxes,
   specForCrossing,
   specForPlace,
-  type Grid,
   type GridArea,
   type PlaceGridSpec,
-} from "./grid.js";
+} from "./nav-boxes.js";
 
 /**
  * Leg Plan type.
@@ -64,9 +70,91 @@ export type PlanLegsOptions = {
   cell?: number;
   /** Baked region file. Absent: every place falls back to the occupancy grid. */
   regions?: BakedRegionsFile;
+  /**
+   * 490: the additive 488 DAG place route. Absent: the grid legs below are
+   * retained for the shared follower/server and the bot probePath until the 491.
+   */
+  dag?: SpatialDAG;
+  /** 490: the plan clearance the DAG route re-checks the baked regions at. */
+  clearance?: number;
+  /** 490: the DAG route's evidence. */
+  trace?: (line: string) => void;
 };
 
 type NavView = Pick<ArenaView, "aabbs" | "doors" | "pawnRadius" | "pawnHeight">;
+
+/**
+ * 490: the shared 488 DAG place route. `planRoute` names the portals; each
+ * within-place leg uses the shared DAG point route, and an open door is the
+ * baked straight enter/exit segment. The grid legs below are unchanged.
+ */
+function planDagLegs(
+  graph: SceneGraph,
+  view: NavView,
+  dag: SpatialDAG,
+  route: Route,
+  from: Vec3Like,
+  shut: ReadonlySet<string>,
+  opts: PlanLegsOptions,
+): LegPlan {
+  if (!route.ok) return { ok: false, step: -1 };
+  const clearance = opts.clearance ?? 0;
+  const points: Vec3[] = [];
+  const append = (point: readonly [number, number, number]): void => {
+    const tail = points[points.length - 1];
+    if (tail && Math.hypot(tail[0] - point[0], tail[2] - point[2]) < 1e-4) return;
+    points.push([point[0], point[1], point[2]]);
+  };
+  const gate = (portal: ScenePortal): Gate => {
+    if (portal.kind !== "door") return "open";
+    const id = portal.door ?? portal.id;
+    if (shut.has(id)) return "closed-unlocked";
+    const live = view.doors.find((door) => door.id === id);
+    if (live && !live.open) return live.locked === true ? "locked" : "closed-unlocked";
+    return "open";
+  };
+  const localOpts = {
+    view,
+    cabs: opts.cabs,
+    regions: opts.regions,
+    clearance,
+    trace: opts.trace,
+  };
+  let prev = { x: from.x, y: from.y, z: from.z };
+  for (let index = 0; index < route.steps.length; index += 1) {
+    const step = route.steps[index]!;
+    if (step.portal.kind === "elevator") continue;
+    const local = planDagPoint(
+      graph,
+      dag,
+      prev,
+      { x: step.enter[0], y: step.enter[1], z: step.enter[2] },
+      gate,
+      localOpts,
+    );
+    if (!local.ok) return { ok: false, step: index };
+    for (const point of local.points) append(point);
+    if (step.portal.kind === "door" && gate(step.portal) !== "open") return { ok: false, step: index };
+    if (step.portal.kind === "door") {
+      append([step.enter[0], step.enter[1], step.enter[2]]);
+      append([step.exit[0], step.exit[1], step.exit[2]]);
+    } else {
+      const cross = planDagPoint(
+        graph,
+        dag,
+        { x: step.enter[0], y: step.enter[1], z: step.enter[2] },
+        { x: step.exit[0], y: step.exit[1], z: step.exit[2] },
+        gate,
+        localOpts,
+      );
+      if (!cross.ok) return { ok: false, step: index };
+      for (const point of cross.points) append(point);
+    }
+    prev = { x: step.exit[0], y: step.exit[1], z: step.exit[2] };
+  }
+  if (points.length === 0) points.push([from.x, from.y, from.z]);
+  return { ok: true, points };
+}
 
 /**
  * Creates Nav Cache.
@@ -99,6 +187,7 @@ export function planLegs(
 ): LegPlan {
   if (!route.ok) return { ok: false, step: -1 };
   const shut = opts.doorsShut ?? shutDoors(view);
+  if (opts.dag) return planDagLegs(graph, view, opts.dag, route, from, shut, opts);
   const cache = opts.cache ?? createNavCache();
   const cell = opts.cell ?? 0.25;
   const regions = opts.regions ? indexRegions(opts.regions) : undefined;
