@@ -181,6 +181,14 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
   let consecutiveSkips = 0;
   while (clock() < deadline) {
     const place = mission.places[index]!;
+    // 493: the old host's Escape is the wander's dead-end fallback
+    // (`planEscapeGoal`/the exit door press). The patrol's legs are the host
+    // NPC places (usually inside); when there is no way out of the current
+    // place, run the bot-client's outside goal before the leg so the NPC
+    // escapes like the old host instead of only skipping/stalling a leg.
+    if (await runBrain(session, reach("outside"), { ...opts, timeoutMs: Math.min(5000, deadline - clock()) }) === 0) {
+      opts.log?.("patrol: escape outside");
+    }
     // One leg = one `reach(place)`; the ladder inside runBrain pre-empts for
     // combat and the leg resumes because its `at` fact is still unmet (201).
     let noPlan: string | null = null;
