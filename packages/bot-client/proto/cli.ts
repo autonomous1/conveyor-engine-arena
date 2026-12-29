@@ -2,6 +2,10 @@
  * `ce-bot` — connect and idle, or run a mission.
  * Node stays here: argv, the token file, and `ws`. The brain does not import it.
  * A kick does not stick. After the seat drops, task 14's reconnect loop joins again.
+ * The `--seat`/`--team` are the 494 host seat/team request: the hello sends the
+ * requested seat and the loaded TeamFile.id (not the display name); the same
+ * `--seat` still selects the team-file member. No `--seat`/`--team` keeps the
+ * WS/player path unchanged.
  */
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -41,8 +45,10 @@ Options:
   --brain-role    A brain role from brains/roles.json (e.g. soldier, commander)
   --risk          The role's risk bundle (default: the role's default)
   --team          A team JSON (packages/bot-client/teams/*.json): the seat's member
-                  supplies the model and the brain; an explicit --model/--brain wins
-  --seat          The first seat the team file is read at (default 1; --count adds 1)
+                  supplies the model and the brain; the team id is the host team
+                  (the 494 hello team); an explicit --model/--brain wins
+  --seat          The first seat the team file is read at (default 1; --count adds 1);
+                  when given, it is also the host seat request (the 494 hello seat)
   --dry-run       Print the resolved team member for the seat and exit
   --help          Show this help
 
@@ -319,6 +325,8 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
         name,
         ...(role ? { role } : {}),
         ...(model ? { model } : {}),
+        ...(args.seat !== undefined ? { seat } : {}),
+        ...(team !== undefined ? { team: team.id } : {}),
         ...(sceneGraph !== undefined ? { sceneGraph } : {}),
         ...(regions !== undefined ? { regions } : {}),
         openSocket: openNodeSocket,

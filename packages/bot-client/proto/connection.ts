@@ -5,6 +5,8 @@
  */
 // ARCHITECTURE: The headless bot connection: hello/welcome, snapshot frames, reconnect, and the public BotSession.
 // Wiring: connectBot from the CLI and live tests; it composes BotWorld, BotInput, and the claim and message senders.
+// Order: fetch /arena.json, open the socket and hello (the 492 seat/team/role/name), then the welcome sets ownedId; the session getters read the live world.
+// Invariants: the seat getter is the owned id once welcomed (else the requested seat); team/role prefer the host's live/welcome facts; the WS/player path is unchanged when seat/team/role are absent.
 import { EngineClient } from "conveyor-engine-client";
 import { parseArenaFrame, parseWelcomeExtras } from "../../../src/shared/bot-protocol.js";
 import type { BlockedBy } from "../../../src/shared/arena-view.js";
@@ -79,8 +81,12 @@ export type ConnectBotOptions = {
   /** Access JWT. Sent as hello `auth`. Empty omits the field (the host closes 4401). */
   token: string;
   name: string;
-  /** Mint role. Compared with welcome `role` when both are set. Not a hello field. */
+  /** Mint role. Compared with welcome `role` when both are set; also sent in the hello as the host seat role (the 493 host reads it). */
   role?: "bot" | "qa" | "player";
+  /** The host agent/seat id to request (the 493 host's NPC seat mapping; the WS/player seat ignores it until then). */
+  seat?: number;
+  /** The team for the host NPC seat; sent in the hello (the 493 host maps it; undefined keeps the host's own team). */
+  team?: string;
   model?: string;
   /** Recorded for the caller. Admission stays the JWT scope. */
   spectate?: boolean;
@@ -106,6 +112,12 @@ export type BotSession = {
   };
   messages: { say(text: string, to?: number): boolean };
   spectate: boolean;
+  /** The host seat/agent this session owns (the owned entity once welcomed; else the requested seat). */
+  readonly seat: number | undefined;
+  /** The team of the owned seat (the host's players frame; else the requested team). */
+  readonly team: string | undefined;
+  /** The seat role (the welcome role; else the requested mint role). */
+  readonly role: string | undefined;
   /**
    * The kernel client's metrics, read-only: `processedInput` is the snapshot's
    * `lastProcessedInput` (the host's admitted seq for this client), `snapshots`
@@ -397,6 +409,16 @@ export async function connectBot(o: ConnectBotOptions): Promise<BotSession> {
     claims,
     messages,
     spectate: o.spectate === true,
+    get seat() {
+      return ownedId ?? o.seat;
+    },
+    get team() {
+      const seat = ownedId ?? o.seat;
+      return (seat !== undefined ? world.teamOf(seat) : undefined) ?? o.team;
+    },
+    get role() {
+      return world.role() ?? o.role;
+    },
     net: {
       processedInput: () => client.metrics.lastAckInput,
       snapshots: () => client.metrics.snapshotReceive,
@@ -441,6 +463,9 @@ function helloFrame(
     auth: o.token.length > 0 ? o.token : undefined,
     ...(typeof model === "string" && model.length > 0 ? { model } : {}),
     ...(o.name.length > 0 ? { name: o.name } : {}),
+    ...(o.seat !== undefined ? { seat: o.seat } : {}),
+    ...(o.team !== undefined && o.team.length > 0 ? { team: o.team } : {}),
+    ...(o.role !== undefined ? { role: o.role } : {}),
   };
 }
 
