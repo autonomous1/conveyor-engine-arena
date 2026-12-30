@@ -32,6 +32,9 @@ import { connectBot, type BotSession } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
 import { loadTeam, memberAt, resolveMemberBrain, type TeamFile } from "../src/team-json.ts";
 import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type CommandResult, type SurfaceModule } from "./surface.ts";
+import { resolveBrainFile } from "../src/brain-json.ts";
+import { loadArena } from "../../../src/server/world-loader.ts";
+import { npcLaunchSpecs } from "../../../src/server/main.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
 import { sampleLosMatrix } from "./los-matrix.ts";
 
@@ -76,8 +79,12 @@ const TEST_ID = args.get("test") ?? "";
  */
 let ATTACH = args.get("attach") ?? "";
 const PORT = Number(args.get("port") ?? 4175);
-/** `--seats n`: shell seats to open on one host (1..3). */
-const SEATS = Number(args.get("seats") ?? 1);
+/** 507: the 8 host NPC seats as command hosts (the 505 wander; the 486 team player default stays). */
+const NPC_MODE = args.has("npc");
+/** 507: the default team for the 8 host wander NPCs (the operator's `team npc`). */
+const NPC_TEAM = args.get("npc-team") ?? "npc";
+/** `--seats n`: shell seats to open on one host (1..16; the npc mode defaults to the 8 host NPCs). */
+const SEATS = Number(args.get("seats") ?? (NPC_MODE ? 8 : 1));
 /** `--team <file>`: the team JSON whose seat members supply each shell seat's model/brain. */
 const TEAM_PATH = args.get("team") ?? "";
 /** `--teams a,b`: a two-team match: the seats' members/models/brains from the files, then the match. */
@@ -87,7 +94,17 @@ const LOS_MATRIX = args.has("los-matrix");
 const MATCH_TEAMS: TeamFile[] = [];
 if (TEAMS_ARG.length > 0) {
   try {
-    for (const path of TEAMS_ARG.split(",")) if (path.length > 0) MATCH_TEAMS.push(loadTeam(path));
+    for (const path of TEAMS_ARG.split(",")) {
+      if (path.length === 0) continue;
+      // 507: `--teams a,b` is the shorthand for the two 486 team files; a path
+      // still wins (the 486 default history).
+      const resolved = existsSync(path)
+        ? path
+        : existsSync(`packages/bot-client/teams/team-${path}.json`)
+          ? `packages/bot-client/teams/team-${path}.json`
+          : path;
+      MATCH_TEAMS.push(loadTeam(resolved));
+    }
   } catch (err) {
     record(`MATCH teams=${TEAMS_ARG} why=${err instanceof Error ? err.message : String(err)}`);
   }
@@ -145,7 +162,7 @@ const NDJSON = `${LOG_DIR}/${BASE}.ndjson`;
 const TRACE = `${LOG_DIR}/${BASE}.trace.ndjson`;
 const SUMMARY = `${LOG_DIR}/${BASE}.summary.md`;
 const USAGE =
-  `usage: command-suite.ts --list | --test <id> | --goto-at x,y,z | --shell [--seats 1..4] [--no-build; never builds] | --suite [--port n] [--no-build] [--surface ${SURFACE_USAGE}]\n` +
+  `usage: command-suite.ts --list | --test <id> | --goto-at x,y,z | --shell [--seats 1..16] [--npc] [--no-build; never builds] | --suite [--port n] [--no-build] [--surface ${SURFACE_USAGE}]\n` +
   "  one test = one process: one host, one bot, one verdict; --goto-at = one ad-hoc coordinate (y parsed and ignored); --shell = held-open sessions with a bot> prompt and `<seat> <verb>` lines (help/seats/status/abort/q); --suite = 3 passes of the 15 positives + both controls; --surface = the command module (proto, the only surface)";
 /** Per-trial host log so one trial never overwrites another's host output. */
 const hostLogPath = (tag: string): string => `${LOG_DIR}/${MODE === "goto" ? "168" : "158"}-host-${tag.replace(/[/#]/g, "-")}-${STAMP}.log`;
@@ -157,6 +174,11 @@ const HTTP = URL.replace(/^ws/, "http");
 const TOKEN = (process.env.CE_TOKEN ?? "").trim() ||
   readFileSync(join(homedir(), ".config/ce-arena/qa-token.pem"), "utf8").trim();
 const VERIFY_KEY = process.env.ARENA_VERIFY_KEY_FILE ?? "";
+/** 507: the bot/NPC token for the 8 host NPC seats (the default team player seats use the QA token). */
+const NPC_TOKEN_FILE = (process.env.ARENA_NPC_TOKEN_FILE ?? "").trim()
+  || (existsSync(join(homedir(), ".config", "ce-arena", "npc-token.pem")) ? join(homedir(), ".config", "ce-arena", "npc-token.pem") : "")
+  || (existsSync(join(process.cwd(), "plan", "dsh-tasks", "logs", "npc-token.pem")) ? join(process.cwd(), "plan", "dsh-tasks", "logs", "npc-token.pem") : "");
+const NPC_TOKEN = NPC_TOKEN_FILE.length > 0 ? readFileSync(NPC_TOKEN_FILE, "utf8").trim() : "";
 
 const t0 = Date.now();
 const secs = (): number => Math.round((Date.now() - t0) / 100) / 10;
@@ -331,7 +353,7 @@ let sharedConnLost: string | null = null;
 function startHost(port: number, tag: string, logPath: string): HostHandle {
   const child = spawn("npm", ["start"], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), ARENA_AUTH: "required", ARENA_VERIFY_KEY_FILE: VERIFY_KEY },
+    env: { ...process.env, PORT: String(port), ARENA_AUTH: "required", ARENA_VERIFY_KEY_FILE: VERIFY_KEY, ...(NPC_MODE ? { ARENA_NO_NPCS: "1" } : {}) },
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -1157,6 +1179,7 @@ const SHELL_HELP = [
   "<seat> reload [crate]",
   "<seat> hunt [minutes]",
   "<seat> patrol <place,place,...> [minutes]",
+  "<seat> wander [minutes]            (npc mode only; the 505 wander mission, default 1440 min)",
   "<seat> retrieve <pickup|@outside-ammo> [@place]",
   "<seat> getkey",
   "<seat> projectile [bands] [throws] [seconds]",
@@ -1278,6 +1301,14 @@ function parseShellLine(line: string, world: BotSession["world"], skipCombat = f
       const places = (tokens[1] ?? "").split(",").filter((place) => place.length > 0);
       return { kind: "dispatch", name: "patrol", args: { places, minutes: tokens[2] ? Number(tokens[2]) : 3 } };
     }
+    case "wander": {
+      if (!NPC_MODE) return { kind: "error", name: "wander", why: "not-npc" };
+      const minutes = tokens[1] === undefined ? undefined : Number(tokens[1]);
+      if (minutes !== undefined && (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 24 * 60)) {
+        return { kind: "error", name: "wander", why: "bad-args" };
+      }
+      return { kind: "dispatch", name: "wander", args: { ...(minutes !== undefined ? { minutes } : {}) } };
+    }
     case "retrieve": {
       let pickup = tokens[1] ?? "";
       if (pickup === "@outside-ammo") {
@@ -1325,6 +1356,9 @@ async function main(): Promise<void> {
   if (!Number.isInteger(SEATS) || SEATS < 1 || SEATS > 16) {
     console.error(USAGE);
     abortSuite(2, `--seats must be an integer 1..16 (got ${args.get("seats") ?? "?"})`);
+  }
+  if (NPC_MODE && NPC_TOKEN.length === 0) {
+    abortSuite(2, "--npc needs the bot token: ARENA_NPC_TOKEN_FILE or ~/.config/ce-arena/npc-token.pem / plan/dsh-tasks/logs/npc-token.pem");
   }
   if (MODE === "list") {
     printMenu();
@@ -1429,8 +1463,21 @@ async function main(): Promise<void> {
     for (const team of MATCH_TEAMS) for (const member of team.members) { MATCH_MEMBERS.push(member); MATCH_MEMBER_TEAMS.push(team); }
     const MATCH_TOTAL = MATCH_MEMBERS.length;
     const MATCH_CAP = MATCH_TEAMS.length > 0 ? Math.max(1, Math.min(Number(args.get("match-seats") ?? 0) || MATCH_TOTAL, MATCH_TOTAL)) : 0;
-    const SEATS_OPEN = MATCH_TEAMS.length > 0 ? MATCH_CAP : SEATS;
-    record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS_OPEN} surface=${SURFACE_NAME} tree=${tree}${TEAM ? ` team=${TEAM.id}` : ""}${MATCH_TEAMS.length > 0 ? ` match=${MATCH_TEAMS.map((t) => t.id).join(",")}` : ""}`);
+    // 507: --npc alone is the 8-NPC control; --teams a,b alone is the 486
+    // 8-soldier control; --npc --teams a,b is the combined 16-seat shell.
+    const NPC_SEATS = NPC_MODE ? SEATS : 0;
+    const SOLDIER_SEATS = NPC_MODE
+      ? (MATCH_TEAMS.length > 0 ? MATCH_CAP : TEAM !== undefined ? TEAM.members.length : 0)
+      : 0;
+    const SEATS_OPEN = NPC_MODE
+      ? NPC_SEATS + SOLDIER_SEATS
+      : (MATCH_TEAMS.length > 0 ? MATCH_CAP : SEATS);
+    record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS_OPEN} surface=${SURFACE_NAME} tree=${tree}${TEAM ? ` team=${TEAM.id}` : ""}${MATCH_TEAMS.length > 0 ? ` match=${MATCH_TEAMS.map((t) => t.id).join(",")}` : ""}${NPC_MODE ? ` npc=${NPC_SEATS} soldier=${SOLDIER_SEATS}` : ""}`);
+    const NPC_SPECS = NPC_MODE
+      ? await npcLaunchSpecs({ loaded: loadArena(), url: HTTP, tokenFile: NPC_TOKEN_FILE, timeoutS: 24 * 60 })
+      : [];
+    const NPC_BRAIN = NPC_MODE ? resolveBrainFile("brains/npc-default.json").brain : undefined;
+    if (NPC_MODE) record(`SHELL npc-specs=${NPC_SPECS.length} expected=${NPC_SEATS} soldier=${SOLDIER_SEATS} token=${NPC_TOKEN_FILE}`);
     if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
     type Seat = {
       index: number;
@@ -1476,6 +1523,7 @@ async function main(): Promise<void> {
     const seatPhaseCounts = new Map<number, Map<string, number>>();
     const seatLastPose = new Map<number, { x: number; z: number; at: number }>();
     let collisionSampler: ReturnType<typeof setInterval> | undefined;
+    let npcObsSampler: ReturnType<typeof setInterval> | undefined;
     const logCollisionCounts = (): void => {
       for (const seat of seats.values()) {
         const counts = seatPhaseCounts.get(seat.index);
@@ -1566,6 +1614,7 @@ async function main(): Promise<void> {
       shellPrint = undefined;
       shellShutdown = undefined;
       if (collisionSampler) clearInterval(collisionSampler);
+      if (npcObsSampler) clearInterval(npcObsSampler);
       record(`SHELL exit reason=${reason} code=${code}`);
       logCollisionCounts();
       for (const seat of seats.values()) {
@@ -1612,20 +1661,37 @@ async function main(): Promise<void> {
     };
     for (let i = 1; i <= SEATS_OPEN; i += 1) {
       try {
-        const member = MATCH_TEAMS.length > 0
-          ? MATCH_MEMBERS[i - 1]
-          : TEAM === undefined ? undefined : memberAt(TEAM, i);
-        if (TEAM !== undefined && member === undefined) {
+        // 507: seats 1..NPC_SEATS are the 8 wander NPCs (team npc, npc brain,
+        // bot token); the following seats are the 4v4 soldiers (486 teams,
+        // team/soldier brains, QA token).
+        const npcSeat = NPC_MODE && i <= NPC_SEATS;
+        const soldierIndex = NPC_MODE ? i - NPC_SEATS : i;
+        const member = npcSeat
+          ? undefined
+          : MATCH_TEAMS.length > 0
+            ? MATCH_MEMBERS[soldierIndex - 1]
+            : TEAM === undefined ? undefined : memberAt(TEAM, soldierIndex);
+        const npcSpec = npcSeat ? NPC_SPECS.find((spec) => spec.seat === i) : undefined;
+        if (npcSeat && npcSpec === undefined) {
+          record(`SHELL seat ${i} skipped why=no-npc-spec`);
+          continue;
+        }
+        if (!npcSeat && TEAM !== undefined && member === undefined) {
           record(`SHELL seat ${i} skipped why=no-team-member`);
           continue;
         }
         const memberBrain = member === undefined ? undefined : resolveMemberBrain(member);
+        const npcBrain = npcSeat && NPC_BRAIN !== undefined
+          ? { doctrine: NPC_BRAIN.doctrine, ...(NPC_BRAIN.policy ? { policy: NPC_BRAIN.policy } : {}) }
+          : undefined;
         const session = await connectBot({
           url: URL,
-          token: TOKEN,
-          name: member?.name ?? `${NAME}-${i}`,
-          role: "qa",
-          ...(member ? { model: member.model } : {}),
+          token: npcSeat ? NPC_TOKEN : TOKEN,
+          name: npcSeat ? `npc:${npcSpec?.name ?? i}` : (member?.name ?? `${NAME}-${i}`),
+          role: npcSeat ? "bot" : "qa",
+          ...(npcSeat
+            ? { seat: i, team: NPC_TEAM, model: "npc-default" }
+            : member ? { model: member.model } : {}),
           openSocket: trackSocket,
           onLog: (line) => {
             record(`[conn] seat=${i} ${line}`);
@@ -1656,11 +1722,11 @@ async function main(): Promise<void> {
         // 306: the team brain follows the ROSTER team, not the file order. With the
         // 3 a-pads + 4 b-pads arena and 4+4 files, seat 4 is roster b while the file
         // gives it team a's member (and brain); swap to the roster team's brain.
-        let hostBrain = memberBrain;
-        if (MATCH_TEAMS.length > 0) {
+        let hostBrain = npcSeat ? npcBrain : memberBrain;
+        if (!npcSeat && MATCH_TEAMS.length > 0) {
           const rosterTeam = (world as { teamOf?: (id: number) => string | undefined }).teamOf?.(me.id);
           const rosterFile = MATCH_TEAMS.find((team) => team.id === rosterTeam);
-          const fileTeam = MATCH_MEMBER_TEAMS[i - 1];
+          const fileTeam = MATCH_MEMBER_TEAMS[soldierIndex - 1];
           if (rosterFile !== undefined && rosterFile !== fileTeam) {
             const alt = rosterFile.members[0];
             if (alt !== undefined) hostBrain = resolveMemberBrain(alt);
@@ -1677,18 +1743,23 @@ async function main(): Promise<void> {
           ...(hostBrain ? { doctrine: hostBrain.doctrine } : {}),
           ...(hostBrain?.policy ? { policy: hostBrain.policy } : {}),
           log: (line) => {
-            recordFile(`  shell[${i}] ${line}`);
+            // 507: the npc mode's 505 goal/plan chatter is the POC evidence and
+            // stays on the shell console; the team player mode keeps it file-only.
+            if (NPC_MODE) record(`  shell[${i}] ${line}`);
+            else recordFile(`  shell[${i}] ${line}`);
             const m = /attack: ([a-z-]+)/.exec(line);
             if (m) seatPhase.set(i, m[1]!);
             const plan = /ATTACK seat=\d+.* plan=(\d+)/.exec(line);
             if (plan) seatPlan.set(i, plan[1]!);
           },
         });
-        seats.set(i, { index: i, session, cmdHost, world, name: member?.name ?? `${NAME}-${i}`, closed: false, wish, timing, sendSeq: 0 });
+        seats.set(i, { index: i, session, cmdHost, world, name: npcSeat ? `npc:${npcSpec?.name ?? i}` : (member?.name ?? `${NAME}-${i}`), closed: false, wish, timing, sendSeq: 0 });
         record(`SHELL seat ${i} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
-        if (member !== undefined) {
+        if (npcSeat) {
+          record(`SHELL member seat=${i} name=npc:${npcSpec?.name ?? ""} model=npc-default brain=brains/npc-default.json team=${NPC_TEAM}`);
+        } else if (member !== undefined) {
           const memberTeam = MATCH_TEAMS.length > 0
-            ? MATCH_MEMBER_TEAMS[i - 1]!.id
+            ? MATCH_MEMBER_TEAMS[soldierIndex - 1]!.id
             : TEAM!.id;
           record(`SHELL member seat=${i} name=${member.name} model=${member.model} brain=${member.brain.path !== undefined ? member.brain.path : `role:${String(member.brain.role)}`} team=${memberTeam}`);
         }
@@ -1709,6 +1780,16 @@ async function main(): Promise<void> {
       record(`SHELL team-seat=${seat.index} self=${seat.world.self()?.id ?? "?"} team=${team}`);
     }
     collisionSampler = setInterval(sampleCollisions, 250);
+    if (NPC_MODE) {
+      npcObsSampler = setInterval(() => {
+        for (const seat of seats.values()) {
+          if (seat.closed) continue;
+          const me = seat.world.self();
+          if (!me) continue;
+          record(`OBS t=${secs()}s seat=${seat.index} at=${me.x.toFixed(2)},${me.z.toFixed(2)} place=${seat.world.placeOf(me)?.id ?? "-"} hp=${seat.world.healthOf?.(me.id)?.hp ?? "?"} task=${seat.cmdHost.busy?.name ?? "-"}`);
+        }
+      }, 5_000);
+    }
     const terminal = process.stdin.isTTY === true;
     rl = createInterface({ input: process.stdin, output: process.stdout, terminal });
     if (terminal) rl.setPrompt("bot> ");
@@ -1863,7 +1944,7 @@ async function main(): Promise<void> {
           return;
         }
         if (verb === "help") {
-          for (const row of SHELL_HELP) record(`SHELL help ${row}`);
+          for (const row of SHELL_HELP.filter((line) => NPC_MODE || !line.includes("wander"))) record(`SHELL help ${row}`);
           record("SHELL help shadowed: reload (legacy: legacy reload)");
           return;
         }
@@ -1980,7 +2061,11 @@ async function main(): Promise<void> {
     // 304: the two-team match. The seats are open with the members' models/brains;
     // the prologue arms every seat, the 302 hunt runs the match, and the winner is
     // the team still standing at the elimination or the timer cap.
-    if (MATCH_TEAMS.length === 2) {
+    // 507: --npc --teams a,b is the combined shell where the operator issues
+    // `team npc wander` and the 486 `team a arm`/`team a hunt`; the 486 auto
+    // match is the --teams control without --npc. The npc shell must not run the
+    // auto match (it was arming/hunting the 8 NPCs and reading no shell input).
+    if (MATCH_TEAMS.length === 2 && !NPC_MODE) {
       void (async () => {
         const ta = MATCH_TEAMS[0]!;
         const tb = MATCH_TEAMS[1]!;
