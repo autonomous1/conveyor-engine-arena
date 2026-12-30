@@ -452,6 +452,24 @@ export function chooseWanderTarget(
     if (!planned.points.every((point) => allowed.has(placeAt(graph, point[0], point[1], point[2]).id))) continue;
     return sample;
   }
+  // 510: the 505 no-target residual (the 509's 29, the seats 6/7) — after the
+  // normal tries, a wider local/current-place fallback, still open-only and
+  // route/DAG validated. The goal set/priorities and the sampler's normal
+  // weight/region path stay.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const local = sampleLocalPoint(session, regions, graph, pose, rng, Math.max(tuning.wanderLocalM, 30));
+    if (!local) continue;
+    if (!canStand(regions, local.placeId, local.x, local.y, local.z)) continue;
+    if (!standFree(session, local.x, local.z, local.y, 0)) continue;
+    if (placeAt(graph, local.x, local.y, local.z).id !== local.placeId) continue;
+    const route = planRoute(graph, pose, { x: local.x, y: local.y, z: local.z }, gate);
+    if (!route.ok) continue;
+    const planned = planPointDag(session, graph, pose, { x: local.x, y: local.y, z: local.z }, gate, { clearance: 0 });
+    if (!planned.ok || planned.placeId !== local.placeId) continue;
+    const allowed = new Set(route.places);
+    if (!planned.points.every((point) => allowed.has(placeAt(graph, point[0], point[1], point[2]).id))) continue;
+    return local;
+  }
   return undefined;
 }
 

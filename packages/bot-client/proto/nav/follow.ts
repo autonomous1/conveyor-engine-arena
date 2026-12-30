@@ -765,8 +765,16 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     return false;
   }
 
-  function noteProgress(pose: Pose, tick: number, others: readonly FollowPawn[]): void {
+  function noteProgress(pose: Pose, tick: number, others: readonly FollowPawn[], blocked: boolean): void {
     if (stuck) return;
+    // 510: a clear/avoidance fit (forward/slide/mirror/back/gap) is not the
+    // follower's stuck; the 485/509 STUCK episodes were the no-progress to the
+    // path point while the follower was still commanding a clear/avoidance
+    // motion. Only a blocked fit (hold:blocked) can set the stuck now.
+    if (!blocked) {
+      samples = [];
+      return;
+    }
     const aperture = atAperture(pose);
     const dynamic = pawnNear(pose, others);
     const window = aperture ? APERTURE_STUCK_TICKS : stuckTicks;
@@ -1079,7 +1087,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     const strafe = (orca.velocity.x * rx + orca.velocity.z * rz) / MOVE_SPEED;
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
     const fitted = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM, others);
-    noteProgress(pose, nowTick, others);
+    noteProgress(pose, nowTick, others, fitted.blocked);
     contactAt485(pose, nowTick, fitted.input.moveX, fitted.input.moveZ);
     if (stuck && !lastStuck485) {
       stuckSince485 = nowTick;
