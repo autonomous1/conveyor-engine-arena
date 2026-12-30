@@ -316,7 +316,7 @@ export function startHostLoop(
         liveBlockedBy(envelope, owned, blockedBy);
         // 440: the live host per-client diagnostic (the QA clientId/owned/envelope).
         const live = envelope.blockedBy;
-        if (live) {
+        if (live && process.env.ARENA_LIVE_BLOCKED === "1") {
           log(`[live] blockedBy client=${clientId} owned=${owned ?? "-"} kind=${live.kind} source=${live.source ?? "-"} component=${live.component} axis=${live.axis} push=${live.push.toFixed(2)}`);
         }
       }

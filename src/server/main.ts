@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { appendFileSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path, { extname, join, relative, resolve } from "node:path";
@@ -434,11 +435,19 @@ function startNpcLauncher(specs: readonly NpcLaunchSpec[], restartMs = NPC_RESTA
     });
     children.set(spec.seat, child);
     const prefix = `[npc:${spec.seat}] `;
+    // The 8 ce-bot instances are verbose (plan/patrol/POR lines). Keep the host
+    // console for the launcher lifecycle and errors; the child chatter goes to
+    // ARENA_NPC_LOG_FILE when set, otherwise the verbose stdout is dropped.
+    const chatter = process.env.ARENA_NPC_LOG_FILE;
     child.stdout?.on("data", (chunk: Buffer | string) => {
-      for (const line of String(chunk).split(/\r?\n/)) if (line.length > 0) console.log(prefix + line);
+      if (!chatter) return;
+      for (const line of String(chunk).split(/\r?\n/)) if (line.length > 0) appendFileSync(chatter, prefix + line + "\n");
     });
     child.stderr?.on("data", (chunk: Buffer | string) => {
-      for (const line of String(chunk).split(/\r?\n/)) if (line.length > 0) console.error(prefix + line);
+      for (const line of String(chunk).split(/\r?\n/)) if (line.length > 0) {
+        if (chatter) appendFileSync(chatter, prefix + line + "\n");
+        console.error(prefix + line);
+      }
     });
     child.on("error", (err) => {
       console.error(`${prefix}spawn failed: ${err.message}`);
