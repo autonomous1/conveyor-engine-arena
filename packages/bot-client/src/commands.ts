@@ -50,8 +50,8 @@ const TASK_TIMEOUT_MS = 180_000;
 /** The packed status is capped for the host's text frame. */
 const MAX_TEXT = 256;
 
-/** The twenty-one handler names. `status` and `abort` are host methods, not handlers. */
-export type CommandName = "arm" | "goto" | "stand" | "path" | "gotoAt" | "walk" | "reload" | "hunt" | "patrol" | "retrieve" | "getkey" | "projectile"
+/** The twenty-two handler names. `status` and `abort` are host methods, not handlers. */
+export type CommandName = "arm" | "goto" | "stand" | "path" | "gotoAt" | "walk" | "reload" | "hunt" | "patrol" | "wander" | "retrieve" | "getkey" | "projectile"
   | "seekHealth" | "takeCover" | "returnFire" | "retreat" | "rearm" | "survive" | "defend" | "assault" | "regroup" | "brain";
 
 /**
@@ -67,6 +67,7 @@ export type CommandArgs = {
   reload: { crate?: string };
   hunt: { minutes: number; weapon: "laser" };
   patrol: { places: string[]; minutes: number };
+  wander: { minutes: number };
   retrieve: { pickup: string; place?: string };
   getkey: {};
   projectile: { bands: number[]; throws: number; seconds: number; trial: string; fallback: string; filter: string; route: string };
@@ -248,6 +249,11 @@ export function parseCommand(raw: { name: string; args?: Record<string, unknown>
       const minutes = a.minutes === undefined ? doctrine.executors.patrol.minutes : Number(a.minutes);
       if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 10) return { error: "bad-args" };
       return { name: "patrol", places, minutes };
+    }
+    case "wander": {
+      const minutes = a.minutes === undefined ? 24 * 60 : Number(a.minutes);
+      if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 24 * 60) return { error: "bad-args" };
+      return { name: "wander", minutes };
     }
     case "retrieve": {
       const pickup = typeof a.pickup === "string" ? a.pickup : "";
@@ -2273,6 +2279,38 @@ const regroupHandler = async (a: Record<string, unknown>, opts?: DispatchOptions
   return { ok: false, code, why: `code:${code}` };
 };
 
+const wanderHandler = async (a: Record<string, unknown>, opts?: DispatchOptions): Promise<CommandResult> => {
+  const startedAt = clock();
+  const minutes = a.minutes === undefined ? 24 * 60 : Number(a.minutes);
+  if (!Number.isFinite(minutes) || minutes < 0.5 || minutes > 24 * 60) return { ok: false, code: 1, why: "bad-args" };
+  const mission = parseMission("wander");
+  if (!mission) return { ok: false, code: 1, why: "bad-args" };
+  record(`wander start minutes=${minutes}`);
+  let code = 1;
+  try {
+    code = await runMission(session, mission, {
+      timeoutMs: minutes * 60_000,
+      policy,
+      claim: opts?.claim,
+      operatorId: opts?.operatorId,
+      onTick: abortTick,
+      log: (line) => record(line),
+      error: (line) => record(`  wander ERROR ${line}`),
+    });
+  } catch (err) {
+    if (err instanceof AbortMission) {
+      record(`wander abort minutes=${minutes} elapsed=${((clock() - startedAt) / 1000).toFixed(1)}s`);
+      return { ok: false, code: 4, why: "aborted" };
+    }
+    throw err;
+  }
+  record(`wander end code=${code} minutes=${minutes} elapsed=${((clock() - startedAt) / 1000).toFixed(1)}s`);
+  if (code === 0) return { ok: true, code: 0 };
+  if (code === 2) return { ok: false, code: 2, why: "no-plan" };
+  if (code === 3) return { ok: false, code: 3, why: "timeout" };
+  return { ok: false, code, why: `code:${code}` };
+};
+
 const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptions) => Promise<CommandResult>> = {
   arm: armHandler,
   goto: gotoHandler,
@@ -2283,6 +2321,7 @@ const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptio
   reload: reloadHandler,
   hunt: huntHandler,
   patrol: patrolHandler,
+  wander: wanderHandler,
   retrieve: retrieveHandler,
   getkey: getkeyHandler,
   projectile: projectileHandler,
@@ -2301,6 +2340,11 @@ const HANDLERS: Record<string, (a: Record<string, unknown>, opts?: DispatchOptio
   async function dispatch(request: CommandRequest, opts: DispatchOptions = {}): Promise<CommandResult> {
     const parsed = parseCommand(request, doctrine);
     if ("error" in parsed) return { ok: false, code: 1, why: parsed.error };
+    // 507: the wander command is the npc role/505 policy only; the team player
+    // soldier policy has no wander goal and is rejected (the 486 patrol stays).
+    if (parsed.name === "wander" && !policy.goals.some((goal) => goal.id === "wander")) {
+      return { ok: false, code: 1, why: "not-npc" };
+    }
     // 294: `brain` may preempt; the handler enforces `force` and aborts if given.
     if (busy && parsed.name !== "brain") return { ok: false, code: 1, why: "busy" };
     const handler = HANDLERS[parsed.name];

@@ -14,7 +14,7 @@ import { DEFAULT_BRAIN_PATH, resolveBrainChoice, type BrainDoctrine, type BrainP
 import { loadTeam, memberAt, resolveMemberBrain, type TeamFile, type TeamMember } from "./team-json.js";
 
 import { BotAuthRejected, BotRejected, connectBot, type BotSession } from "./connection.js";
-import { parseMission } from "./missions.js";
+import { missionForRole, parseMission } from "./missions.js";
 import { openNodeSocket } from "./node-socket.js";
 
 const HELP = `ce-bot connect --url <ws://host> --token-file <path> [--name <name>] [--model <id>] [--scene-graph <file>] [--regions <file>] [--role bot|qa|player] [--team <file>] [--seat <n>]
@@ -69,6 +69,8 @@ type Args = {
   role?: Role;
   goal?: string;
   count?: number;
+  /** 506 probe seam: the wander-sample seed (the 505 probe passed it directly). */
+  seed?: number;
   timeoutS?: number;
   brain?: string;
   brainRole?: string;
@@ -83,6 +85,12 @@ type Io = {
   error: (line: string) => void;
   /** Install SIGINT/SIGTERM only for the process entry, not when a test imports this file. */
   signals?: boolean;
+  /**
+   * 506 probe seam: called once per connected session, before the mission runs,
+   * so the 506 probe can sample the seat's position without changing the CLI's
+   * mission selection. Production leaves it unset.
+   */
+  onSession?: (session: BotSession) => void;
 };
 
 function parseArgs(argv: readonly string[]): Args {
@@ -117,6 +125,11 @@ function parseArgs(argv: readonly string[]): Args {
       const timeoutS = Number(text);
       if (!Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error(`bad timeout ${text}`);
       out.timeoutS = timeoutS;
+    } else if (arg === "--seed") {
+      const text = value();
+      const seed = Number(text);
+      if (!Number.isFinite(seed)) throw new Error(`bad seed ${text}`);
+      out.seed = seed;
     } else if (arg === "--team") out.team = value();
     else if (arg === "--dry-run") out.dryRun = true;
     else if (arg === "--seat") {
@@ -236,11 +249,19 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
     log(HELP);
     return 1;
   }
-  const mission = args.command === "run" ? parseMission(args.goal ?? "") : undefined;
+  const parsedMission = args.command === "run" ? parseMission(args.goal ?? "") : undefined;
+  // 506: the seat's brain role owns the mission. The 495/504 launcher passes
+  // the generic team patrol goal to every NPC; the npc role's mission is the
+  // 505 wander loop, not that order. A team/soldier role keeps the patrol.
+  const missionRole = args.brainRole ?? (args.brain !== undefined && /(^|\/)npc-default\.json$/.test(args.brain) ? "npc" : undefined);
+  const mission = missionForRole(missionRole, parsedMission);
   if (args.command === "run" && !mission) {
     error(`bad goal ${args.goal}`);
     log(HELP);
     return 1;
+  }
+  if (args.command === "run") {
+    log(`MISSION selected=${mission!.kind} role=${missionRole ?? "-"} goal=${args.goal ?? "-"}`);
   }
 
   let token = "";
@@ -333,6 +354,7 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
         onLog: (line) => error(line),
       });
       sessions.push(session);
+      io.onSession?.(session);
     }
   } catch (err) {
     stop();
@@ -358,6 +380,7 @@ export async function runCli(argv: readonly string[], io: Partial<Io> = {}): Pro
       timeoutMs,
       ...(brain?.doctrine !== undefined ? { doctrine: brain.doctrine } : {}),
       ...(brain?.policy !== undefined ? { policy: brain.policy } : {}),
+      ...(args.seed !== undefined ? { seed: args.seed } : {}),
       log,
       error,
     });

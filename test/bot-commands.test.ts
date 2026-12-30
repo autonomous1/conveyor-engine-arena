@@ -3,7 +3,7 @@ import test from "node:test";
 import { createCommandHost, parseCommand } from "../packages/bot-client/src/commands.ts";
 import { DEFAULT_DOCTRINE } from "../packages/bot-client/src/brain-json.ts";
 
-const NAMES = ["arm", "goto", "stand", "path", "gotoAt", "walk", "reload", "hunt", "patrol", "retrieve", "getkey", "projectile", "seekHealth", "takeCover", "returnFire", "retreat", "rearm", "survive", "defend", "assault", "regroup"];
+const NAMES = ["arm", "goto", "stand", "path", "gotoAt", "walk", "reload", "hunt", "patrol", "wander", "retrieve", "getkey", "projectile", "seekHealth", "takeCover", "returnFire", "retreat", "rearm", "survive", "defend", "assault", "regroup"];
 
 type WorldOptions = {
   placeOf?: (pos: { x: number; y: number; z: number }) => { id: string; kind: string };
@@ -105,6 +105,7 @@ test("parse_command_accepts_every_handler", () => {
     { name: "reload", args: { crate: "ammo-1" } },
     { name: "hunt", args: { minutes: 1 } },
     { name: "patrol", args: { places: ["a", "b"], minutes: 0.5 } },
+    { name: "wander", args: {} },
     { name: "retrieve", args: { pickup: "key" } },
     { name: "getkey", args: {} },
     { name: "projectile", args: { bands: [5, 10, 20], throws: 4, seconds: 120 } },
@@ -221,6 +222,7 @@ test("command_names_match_the_registry", () => {
     reload: {},
     hunt: {},
     patrol: { places: ["a", "b"] },
+    wander: {},
     retrieve: { pickup: "key" },
     projectile: {},
     seekHealth: { crate: "health-1" },
