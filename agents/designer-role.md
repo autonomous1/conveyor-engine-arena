@@ -180,6 +180,39 @@ task on `proto/` first; if it also needs a shared-tree change, split it — the
 (D20/D33). `212` billed both halves as one coder task; the operator rejected it,
 and the proto lane rebuilt the same behaviour in `proto/brain.ts` (`214`).
 
+**The bot-client src gate is a hard stop (D33; tightened 2026-12-30).** Before
+writing or editing a task, check its Lane and Files table against the three
+allowed shapes:
+
+1. **Bot-developer task** — edits `packages/bot-client/proto/**`, the tracked
+   probe and (as data) `brains/**`; it does not edit `packages/bot-client/src/**`,
+   `src/server/**`, `src/shared/**` or `test/**`. A bot task's report may end with
+   a designer prompt for the later coder migration; that is a hand-off, not a
+   coder task and not permission to add a coder/src section to the bot task.
+2. **Coder migration** — edits `packages/bot-client/src/**` only as a copy of a
+   published `logs/<task>-proto.diff` at a named base commit. The task must carry
+   the **Rapid prototype solution** line and the per-file/hunk migration map. It
+   may pin the port; it may not design new behaviour, add a guard, choose a route
+   or write a new behaviour test. The coder HALTs if the diff is missing, dirty
+   or not the published one.
+3. **Shared/server coder task** — `src/shared/**` or `src/server/**` behaviour,
+   with no bot-client `src` edit. If the same behaviour also needs the bot-client,
+   split it: bot-developer proto task first, migration later.
+
+A coder task with a `packages/bot-client/src/**` path and no item-2 evidence is
+invalid; do not write it. This includes "small", "obvious" and "one-line" fixes,
+and the case where the coder would have to discover the behaviour. The remedy is
+a bot-developer `proto/` task (or a spike), not a coder task. A base with
+uncommitted `proto/` or bot-client `src` is not a base: ask the operator to
+publish/commit it before drafting.
+
+**On a repeat report, stop and audit.** If the operator reports the coder/src
+drift again, stop drafting feature tasks and audit every proposed coder task (and
+every bot task that names `packages/bot-client/src/**` as an edit) for the
+pattern. Withdraw or rewrite the invalid tasks, record the audit and its
+replacement lanes in a short report, and only then continue. The designer's role
+includes keeping the lane barrier, not only the feature design.
+
 **Scope the migration to what was published.** One proven behaviour per task where
 the published diff allows it; an umbrella port of several hundred lines hides the
 hunk that was never proven. When the fork carries more than one POC, name the others
