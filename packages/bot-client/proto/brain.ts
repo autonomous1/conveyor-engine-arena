@@ -51,7 +51,7 @@ import { combatFactsFor, groundMission, satisfies } from "./brain/policy.js";
 import { choosePlan } from "./brain/planner.js";
 import { createStepBinding, delay, runAttack } from "./brain/steps.js";
 import { DEFAULT_DOCTRINE, nearestCoverPoint, shutDoorBoxes, type BrainDoctrine, type BrainPolicy, type HpClock } from "./brain-json.js";
-import { createMind, type GoalId, type MindSense } from "../../../src/shared/bots/arbiter.js";
+import { createMind, resetMind, type GoalId, type MindSense } from "../../../src/shared/bots/arbiter.js";
 import { BOT_TUNING } from "../../../src/shared/bots/bot-tuning.js";
 import { MAX_HP } from "../../../src/shared/health.js";
 import { EYE_HEIGHT } from "../../../src/shared/look.js";
@@ -323,6 +323,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
   let lastPriority: number | undefined;
   let target: WanderSample | undefined;
   let targetAt = 0;
+  let wasDead = false;
   let nextRetryAt = 0;
   let escapeLogged = false;
   let evadeLogged = false;
@@ -412,7 +413,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       cover = { block: point !== undefined, score: 0 };
     }
     const sensed: MindSense = {
-      alive: hp > 0,
+      alive: hp > 0 && session.world.health?.()?.dead !== true,
       place,
       msNoProgress: now - noProgressSince,
       routeOut: place === undefined ? undefined : { open: routeCache.open, unlocked: routeCache.open },
@@ -439,6 +440,11 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
   };
 
   const LEG_STOP_MARGIN = 1_000;
+  /** True while the host reports this seat dead; the host respawns it at an NPC spawn point. */
+  const deadNow = (): boolean => {
+    const health = session.world.health?.();
+    return health?.dead === true || (health?.hp ?? 1) <= 0;
+  };
   while (clock() < deadline) {
     // Stop a leg early enough that the planner's budget cannot overrun the
     // mission deadline and log a false `no plan` at the window edge.
@@ -447,6 +453,34 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
     if (!s) {
       await delay(100);
       continue;
+    }
+    // 506: the wander mission is a long-lived loop. A dead NPC must not run a
+    // goto; after the host respawns it at an NPC spawn point, clear the old
+    // target/latches and select the next random goto. This is the old host's
+    // resetMind/standDown on death.
+    if (deadNow() || s.hp <= 0) {
+      if (!wasDead) {
+        log(`npc: dead seat=${seat} place=${s.place ?? "-"} t=${secs()}s`);
+        target = undefined;
+      }
+      wasDead = true;
+      await delay(50);
+      continue;
+    }
+    if (wasDead) {
+      wasDead = false;
+      resetMind(mind);
+      target = undefined;
+      nextRetryAt = 0;
+      damageAt = -Infinity;
+      damageSeq = 0;
+      attackerId = undefined;
+      attackerAt = -Infinity;
+      hitPos = undefined;
+      lastPos = undefined;
+      noProgressSince = clock();
+      lastHp = s.hp;
+      log(`npc: revived seat=${seat} place=${s.place ?? "-"} t=${secs()}s`);
     }
     announce(s);
     if (s.verdict.goal !== "escape") escapeLogged = false;
@@ -494,7 +528,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
         claim: false,
         timeoutMs: Math.max(1, legEnd - clock()),
         stop: () => {
-          if (clock() >= legEnd) return true;
+          if (clock() >= legEnd || deadNow()) return true;
           const now = senseNow();
           return now !== undefined && now.verdict.goal !== "wander";
         },
@@ -529,7 +563,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
         claim: false,
         timeoutMs: Math.max(1, legEnd - clock()),
         stop: () => {
-          if (clock() >= legEnd) return true;
+          if (clock() >= legEnd || deadNow()) return true;
           const now = senseNow();
           return now !== undefined && now.verdict.goal !== "escape";
         },
@@ -567,7 +601,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
         claim: false,
         timeoutMs: Math.max(1, legEnd - clock()),
         stop: () => {
-          if (clock() >= legEnd) return true;
+          if (clock() >= legEnd || deadNow()) return true;
           const now = senseNow();
           return now !== undefined && now.verdict.goal !== "evade";
         },

@@ -1,8 +1,13 @@
 /**
  * CLI mission text. Patrol is a loop of `reach` goals; there is no patrol goal in the planner.
  */
-// ARCHITECTURE: Mission text grammar: reach, retrieve, patrol, stand (and the `path:` point alias), and idle.
-// Wiring: runMission enters through parseMission; the CLI parses before connecting.
+// ARCHITECTURE: Mission text grammar (reach, retrieve, patrol, stand/path, attack, idle, wander) and the
+//   role→mission selection.
+// Wiring: runMission enters through parseMission; the CLI parses the launcher order and applies
+//   missionForRole for the seat's brain role.
+// Order: parse the launcher order first; the npc role overrides it with the 505 wander mission.
+// Invariants: a non-npc role keeps the parsed order; the npc role's mission is the 505 wander loop;
+//   the launcher's patrol argv is not the NPC mission.
 import type { Goal } from "../../../src/shared/bots/goap.js";
 import { idle, reach, retrieve, standAt } from "../../../src/shared/bots/goals.js";
 import type { StandTarget } from "../../../src/shared/nav/stand.js";
@@ -78,6 +83,18 @@ export function parseMission(text: string): Mission | undefined {
     return { kind: "patrol", places };
   }
   return undefined;
+}
+
+/**
+ * The seat's mission: the `npc` role owns the 505 wander mission, not the
+ * launcher's generic team `patrol` goal; every other role keeps the parsed
+ * order (the team player bots keep their team patrol).
+ * @post The npc role returns the 505 `wander` mission even when the launcher
+ *       passed `--goal patrol:<team places>`; any other role returns `parsed`
+ *       unchanged.
+ */
+export function missionForRole(role: string | undefined, parsed: Mission | undefined): Mission | undefined {
+  return role === "npc" ? { kind: "wander" } : parsed;
 }
 
 function token(value: string): boolean {
