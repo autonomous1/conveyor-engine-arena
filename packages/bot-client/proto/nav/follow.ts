@@ -39,6 +39,8 @@ export type FollowerBox = {
   maxY: number;
   minZ: number;
   maxZ: number;
+  /** 485: the wall/source id when the caller kept it (collisionBoxes now does). */
+  source?: string;
 };
 
 /** A path point: the R1 `Walk.points` triple or a named point. */
@@ -490,6 +492,118 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     })
     : undefined;
 
+  // 485: the proto wall-contact/stuck classifier (diagnostic only; no input change).
+  // The command-suite's COLLIDE/CONTACT sampler is the probe; this is the bot's own
+  // exact capsule/contact face, the direct-vs-graze wish test, the plan segment/goal,
+  // the contact/still/stuck clocks and the follower scalars carried in the FOLLOWER trace.
+  const tickMs485 = 1000 / INPUT_HZ;
+  type WallInfo485 = {
+    source: string;
+    face: string;
+    nx: number;
+    nz: number;
+    dist: number;
+    pen: number;
+    probePen: number;
+    into: number;
+    direct: boolean;
+    graze: boolean;
+  };
+  let wallInfo485: WallInfo485 | undefined;
+  let wallSince485: number | undefined;
+  let stillSince485 = 0;
+  let lastPose485: { x: number; z: number } | undefined;
+  let stuckSince485: number | undefined;
+  let lastStuck485 = false;
+  function boxSource485(box: FollowerBox): string {
+    if (typeof box.source === "string" && box.source.length > 0) return box.source;
+    if (world) {
+      for (const a of world.aabbs) {
+        if (a.minX === box.minX && a.maxX === box.maxX && a.minZ === box.minZ && a.maxZ === box.maxZ) {
+          const s = (a as { source?: string }).source;
+          if (s !== undefined && s.length > 0) return s;
+        }
+      }
+    }
+    return "box";
+  }
+  function stillAt485(pose: Pose, nowTick: number): void {
+    if (lastPose485 === undefined || Math.hypot(pose.x - lastPose485.x, pose.z - lastPose485.z) > 0.01) {
+      lastPose485 = { x: pose.x, z: pose.z };
+      stillSince485 = nowTick;
+    }
+  }
+  function contactAt485(pose: Pose, nowTick: number, moveX: number, moveZ: number): void {
+    let best: { box: FollowerBox; cx: number; cz: number; dist: number; face: string } | undefined;
+    for (const box of boxes) {
+      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) continue;
+      const cx = Math.max(box.minX, Math.min(pose.x, box.maxX));
+      const cz = Math.max(box.minZ, Math.min(pose.z, box.maxZ));
+      const dist = Math.hypot(pose.x - cx, pose.z - cz);
+      if (dist > probeRadius + 1e-9) continue;
+      if (best === undefined || dist < best.dist) {
+        const face = pose.x <= box.minX ? "-x" : pose.x >= box.maxX ? "+x" : pose.z <= box.minZ ? "-z" : pose.z >= box.maxZ ? "+z" : "inside";
+        best = { box, cx, cz, dist, face };
+      }
+    }
+    if (best === undefined) {
+      if (wallInfo485 !== undefined && log !== undefined) {
+        log(`WALL end source=${wallInfo485.source} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} t=${nowTick}`);
+      }
+      wallInfo485 = undefined;
+      wallSince485 = undefined;
+      return;
+    }
+    const dx = pose.x - best.cx;
+    const dz = pose.z - best.cz;
+    const nx = best.dist > 1e-6 ? dx / best.dist : 0;
+    const nz = best.dist > 1e-6 ? dz / best.dist : 0;
+    const mag = Math.hypot(moveX, moveZ);
+    const into = mag > 1e-4 ? (moveX / mag) * nx + (moveZ / mag) * nz : 0;
+    const source = boxSource485(best.box);
+    const direct = best.dist <= radius + 0.02 && into < -0.15;
+    const graze = !direct && best.dist <= probeRadius + 0.02;
+    const next: WallInfo485 = {
+      source,
+      face: best.face,
+      nx,
+      nz,
+      dist: best.dist,
+      pen: Math.max(0, radius - best.dist),
+      probePen: Math.max(0, probeRadius - best.dist),
+      into,
+      direct,
+      graze,
+    };
+    if (wallInfo485 === undefined || wallInfo485.source !== source || wallInfo485.face !== best.face) {
+      if (log !== undefined) {
+        log(`WALL start source=${source} face=${best.face} normal=${nx.toFixed(2)},${nz.toFixed(2)} dist=${best.dist.toFixed(3)} pen=${next.pen.toFixed(3)} probePen=${next.probePen.toFixed(3)} into=${into.toFixed(2)} direct=${direct ? 1 : 0} graze=${graze ? 1 : 0} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} t=${nowTick}`);
+      }
+      wallSince485 = nowTick;
+    }
+    wallInfo485 = next;
+    if (wallSince485 === undefined) wallSince485 = nowTick;
+  }
+  function wallTrace485(nowTick: number): string {
+    const wall = wallInfo485;
+    const goal = path.length > 0 ? path[path.length - 1] : undefined;
+    const prev = path.length > 0 ? path[Math.max(0, Math.min(index, path.length - 1) - 1)] : undefined;
+    const cur = path.length > 0 ? path[Math.min(index, path.length - 1)] : undefined;
+    const goalText = goal === undefined ? "-" : `${goal.x.toFixed(2)},${goal.z.toFixed(2)}`;
+    const segText = prev === undefined || cur === undefined
+      ? "-"
+      : `${prev.x.toFixed(2)},${prev.z.toFixed(2)}>${cur.x.toFixed(2)},${cur.z.toFixed(2)}`;
+    return (
+      `wall=${wall?.source ?? "-"} face=${wall?.face ?? "-"} wallN=${wall ? `${wall.nx.toFixed(2)},${wall.nz.toFixed(2)}` : "-"} ` +
+      `pen=${(wall?.pen ?? 0).toFixed(3)} probePen=${(wall?.probePen ?? 0).toFixed(3)} into=${(wall?.into ?? 0).toFixed(2)} ` +
+      `direct=${wall?.direct ? 1 : 0} graze=${wall?.graze ? 1 : 0} ` +
+      `contactMs=${wallSince485 !== undefined ? ((nowTick - wallSince485) * tickMs485).toFixed(0) : "0"} ` +
+      `stillMs=${((nowTick - stillSince485) * tickMs485).toFixed(0)} ` +
+      `stuckMs=${stuckSince485 !== undefined ? ((nowTick - stuckSince485) * tickMs485).toFixed(0) : "0"} ` +
+      `creep=${creepFloor.toFixed(2)} goal=${goalText} seg=${segText}`
+    );
+  }
+
   /** The 391 exact capsule probe over the live collision boxes. */
   function exactBlocked(x: number, y: number, z: number): boolean {
     for (const box of boxes) {
@@ -865,7 +979,8 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     const traceBase = (pp: string, extra: string): string =>
       `self=${selfId ?? "-"} tick=${nowTick} path=${path.length === 0 ? "0/0" : `${index + 1}/${path.length}`} ` +
       `at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} pp=${pp} selfV=${selfV.x.toFixed(2)},${selfV.z.toFixed(2)} ` +
-      `selfMps=${selfMps.toFixed(2)} peers=${peers} ${extra}`;
+      `selfMps=${selfMps.toFixed(2)} peers=${peers} ${extra} ${wallTrace485(nowTick)}`;
+    stillAt485(pose, nowTick);
     const atRest = settled(pose, nowTick);
     if (path.length === 0) {
       settleTicks = atRest ? settleTicks + 1 : 0;
@@ -928,6 +1043,20 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     const probeM = Math.max(PROBE, Math.min(LOOKAHEAD, xz(pose, path[index]!)));
     const fitted = fitWish(pose, yaw, forward, strafe, rightBlocked, probeM, others);
     noteProgress(pose, nowTick, others);
+    contactAt485(pose, nowTick, fitted.input.moveX, fitted.input.moveZ);
+    if (stuck && !lastStuck485) {
+      stuckSince485 = nowTick;
+      if (log !== undefined) {
+        log(`STUCK start reason=${stuckReason ?? "-"} wall=${wallInfo485?.source ?? "-"} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} t=${nowTick} rem=${remaining(pose).toFixed(2)} scale=${scale.toFixed(2)} fit=${fitLog}`);
+      }
+    }
+    if (!stuck && lastStuck485) {
+      if (log !== undefined) {
+        log(`STUCK end wall=${wallInfo485?.source ?? "-"} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)} t=${nowTick} durationMs=${stuckSince485 !== undefined ? ((nowTick - stuckSince485) * tickMs485).toFixed(0) : "0"} rem=${remaining(pose).toFixed(2)} scale=${scale.toFixed(2)}`);
+      }
+      stuckSince485 = undefined;
+    }
+    lastStuck485 = stuck;
     const pathPoint = path[index]!;
     publishFollowerTrace(
       selfId,

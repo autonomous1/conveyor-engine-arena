@@ -69,6 +69,11 @@ function makeFollow(
   nav: BrainDoctrine["nav"],
   clearance: number,
 ): BotFollower {
+  // 485: the cross-portal follower's log carries the NavTarget/goal (the walk's
+  // final point); the 505 standAt legs use the follower's own FOLLOWER trace.
+  const goal = walked.points[walked.points.length - 1];
+  const target = goal === undefined ? "-" : `${goal[0].toFixed(2)},${goal[2].toFixed(2)}`;
+  const followLog = (line: string): void => log(`NAV485 target=${target} ${line}`);
   return createBotFollower(walked.points, {
     radius: session.world.pawnRadius,
     height: session.world.pawnHeight,
@@ -78,7 +83,7 @@ function makeFollow(
     passages: walked.passages,
     selfId: session.world.self()?.id,
     velocityBook: book,
-    log,
+    log: followLog,
     neighborDistM: nav.neighborDistM,
     timeHorizonS: nav.timeHorizonS,
     portalZoneM: nav.portalZoneM,

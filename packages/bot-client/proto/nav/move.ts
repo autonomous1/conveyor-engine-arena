@@ -958,6 +958,8 @@ export function collisionBoxes(session: BotSession): FollowerBox[] {
       maxY: box.maxY ?? 0,
       minZ: box.minZ,
       maxZ: box.maxZ,
+      // 485: carry the wall/source id to the follower's contact telemetry.
+      source,
     });
   }
   return out;
