@@ -527,6 +527,24 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     }
     return "box";
   }
+  /** 509: the nearest wall at the current pose; the away normal (from the wall to the self). */
+  function wallNear485(pose: Pose, probe: number): { source: string; nx: number; nz: number; dist: number; face: string } | undefined {
+    let best: { source: string; nx: number; nz: number; dist: number; face: string } | undefined;
+    for (const box of boxes) {
+      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) continue;
+      const cx = Math.max(box.minX, Math.min(pose.x, box.maxX));
+      const cz = Math.max(box.minZ, Math.min(pose.z, box.maxZ));
+      const dx = pose.x - cx;
+      const dz = pose.z - cz;
+      const dist = Math.hypot(dx, dz);
+      if (dist > probe + 1e-9) continue;
+      if (best === undefined || dist < best.dist) {
+        const face = pose.x <= box.minX ? "-x" : pose.x >= box.maxX ? "+x" : pose.z <= box.minZ ? "-z" : pose.z >= box.maxZ ? "+z" : "inside";
+        best = { source: boxSource485(box), nx: dist > 1e-6 ? dx / dist : 0, nz: dist > 1e-6 ? dz / dist : 0, dist, face };
+      }
+    }
+    return best;
+  }
   function stillAt485(pose: Pose, nowTick: number): void {
     if (lastPose485 === undefined || Math.hypot(pose.x - lastPose485.x, pose.z - lastPose485.z) > 0.01) {
       lastPose485 = { x: pose.x, z: pose.z };
@@ -834,20 +852,6 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
       const wish = moveIntent(yaw, f, s);
       return { moveX: wish.moveX, moveZ: wish.moveZ, yaw };
     };
-    if (gapMode) {
-      const target = path[index]!;
-      if (!straightClearTo(pose, target)) {
-        const gap = gapCommand(pose, target, others, false);
-        if (gap) {
-          fitLog = `gap=${gap.status} target=${target.x.toFixed(2)},${target.z.toFixed(2)} ${gap.reason}`;
-          return {
-            input: gap.status === "arrived" ? hold(pose.yaw) : { moveX: gap.moveX, moveZ: gap.moveZ, yaw: gap.yaw },
-            blocked: false,
-          };
-        }
-      }
-      gapMode = false;
-    }
     const blockedAhead = (candidate: FollowInput): boolean => {
       const mag = Math.hypot(candidate.moveX, candidate.moveZ);
       if (!(mag > 1e-4)) return false;
@@ -862,6 +866,37 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
       }
       return false;
     };
+    // 509: if the current capsule is already penetrating a wall by >5 cm, back
+    // out along the wall normal before any path/gap command. The 6 cm probe
+    // backout was too aggressive (it broke the path progress); the exact gap
+    // clearance guard below is the primary fix, this is the residual backout.
+    const wallHere = wallNear485(pose, Math.max(0, radius - 0.05));
+    if (wallHere !== undefined) {
+      const awayInput: FollowInput = { moveX: wallHere.nx, moveZ: wallHere.nz, yaw };
+      if (Math.hypot(awayInput.moveX, awayInput.moveZ) > 1e-4 && !blockedAhead(awayInput)) {
+        fitLog = "backout:clear";
+        return { input: awayInput, blocked: false };
+      }
+      attempts.push("backout:blocked");
+    }
+    if (gapMode) {
+      const target = path[index]!;
+      if (!straightClearTo(pose, target)) {
+        const gap = gapCommand(pose, target, others, false);
+        if (gap) {
+          const gapInput: FollowInput =
+            gap.status === "arrived" ? hold(pose.yaw) : { moveX: gap.moveX, moveZ: gap.moveZ, yaw: gap.yaw };
+          // 509: the gap `go` must pass the same exact-clearance guard; the
+          // 485's 0.157 m penetrations were the unguarded gap `go` at the wall.
+          if (gap.status === "arrived" || !blockedAhead(gapInput)) {
+            fitLog = `gap=${gap.status} target=${target.x.toFixed(2)},${target.z.toFixed(2)} ${gap.reason}`;
+            return { input: gapInput, blocked: false };
+          }
+          attempts.push("gap:blocked");
+        }
+      }
+      gapMode = false;
+    }
     const input = command(forward, strafe);
     if (!blockedAhead(input)) {
       fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}forward:clear`;
@@ -907,11 +942,13 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
       const target = path[index]!;
       const gap = gapCommand(pose, target, others, true);
       if (gap) {
-        fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}gap=${gap.status} target=${target.x.toFixed(2)},${target.z.toFixed(2)} ${gap.reason}`;
-        return {
-          input: gap.status === "arrived" ? hold(pose.yaw) : { moveX: gap.moveX, moveZ: gap.moveZ, yaw: gap.yaw },
-          blocked: false,
-        };
+        const gapInput: FollowInput =
+          gap.status === "arrived" ? hold(pose.yaw) : { moveX: gap.moveX, moveZ: gap.moveZ, yaw: gap.yaw };
+        if (gap.status === "arrived" || !blockedAhead(gapInput)) {
+          fitLog = `${attempts.length > 0 ? `${attempts.join(",")},` : ""}gap=${gap.status} target=${target.x.toFixed(2)},${target.z.toFixed(2)} ${gap.reason}`;
+          return { input: gapInput, blocked: false };
+        }
+        attempts.push("gap:blocked");
       }
       gapMode = false;
     }
