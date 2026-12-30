@@ -8,10 +8,10 @@ Per file: `imports` = local modules it imports, `pkgs` = packages, `used by` = l
 ## Files
 
 ```text
-packages/bot-client/src/ (16 files, 7950 lines)
+packages/bot-client/src/ (16 files, 7951 lines)
   brain-genome.ts 145L 5x — The GA genome: the numeric brain leaves a sweep may address.
   brain-json.ts 1537L 43x — The brain file: the doctrine tier (P0) and the policy tier (P1), plus the loader.
-  brain.ts 1116L 13x — 20 Hz executor.
+  brain.ts 1117L 13x — 20 Hz executor.
   cli.ts 377L 1x — `ce-bot` — connect and idle, or run a mission.
   commands.ts 2345L 18x — The bot command layer: twenty-two typed handlers over a connected BotSession.
   connection.ts 542L 8x — Headless arena client.
@@ -85,7 +85,7 @@ src/client/ (36 files, 10735 lines)
   solo-main.ts 5L
   solo.ts 112L 1x
   viewmodel.ts 101L 3x
-src/server/ (26 files, 7246 lines)
+src/server/ (26 files, 7255 lines)
   arena-host.ts 917L 9x
   audit.ts 22L 1x
   claims.ts 99L 1x
@@ -101,7 +101,7 @@ src/server/ (26 files, 7246 lines)
   health.ts 78L 3x
   host-path.ts 114L 7x
   load-game.ts 157L 4x
-  main.ts 673L 7x
+  main.ts 682L 7x
   messages.ts 128L 2x
   pickups.ts 70L 3x
   placements-file.ts 252L 6x
@@ -335,7 +335,7 @@ used by: packages/bot-client/src/brain-genome.ts, packages/bot-client/src/brain.
   `@why` The role map is data, so a squad composition is a `brains/roles.json` edit; the caller logs `SELECT ... no-brain` before connecting.
   calls: `loadBrain`, `loadRoles`
 
-### packages/bot-client/src/brain.ts (1116)
+### packages/bot-client/src/brain.ts (1117)
 20 Hz executor.
 imports: packages/bot-client/src/brain-json.ts, packages/bot-client/src/brain/planner.ts, packages/bot-client/src/brain/policy.ts, packages/bot-client/src/brain/runtime.ts, packages/bot-client/src/brain/sense.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/connection.ts, packages/bot-client/src/missions.ts, packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/service.ts, packages/bot-client/src/nav/types.ts, src/shared/bots/actions.ts, src/shared/bots/goals.ts, src/shared/bots/goap.ts, src/shared/bots/state.ts, src/shared/look.ts, src/shared/nav/follow.ts, src/shared/nav/legs.ts, src/shared/nav/route.ts, src/shared/nav/stand.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/brain/planner.ts, packages/bot-client/src/brain/policy.ts, packages/bot-client/src/brain/steps.ts, packages/bot-client/src/cli.ts, packages/bot-client/src/commands.ts
@@ -350,42 +350,42 @@ used by: packages/bot-client/src/brain/planner.ts, packages/bot-client/src/brain
   `@invariant` The walk margin is 6 cm and the default 0 keeps every other grid (test: walk_clearance_widens_the_grid_radius).
   `@why` 281: the resolved pose sits at `pawnRadius` (`dist 0.392–0.408`), so a zero-margin grid lets the follower's chord graze the face; 6 cm keeps a clear cell off it without narrowing the 1.073 m door leaf.
 - `BrainOptions` type :105 `= { now?: () => number; timeoutMs?: number; predictOwned?: boolean; log?: (line: string) => void; error?: (line: string) => void; onTick?: () => void; maxExpan…` — Mission tuning: timeout, local prediction, log sinks, planner expansion caps, and the per-plan budget.
-- `PatrolLegOutcome` type :149 `= { action: "advance" | "retry" | "skip" | "stop" | "propagate"; consecutiveSkips: number }` — The patrol leg policy (201), pure so the matrix can drive it.
-- `patrolLegOutcome` fn :155 `(code: number, noPlan: string | null, consecutiveSkips: number, retried: boolean): PatrolLegOutcome` — The patrol leg outcome for one leg.
-  `@post` The retry/skip/stop/propagate rule above; the leg index survives a dead leg.
-- `runMission` async fn :173 `(session: BotSession, mission: Mission, opts: BrainOptions = {}): Promise<number>` — Run one goal, or loop a patrol until the timeout.
+- `PatrolLegOutcome` type :150 `= { action: "advance" | "retry" | "skip" | "propagate"; consecutiveSkips: number }` — The patrol leg policy (201), pure so the matrix can drive it.
+- `patrolLegOutcome` fn :156 `(code: number, noPlan: string | null, consecutiveSkips: number, retried: boolean): PatrolLegOutcome` — The patrol leg outcome for one leg.
+  `@post` The retry/skip/propagate rule above; the leg index survives a dead leg.
+- `runMission` async fn :177 `(session: BotSession, mission: Mission, opts: BrainOptions = {}): Promise<number>` — Run one goal, or loop a patrol until the timeout.
   calls: `patrolLegOutcome`, `reach`, `runAttack`, `runBrain`, `standAt`
-- `claimGoal` async fn :238 `(session: BotSession, key: string, deadline: number, log: (line: string) => void): Promise<boolean>` — Wait until this pawn owns `key` in the host claim table.
+- `claimGoal` async fn :239 `(session: BotSession, key: string, deadline: number, log: (line: string) => void): Promise<boolean>` — Wait until this pawn owns `key` in the host claim table.
   `@post` True when owned (and renews every 10 s while owned); false at the deadline.
   calls: `delay`
-- `DoorDone` type :269 `= { id: string; at: number; place: string }` — The vocabulary input: the live values a fact, a goal priority or an action cost reads, from the brain file's policy tier (P1).
-- `crossingGuard` fn :279 `(firstStep: string | undefined, lastDoorDone: DoorDone | undefined, now: number): boolean` — A finished door crossing is not immediately re-planned in reverse: the next plan's first step is the same door within 10 s.
+- `DoorDone` type :270 `= { id: string; at: number; place: string }` — The vocabulary input: the live values a fact, a goal priority or an action cost reads, from the brain file's policy tier (P1).
+- `crossingGuard` fn :280 `(firstStep: string | undefined, lastDoorDone: DoorDone | undefined, now: number): boolean` — A finished door crossing is not immediately re-planned in reverse: the next plan's first step is the same door within 10 s.
   `@invariant` A finished crossing is not reversed within 10 s (test: crossingGuard_suppresses_the_reverse_step_within_10s).
   `@post` Only the first step is considered; false outside the 10 s window.
-- `crossingArm` fn :296 `(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined` — The crossing guard's arming input: the pending door once the following `goTo` has changed the pawn's place (the far side), not on the near-…
+- `crossingArm` fn :297 `(pendingDoor: DoorDone | undefined, here: string | undefined): DoorDone | undefined` — The crossing guard's arming input: the pending door once the following `goTo` has changed the pawn's place (the far side), not on the near-…
   `@invariant` The crossing guard arms on the far-side place change, not the near-stand door-step done (test: crossingArm_returns_the_pending_door_only_on_a_place_change).
   `@post` Returns `pendingDoor` only when `here` differs from its place; undefined otherwise (the 10 s window lives in `crossingGuard`).
-- `canonPlace` fn :310 `(place: string): string` — Place ids disagree on the building's `-0` suffix (`…cbake-0.floor-1.hall` in the graph, `…cbake.floor-1.hall` from `placeAt`) — compare the…
+- `canonPlace` fn :311 `(place: string): string` — Place ids disagree on the building's `-0` suffix (`…cbake-0.floor-1.hall` in the graph, `…cbake.floor-1.hall` from `placeAt`) — compare the…
   `@post` The first `-0` immediately before a dot is dropped; everything else is unchanged.
   `@why` 323: the exact compare skipped every main door and the nearest fallback pinned the interior room door.
-- `teamDoorPin` fn :329 `(portals: readonly ScenePortal[], from: string, to: string, cx: number, cz: number, isLocked?: (portal: ScenePortal) => boolean): { door: string; far: string; …` — 325: the one door a team order exits by — a door whose sides are `from` and `to`, nearest the team centroid.
+- `teamDoorPin` fn :330 `(portals: readonly ScenePortal[], from: string, to: string, cx: number, cz: number, isLocked?: (portal: ScenePortal) => boolean): { door: string; far: string; …` — 325: the one door a team order exits by — a door whose sides are `from` and `to`, nearest the team centroid.
   `@invariant` The team door's far side is the place the plan crosses to (test: teamdoor_pin_picks_the_exit_over_the_nearest_room_door).
   `@post` The nearest unlocked door connecting the two places (compared canonically), `far` carrying the portal's own place id; undefined when no door joins them. Ties break on the door id (deterministic per seat).
   `@why` 324: with several leaves off the hall, "nearest door" pinned an interior room door at the staging invocation while the arm logged the exit; the forced step crossed the room door and the walk aimed at the outside point through the wall.
   calls: `canonPlace`
-- `teamDoorStep` fn :368 `(first: string, hall: string | undefined, pin: { door: string; far: string } | undefined): string | undefined` — 325: the forced march step for a pin, or undefined when forcing would cross a door whose far side is not the plan's destination.
+- `teamDoorStep` fn :369 `(first: string, hall: string | undefined, pin: { door: string; far: string } | undefined): string | undefined` — 325: the forced march step for a pin, or undefined when forcing would cross a door whose far side is not the plan's destination.
   `@invariant` Do not force a door whose far side is not the destination (test: teamdoor_step_is_skipped_without_an_exit_door).
   `@post` `goToDoor:<pin.door>:<hall>` only when the first step walks to the pin's far place and the pawn is not already outside; undefined otherwise (the plan is left to planPath).
-- `runBrain` async fn :385 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>` — /** Claim the goal id when the host supports claims, run the executor, and release the claim on every exit.
+- `runBrain` async fn :386 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>` — /** Claim the goal id when the host supports claims, run the executor, and release the claim on every exit.
   `@post` 0 met, 2 no plan/target, 3 timeout or lost claim.
   calls: `claimGoal`, `runBrainInner`
-- `runBrainInner` async fn (local) :416 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>`
+- `runBrainInner` async fn (local) :417 `(session: BotSession, goal: Goal, opts: BrainOptions = {}): Promise<number>`
   calls: `alternativeStandPoint`, `angleDiff`, `buildWorldState`, `choosePlan`, `combatFactsFor`, `createBotContext`, `createMissionSense`, `createNavCache`, `createNavigator`, `createStepBinding`, `createStepRuntime`, `crossingArm`, `crossingGuard`, `delay`, `doorGate`, `groundMission`, `noPlanReason`, `placeWanted`, `resolveStand`, `satisfies`, `sleepRest`, `standFree`, `teamCentroid`, `teamDoorPin` … (+2 more)
-- `placeWanted` fn (local) :1066 `(goal: Goal): string | undefined` — The place a goal names, if any (`at` for reach goals; stand goals use the stand).
-- `noPlanReason` fn (local) :1076 `(session: BotSession, place: string | undefined, pose: Pose, gate: (portal: ScenePortal) => Gate): string` — Why the plan was empty.
+- `placeWanted` fn (local) :1067 `(goal: Goal): string | undefined` — The place a goal names, if any (`at` for reach goals; stand goals use the stand).
+- `noPlanReason` fn (local) :1077 `(session: BotSession, place: string | undefined, pose: Pose, gate: (portal: ScenePortal) => Gate): string` — Why the plan was empty.
   `@post` Lowercase-hyphen, matching the command host's `no plan: ([a-z-]+)` capture.
   calls: `planRoute`
-- `sleepRest` async fn (local) :1089 `(started: number): Promise<void>`
+- `sleepRest` async fn (local) :1090 `(started: number): Promise<void>`
   calls: `delay`
 
 ### packages/bot-client/src/cli.ts (377)
@@ -2356,55 +2356,55 @@ used by: src/arena-assets.ts, src/server/world-loader.ts
 - `readSceneText` fn (local) :148 `(files: GameFiles, ref: string, issuePath: string): PlacementFileSource`
   calls: `GameManifestError`
 
-### src/server/main.ts (673)
+### src/server/main.ts (682)
 imports: src/server/arena-host.ts, src/server/auth/gate.ts, src/server/auth/tokens.ts, src/server/game-files-node.ts, src/server/world-loader.ts
 pkgs: node:child_process, node:crypto, node:fs, node:http, node:os, node:path, node:url, ws
-- `webRoot` const (local) :24 `= fileURLToPath(…)`
-- `types` const (local) :26 `: Record<string, string>`
-- `fileUnderWeb` fn (local) :43 `(rel: string): string | undefined`
-- `QA_SNAP_MAX` const (local) :54 `= 4_000_000` — Raw PNG uploads.
-- `PNG_SIGNATURE` const (local) :56 `= Buffer.from(…)`
-- `isPngContentType` fn (local) :58 `(value: string | string[] | undefined): boolean`
-- `isPng` fn (local) :64 `(body: Buffer): boolean`
-- `readLimited` fn (local) :69 `(req: IncomingMessage, max: number): Promise<Buffer | undefined>` — Read at most `max` bytes.
-- `writeQaSnapshot` async fn (local) :97 `(body: Buffer): Promise<{ id: string; file: string }>` — `<webRoot>/qa-snaps/<uuid>.png`.
+- `webRoot` const (local) :25 `= fileURLToPath(…)`
+- `types` const (local) :27 `: Record<string, string>`
+- `fileUnderWeb` fn (local) :44 `(rel: string): string | undefined`
+- `QA_SNAP_MAX` const (local) :55 `= 4_000_000` — Raw PNG uploads.
+- `PNG_SIGNATURE` const (local) :57 `= Buffer.from(…)`
+- `isPngContentType` fn (local) :59 `(value: string | string[] | undefined): boolean`
+- `isPng` fn (local) :65 `(body: Buffer): boolean`
+- `readLimited` fn (local) :70 `(req: IncomingMessage, max: number): Promise<Buffer | undefined>` — Read at most `max` bytes.
+- `writeQaSnapshot` async fn (local) :98 `(body: Buffer): Promise<{ id: string; file: string }>` — `<webRoot>/qa-snaps/<uuid>.png`.
   calls: `fileUnderWeb`
-- `send` fn (local) :114 `(res: ServerResponse, status: number, body: string | Uint8Array, contentType: string, extra?: Record<string, string>): void`
-- `decodeWsData` fn (local) :125 `(data: Buffer | ArrayBuffer | Buffer[] | string): string`
-- `AuthGate` type (local) :129 `= { mode: AuthMode; pub?: CryptoKey; revoked: RevocationList; }`
-- `AUTH_QUEUE_MAX` const (local) :135 `= 8`
-- `AUTH_VERIFY_MS` const (local) :136 `= 5_000`
-- `logField` fn (local) :139 `(value: string): string` — One line.
-- `peerIp` fn (local) :143 `(req: IncomingMessage): string`
-- `openAuthGate` async fn :153 `(env: NodeJS.ProcessEnv = process.env): Promise<AuthGate>` — Fail fast when auth is required and the verify key cannot be read.
+- `send` fn (local) :115 `(res: ServerResponse, status: number, body: string | Uint8Array, contentType: string, extra?: Record<string, string>): void`
+- `decodeWsData` fn (local) :126 `(data: Buffer | ArrayBuffer | Buffer[] | string): string`
+- `AuthGate` type (local) :130 `= { mode: AuthMode; pub?: CryptoKey; revoked: RevocationList; }`
+- `AUTH_QUEUE_MAX` const (local) :136 `= 8`
+- `AUTH_VERIFY_MS` const (local) :137 `= 5_000`
+- `logField` fn (local) :140 `(value: string): string` — One line.
+- `peerIp` fn (local) :144 `(req: IncomingMessage): string`
+- `openAuthGate` async fn :154 `(env: NodeJS.ProcessEnv = process.env): Promise<AuthGate>` — Fail fast when auth is required and the verify key cannot be read.
   `@why` A missing revocation file revokes nothing. Unset `ARENA_REVOKED_FILE` uses the CLI default path.
   calls: `authMode`, `createRevocationList`, `loadVerifier`
-- `withAuthRequired` fn (local) :171 `(raw: string, required: boolean): string`
-- `connFromWs` fn (local) :177 `(ws: WebSocket, gate: AuthGate, ip: string): HostConn`
+- `withAuthRequired` fn (local) :172 `(raw: string, required: boolean): string`
+- `connFromWs` fn (local) :178 `(ws: WebSocket, gate: AuthGate, ip: string): HostConn`
   calls: `checkHelloAuth`, `decodeWsData`, `logField`
-- `ArenaHost` type :280 `= { port: number; url: string; close: () => Promise<void>; npcPids?: () => readonly number[]; }` — Arena Host type.
-- `ArenaServerOptions` type :291 `= { gameRoot?: string; npcInstances?: boolean; npcTokenFile?: string; npcRestartMs?: number; }` — Arena Server Options type.
-- `NpcLaunchSpec` type :303 `= { seat: number; name: string; teamId: string; teamFile: string; ceBot: string; cwd: string; args: readonly string[]; }` — One out-of-process NPC instance: its host seat and the ce-bot argv.
-- `NpcTeamFile` type (local) :313 `= { id: string; members: Array<{ seat: number; name?: string }>; }`
-- `npcLauncherRequested` fn :319 `(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean` — The 498 ce-bot CLI's `--no-npcs`/`ARENA_NO_NPCS` switch.
-- `repoRoot` fn (local) :328 `(): string`
-- `ceBotPath` fn (local) :332 `(): string`
+- `ArenaHost` type :281 `= { port: number; url: string; close: () => Promise<void>; npcPids?: () => readonly number[]; }` — Arena Host type.
+- `ArenaServerOptions` type :292 `= { gameRoot?: string; npcInstances?: boolean; npcTokenFile?: string; npcRestartMs?: number; }` — Arena Server Options type.
+- `NpcLaunchSpec` type :304 `= { seat: number; name: string; teamId: string; teamFile: string; ceBot: string; cwd: string; args: readonly string[]; }` — One out-of-process NPC instance: its host seat and the ce-bot argv.
+- `NpcTeamFile` type (local) :314 `= { id: string; members: Array<{ seat: number; name?: string }>; }`
+- `npcLauncherRequested` fn :320 `(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean` — The 498 ce-bot CLI's `--no-npcs`/`ARENA_NO_NPCS` switch.
+- `repoRoot` fn (local) :329 `(): string`
+- `ceBotPath` fn (local) :333 `(): string`
   calls: `repoRoot`
-- `npcLaunchSpecs` async fn :343 `(opts: { loaded: LoadedArena; url: string; tokenFile: string; teamDir?: string; timeoutS?: number; }): Promise<NpcLaunchSpec[]>` — The external NPC plan: one ce-bot per host NPC, its team from the 4v4 team files, and the host's place list as the patrol.
+- `npcLaunchSpecs` async fn :344 `(opts: { loaded: LoadedArena; url: string; tokenFile: string; teamDir?: string; timeoutS?: number; }): Promise<NpcLaunchSpec[]>` — The external NPC plan: one ce-bot per host NPC, its team from the 4v4 team files, and the host's place list as the patrol.
   `@post` The 4v4 team file with the most members at the seat wins; the host team is the file's id, never its display name; the ce-bot's model is the `npc-default` sentinel the host ignores, so an NPC keeps its model.
   calls: `ceBotPath`, `npcPatrolPlaces`, `repoRoot`
-- `NpcLauncher` type (local) :410 `= { pids(): number[]; stop(): Promise<void>; }`
-- `NPC_RESTART_MS` const (local) :415 `= 1_000`
-- `NPC_STOP_GRACE_MS` const (local) :416 `= 3_000`
-- `startNpcLauncher` fn (local) :424 `(specs: readonly NpcLaunchSpec[], restartMs = NPC_RESTART_MS): NpcLauncher` — The supervisor: one child per NPC seat, restarted on exit while the host is open.
+- `NpcLauncher` type (local) :411 `= { pids(): number[]; stop(): Promise<void>; }`
+- `NPC_RESTART_MS` const (local) :416 `= 1_000`
+- `NPC_STOP_GRACE_MS` const (local) :417 `= 3_000`
+- `startNpcLauncher` fn (local) :425 `(specs: readonly NpcLaunchSpec[], restartMs = NPC_RESTART_MS): NpcLauncher` — The supervisor: one child per NPC seat, restarted on exit while the host is open.
   `@post` A child's exit while running schedules one replacement; stop clears every timer and waits the grace, then SIGKILLs a straggler.
-- `launchNpcInstances` async fn (local) :485 `(loaded: LoadedArena, url: string, opts: ArenaServerOptions, gate: AuthGate): Promise<NpcLauncher | undefined>` — Start the 495 launcher after the host listens.
+- `launchNpcInstances` async fn (local) :494 `(loaded: LoadedArena, url: string, opts: ArenaServerOptions, gate: AuthGate): Promise<NpcLauncher | undefined>` — Start the 495 launcher after the host listens.
   `@post` A missing/unreadable token, fewer than two places, a missing bundle or an uncovered NPC seat halts the launcher (not the host) with one log line; otherwise one ce-bot per NPC seat runs under the supervisor.
   calls: `ceBotPath`, `npcLaunchSpecs`, `npcPatrolPlaces`, `startNpcLauncher`
-- `startArenaServer` async fn :539 `(port = Number(process.env.PORT ?? 4173), holdNpcs = false, opts?: ArenaServerOptions): Promise<ArenaHost>` — Starts Arena Server.
+- `startArenaServer` async fn :548 `(port = Number(process.env.PORT ?? 4173), holdNpcs = false, opts?: ArenaServerOptions): Promise<ArenaHost>` — Starts Arena Server.
   `@invariant` With `opts.npcInstances`, one ce-bot child per host NPC is spawned from the host's place list and redirected seat/team; a missing token file halts the launcher, and close stops every child (test: the_launcher_spawns_external_npc_seats).
   calls: `checkQaSnapshotAuth`, `checkSceneGraphAuth`, `connFromWs`, `createArenaHost`, `fileUnderWeb`, `isPng`, `isPngContentType`, `launchNpcInstances`, `loadArena`, `nodeGameFiles`, `openAuthGate`, `peerIp`, `readLimited`, `send`, `withAuthRequired`, `writeQaSnapshot`
-- `isMain` const (local) :660 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
+- `isMain` const (local) :669 `= process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href`
 
 ### src/server/messages.ts (128)
 imports: src/server/rate-limited-log.ts, src/shared/bot-protocol.ts
@@ -4290,14 +4290,14 @@ used by: src/util/bake-map-page.ts
 `ArenaFrame` src/shared/bot-protocol.ts:143 type
 `ArenaGrenades` src/server/grenade.ts:33 interface
 `ArenaHelloView` packages/bot-client/src/connection.ts:137 type
-`ArenaHost` src/server/main.ts:280 type
+`ArenaHost` src/server/main.ts:281 type
 `ArenaHostOptions` src/server/arena-host.ts:89 type
 `ArenaLight` src/shared/arena-view.ts:101 type
 `arenaManifest` src/arena-assets.ts:36 fn
 `ArenaMessages` src/server/messages.ts:24 type
 `ArenaScene` src/client/arena-scene.ts:26 type
 `ArenaSceneOptions` src/client/arena-scene.ts:42 type
-`ArenaServerOptions` src/server/main.ts:291 type
+`ArenaServerOptions` src/server/main.ts:292 type
 `ArenaSession` src/server/arena-host.ts:107 type
 `ArenaSoundEffect` src/shared/arena-view.ts:396 type
 `ArenaSoundName` src/shared/arena-view.ts:413 type
@@ -4344,12 +4344,12 @@ used by: src/util/bake-map-page.ts
 `auditFrame` src/shared/audit.ts:55 fn
 `AUTH_KEY` src/client/auth-key.ts:10 const
 `AUTH_MSG` src/client/auth-key.ts:15 const
-`AUTH_QUEUE_MAX` src/server/main.ts:135 const
-`AUTH_VERIFY_MS` src/server/main.ts:136 const
+`AUTH_QUEUE_MAX` src/server/main.ts:136 const
+`AUTH_VERIFY_MS` src/server/main.ts:137 const
 `AuthError.code` src/server/auth/tokens.ts:69 readonly prop
 `AuthError` src/server/auth/tokens.ts:68 class
 `AuthErrorCode` src/server/auth/tokens.ts:54 type
-`AuthGate` src/server/main.ts:129 type
+`AuthGate` src/server/main.ts:130 type
 `AuthMode` src/server/auth/gate.ts:11 type
 `authMode` src/server/auth/gate.ts:16 fn
 `AUTHOR_PROFILE_COLOR` src/client/scene-map.ts:68 const
@@ -4482,7 +4482,7 @@ used by: src/util/bake-map-page.ts
 `canonicalize` src/shared/scene-graph.ts:167 fn
 `canonicalJson` packages/bot-client/src/brain-json.ts:436 fn
 `canonicalJson` src/shared/scene-graph.ts:163 fn
-`canonPlace` packages/bot-client/src/brain.ts:310 fn
+`canonPlace` packages/bot-client/src/brain.ts:311 fn
 `canvasDraw` src/client/scene-map.ts:854 fn
 `canvasPng` src/util/bake-map-page.ts:75 fn
 `capsuleOverlapsAabb` src/shared/pickups.ts:179 fn
@@ -4491,7 +4491,7 @@ used by: src/util/bake-map-page.ts
 `cardinalYaw` src/server/placements-file.ts:241 fn
 `Cdp` src/util/bake-map.ts:339 type
 `cdpClient` src/util/bake-map.ts:341 fn
-`ceBotPath` src/server/main.ts:332 fn
+`ceBotPath` src/server/main.ts:333 fn
 `cellExit` src/shared/hitscan.ts:573 fn
 `centre` src/shared/nav/regions.ts:530 fn
 `Chain` src/shared/nav/regions.ts:465 type
@@ -4519,7 +4519,7 @@ used by: src/util/bake-map-page.ts
 `Claim` src/server/claims.ts:7 type
 `claimClearSpawn` src/server/game.ts:374 fn
 `ClaimFrame` src/server/claims.ts:8 type
-`claimGoal` packages/bot-client/src/brain.ts:238 async fn
+`claimGoal` packages/bot-client/src/brain.ts:239 async fn
 `ClaimRow` src/shared/bot-protocol.ts:125 type
 `Claims` src/server/auth/tokens.ts:42 type
 `ClaimsFrame` src/shared/bot-protocol.ts:129 type
@@ -4585,7 +4585,7 @@ used by: src/util/bake-map-page.ts
 `connectBot` packages/bot-client/src/connection.ts:153 async fn
 `ConnectBotOptions` packages/bot-client/src/connection.ts:79 type
 `connectLive` src/client/net.ts:144 fn
-`connFromWs` src/server/main.ts:177 fn
+`connFromWs` src/server/main.ts:178 fn
 `CONSOLE_HINT` src/client/diag.ts:214 const
 `contains` src/client/scene-map.ts:841 fn
 `containsRings` src/client/scene-map.ts:833 fn
@@ -4684,9 +4684,9 @@ used by: src/util/bake-map-page.ts
 `createWalker` packages/bot-client/src/nav/move.ts:1271 fn
 `CREEP_FLOOR` packages/bot-client/src/nav/follow.ts:130 const
 `crossesInterior` src/shared/nav/funnel.ts:207 fn
-`crossingArm` packages/bot-client/src/brain.ts:296 fn
+`crossingArm` packages/bot-client/src/brain.ts:297 fn
 `crossingGridArea` src/shared/nav/nav-boxes.ts:54 fn
-`crossingGuard` packages/bot-client/src/brain.ts:279 fn
+`crossingGuard` packages/bot-client/src/brain.ts:280 fn
 `d` src/run.ts:19 const
 `DagCacheScope` packages/bot-client/src/nav/dag-sensor.ts:31 type
 `DagCacheStats` packages/bot-client/src/nav/dag-sensor.ts:49 type
@@ -4712,7 +4712,7 @@ used by: src/util/bake-map-page.ts
 `decodePart` src/client/auth-key.ts:147 fn
 `decodePngDataUrl` src/client/qa.ts:166 fn
 `DecodeResult` src/client/auth-key.ts:40 type
-`decodeWsData` src/server/main.ts:125 fn
+`decodeWsData` src/server/main.ts:126 fn
 `DEFAULT_ARBITER_TUNING` src/shared/bots/arbiter.ts:32 const
 `DEFAULT_BRAIN_PATH` packages/bot-client/src/brain-json.ts:1428 const
 `DEFAULT_DOCTRINE` packages/bot-client/src/brain-json.ts:148 const
@@ -4768,7 +4768,7 @@ used by: src/util/bake-map-page.ts
 `DoorBlockers` src/server/doors.ts:50 type
 `DoorBody` packages/bot-client/src/world.ts:60 type
 `DoorDef` src/client/info-probe.ts:26 type
-`DoorDone` packages/bot-client/src/brain.ts:269 type
+`DoorDone` packages/bot-client/src/brain.ts:270 type
 `DoorFrame` src/shared/doors.ts:40 type
 `doorFrame` src/shared/doors.ts:77 fn
 `doorFrameMatrix` src/client/arena-scene.ts:729 fn
@@ -4934,7 +4934,7 @@ used by: src/util/bake-map-page.ts
 `FightFacts` src/shared/bots/arbiter.ts:144 type
 `fightVerdict` src/shared/bots/arbiter.ts:263 fn
 `FILES` packages/bot-client/src/mailbox.ts:18 const
-`fileUnderWeb` src/server/main.ts:43 fn
+`fileUnderWeb` src/server/main.ts:44 fn
 `fillAlpha` src/client/scene-map.ts:774 fn
 `findClip` src/shared/movements.ts:40 fn
 `findCoverPoints` src/shared/bots/cover.ts:98 fn
@@ -5198,7 +5198,7 @@ used by: src/util/bake-map-page.ts
 `isElevatorShaft` src/shared/scene-graph.ts:200 fn
 `isExpr` packages/bot-client/src/brain-json.ts:452 fn
 `isMain` packages/bot-client/src/cli.ts:369 const
-`isMain` src/server/main.ts:660 const
+`isMain` src/server/main.ts:669 const
 `isMoveKey` src/shared/look.ts:256 fn
 `isObj` packages/bot-client/src/brain-json.ts:445 fn
 `isObject` packages/bot-client/src/brain-json.ts:661 fn
@@ -5206,8 +5206,8 @@ used by: src/util/bake-map-page.ts
 `isObject` src/server/game-manifest.ts:127 fn
 `isObject` src/server/placements-file.ts:199 fn
 `isObject` src/shared/scene-graph.ts:733 fn
-`isPng` src/server/main.ts:64 fn
-`isPngContentType` src/server/main.ts:58 fn
+`isPng` src/server/main.ts:65 fn
+`isPngContentType` src/server/main.ts:59 fn
 `isProfiles` src/server/game-files-node.ts:76 fn
 `isPublicAssetPath` src/server/game-manifest.ts:829 fn
 `isQaMode` src/client/qa.ts:65 fn
@@ -5273,7 +5273,7 @@ used by: src/util/bake-map-page.ts
 `lastThreatBySession` packages/bot-client/src/brain-json.ts:1052 const
 `launchChrome` src/util/bake-map.ts:291 fn
 `launchGrenade` src/shared/grenade.ts:301 fn
-`launchNpcInstances` src/server/main.ts:485 async fn
+`launchNpcInstances` src/server/main.ts:494 async fn
 `Layout` src/client/explosion.ts:191 type
 `layoutSceneMap` src/client/scene-map.ts:310 fn
 `leafAabb` src/client/info-probe.ts:89 fn
@@ -5328,7 +5328,7 @@ used by: src/util/bake-map-page.ts
 `locksFromGraph` src/shared/bots/actions.ts:937 fn
 `locksMatch` src/shared/scene-graph.ts:397 fn
 `logBuiltProp` src/server/game-manifest.ts:745 fn
-`logField` src/server/main.ts:139 fn
+`logField` src/server/main.ts:140 fn
 `logWedge` packages/bot-client/src/nav/move.ts:113 fn
 `LONG_AXIS_TO_FORWARD` src/client/viewmodel.ts:12 const
 `LOOK_PITCH_RATE` src/shared/look.ts:186 const
@@ -5490,7 +5490,7 @@ used by: src/util/bake-map-page.ts
 `NodeLike` src/client/audio.ts:28 type
 `nodeOnly` src/client/node-stub.ts:9 fn
 `nonEmpty` packages/bot-client/src/team-json.ts:78 fn
-`noPlanReason` packages/bot-client/src/brain.ts:1076 fn
+`noPlanReason` packages/bot-client/src/brain.ts:1077 fn
 `normalize` packages/bot-client/src/nav/follow.ts:162 fn
 `normalize` packages/bot-client/src/nav/gap.ts:102 fn
 `normalize` src/client/node-stub.ts:33 const
@@ -5501,14 +5501,14 @@ used by: src/util/bake-map-page.ts
 `noteArenaInterest` src/server/game.ts:97 fn
 `noteGroundSpeed` src/shared/anim-speed.ts:73 fn
 `noteVelocitySpeed` src/shared/anim-speed.ts:133 fn
-`NPC_RESTART_MS` src/server/main.ts:415 const
-`NPC_STOP_GRACE_MS` src/server/main.ts:416 const
-`NpcLauncher` src/server/main.ts:410 type
-`npcLauncherRequested` src/server/main.ts:319 fn
-`NpcLaunchSpec` src/server/main.ts:303 type
-`npcLaunchSpecs` src/server/main.ts:343 async fn
+`NPC_RESTART_MS` src/server/main.ts:416 const
+`NPC_STOP_GRACE_MS` src/server/main.ts:417 const
+`NpcLauncher` src/server/main.ts:411 type
+`npcLauncherRequested` src/server/main.ts:320 fn
+`NpcLaunchSpec` src/server/main.ts:304 type
+`npcLaunchSpecs` src/server/main.ts:344 async fn
 `npcPatrolPlaces` src/server/arena-host.ts:133 fn
-`NpcTeamFile` src/server/main.ts:313 type
+`NpcTeamFile` src/server/main.ts:314 type
 `num` packages/bot-client/src/brain-json.ts:255 fn
 `num` src/server/game-manifest.ts:804 fn
 `num` src/shared/nav/regions.ts:350 fn
@@ -5529,7 +5529,7 @@ used by: src/util/bake-map-page.ts
 `only` packages/bot-client/src/team-json.ts:65 fn
 `onTheWay` src/shared/nav/funnel.ts:197 fn
 `OPEN` src/client/solo.ts:8 const
-`openAuthGate` src/server/main.ts:153 async fn
+`openAuthGate` src/server/main.ts:154 async fn
 `openMailbox` packages/bot-client/src/mailbox.ts:95 fn
 `openNodeSocket` packages/bot-client/src/node-socket.ts:7 fn
 `OpenSocket` src/client/net.ts:63 type
@@ -5650,8 +5650,8 @@ used by: src/util/bake-map-page.ts
 `PathReason` src/shared/nav/path.ts:20 type
 `pathsIn` src/shared/building-profile.ts:294 fn
 `PathView` src/shared/nav/path.ts:31 type
-`PatrolLegOutcome` packages/bot-client/src/brain.ts:149 type
-`patrolLegOutcome` packages/bot-client/src/brain.ts:155 fn
+`PatrolLegOutcome` packages/bot-client/src/brain.ts:150 type
+`patrolLegOutcome` packages/bot-client/src/brain.ts:156 fn
 `PAWN_YAW_STEP` src/shared/movements.ts:85 const
 `Pawn` src/client/presentation.ts:25 type
 `pawnBodies` src/server/pickups.ts:17 fn
@@ -5666,7 +5666,7 @@ used by: src/util/bake-map-page.ts
 `PawnPick` src/shared/info-probe.ts:233 type
 `pawnPicks` src/client/info-probe.ts:252 fn
 `PawnPose` packages/bot-client/src/world.ts:22 type
-`peerIp` src/server/main.ts:143 fn
+`peerIp` src/server/main.ts:144 fn
 `Pending` src/client/door-sound.ts:29 type
 `Pending` src/client/pickup-sound.ts:51 type
 `Pending` src/server/messages.ts:13 type
@@ -5729,7 +5729,7 @@ used by: src/util/bake-map-page.ts
 `placeStaticInstances` src/client/arena-scene.ts:617 fn
 `placeWallModel` src/client/arena-scene.ts:818 fn
 `placeWalls` src/util/bake-scene.ts:79 async fn
-`placeWanted` packages/bot-client/src/brain.ts:1066 fn
+`placeWanted` packages/bot-client/src/brain.ts:1067 fn
 `Plan` src/shared/bots/goap.ts:21 type
 `plan` src/shared/bots/goap.ts:55 fn
 `Planar` src/shared/movements.ts:131 type
@@ -5757,7 +5757,7 @@ used by: src/util/bake-map-page.ts
 `PNG_LIMIT` src/util/bake-map.ts:21 const
 `PNG_MAX_CHARS` src/server/arena-host.ts:767 const
 `PNG_PREFIX` src/server/arena-host.ts:766 const
-`PNG_SIGNATURE` src/server/main.ts:56 const
+`PNG_SIGNATURE` src/server/main.ts:57 const
 `png` src/util/bake-map.ts:48 const
 `Point` packages/bot-client/src/nav/follow.ts:156 type
 `Point` src/client/audio.ts:108 type
@@ -5862,7 +5862,7 @@ used by: src/util/bake-map-page.ts
 `pushPoint` src/shared/nav/funnel.ts:43 fn
 `pushPortal` src/shared/scene-graph.ts:352 fn
 `pushSample` src/client/scene-map.ts:582 fn
-`QA_SNAP_MAX` src/server/main.ts:54 const
+`QA_SNAP_MAX` src/server/main.ts:55 const
 `qa` src/client/main.ts:18 const
 `QaApi` src/client/qa.ts:47 type
 `QaCaptureFrame` src/shared/bot-protocol.ts:103 type
@@ -5901,7 +5901,7 @@ used by: src/util/bake-map-page.ts
 `readFile` src/client/node-stub.ts:25 const
 `readJoins` src/shared/scene-graph.ts:593 fn
 `readLandings` src/shared/scene-graph.ts:614 fn
-`readLimited` src/server/main.ts:69 fn
+`readLimited` src/server/main.ts:70 fn
 `readManifestSources` src/server/load-game.ts:74 fn
 `readManifestText` src/server/load-game.ts:52 fn
 `readName` src/client/info-probe.ts:283 fn
@@ -5954,7 +5954,7 @@ used by: src/util/bake-map-page.ts
 `RepeatNav.step` src/shared/gamepad-map.ts:132 method
 `RepeatNav` src/shared/gamepad-map.ts:127 class
 `repoRoot` src/server/auth/token-cli.ts:62 fn
-`repoRoot` src/server/main.ts:328 fn
+`repoRoot` src/server/main.ts:329 fn
 `repoRoot` src/util/bake-map.ts:64 fn
 `report` src/bench-cli.ts:5 const
 `reportFrameFault` src/client/diag.ts:228 fn
@@ -6029,10 +6029,10 @@ used by: src/util/bake-map-page.ts
 `RUN_SPEED_M_S` src/shared/movements.ts:168 const
 `runAttack` packages/bot-client/src/brain/steps.ts:382 async fn
 `runBench` src/bench.ts:22 fn
-`runBrain` packages/bot-client/src/brain.ts:385 async fn
-`runBrainInner` packages/bot-client/src/brain.ts:416 async fn
+`runBrain` packages/bot-client/src/brain.ts:386 async fn
+`runBrainInner` packages/bot-client/src/brain.ts:417 async fn
 `runCli` packages/bot-client/src/cli.ts:162 async fn
-`runMission` packages/bot-client/src/brain.ts:173 async fn
+`runMission` packages/bot-client/src/brain.ts:177 async fn
 `Running` packages/bot-client/src/nav/types.ts:16 type
 `runtime` src/client/elevator-room.ts:183 fn
 `RVO_EPSILON` packages/bot-client/src/nav/follow.ts:152 const
@@ -6106,7 +6106,7 @@ used by: src/util/bake-map-page.ts
 `SelfMarker` src/client/map-marker.ts:20 type
 `selfMoved` src/client/map-marker.ts:177 fn
 `SelfPose` src/client/map-marker.ts:15 type
-`send` src/server/main.ts:114 fn
+`send` src/server/main.ts:115 fn
 `send` src/util/bake-map.ts:268 fn
 `sendCommand` packages/bot-client/src/mailbox.ts:151 fn
 `SENSE_TICK_HZ` src/shared/bots/sense.ts:15 const
@@ -6167,7 +6167,7 @@ used by: src/util/bake-map-page.ts
 `SKIN_PARENT_DROP` src/client/pawn-feet.ts:14 const
 `skinnedSoleGap` src/client/pawn-feet.ts:26 fn
 `sleep` src/util/bake-map.ts:392 fn
-`sleepRest` packages/bot-client/src/brain.ts:1089 async fn
+`sleepRest` packages/bot-client/src/brain.ts:1090 async fn
 `Slot` src/client/bot-label.ts:55 type
 `Slot` src/client/explosion.ts:326 type
 `Slot` src/client/placements.ts:8 type
@@ -6229,10 +6229,10 @@ used by: src/util/bake-map-page.ts
 `standKey` src/shared/nav/stand.ts:43 fn
 `standoffPoint` src/shared/grenade.ts:435 fn
 `StandTarget` src/shared/nav/stand.ts:16 type
-`startArenaServer` src/server/main.ts:539 async fn
+`startArenaServer` src/server/main.ts:548 async fn
 `startBoxes` packages/bot-client/src/nav/move.ts:128 fn
 `startHostLoop` src/server/game.ts:213 fn
-`startNpcLauncher` src/server/main.ts:424 fn
+`startNpcLauncher` src/server/main.ts:425 fn
 `startPropAnimation` src/server/game.ts:130 fn
 `startSolo` src/client/solo.ts:14 async fn
 `State` src/client/character-fx.ts:42 type
@@ -6319,8 +6319,8 @@ used by: src/util/bake-map-page.ts
 `teamAssignedCrate` packages/bot-client/src/commands.ts:430 fn
 `teamCentroid` packages/bot-client/src/brain/sense.ts:50 fn
 `teamColors` src/client/map-marker.ts:72 fn
-`teamDoorPin` packages/bot-client/src/brain.ts:329 fn
-`teamDoorStep` packages/bot-client/src/brain.ts:368 fn
+`teamDoorPin` packages/bot-client/src/brain.ts:330 fn
+`teamDoorStep` packages/bot-client/src/brain.ts:369 fn
 `TeamFile` packages/bot-client/src/team-json.ts:39 type
 `teamMap` src/client/net.ts:137 fn
 `TeamMember` packages/bot-client/src/team-json.ts:26 type
@@ -6386,7 +6386,7 @@ used by: src/util/bake-map-page.ts
 `TURN_DISTANCE` packages/bot-client/src/nav/follow.ts:119 const
 `TURN_SCALE` packages/bot-client/src/nav/follow.ts:122 const
 `turnToward` src/shared/bots/aim.ts:55 fn
-`types` src/server/main.ts:26 const
+`types` src/server/main.ts:27 const
 `TYPES` src/util/bake-map.ts:24 const
 `UNBOUNDED_M` src/shared/info-probe.ts:26 const
 `uncoveredBoxes` src/shared/hitscan.ts:480 fn
@@ -6462,7 +6462,7 @@ used by: src/util/bake-map-page.ts
 `watchPawnWrites` src/server/fire.ts:209 fn
 `WAYPOINT_XZ` packages/bot-client/src/nav/follow.ts:113 const
 `WAYPOINT_Y` packages/bot-client/src/nav/follow.ts:115 const
-`webRoot` src/server/main.ts:24 const
+`webRoot` src/server/main.ts:25 const
 `WebSocket` src/client/node-stub.ts:17 const
 `WebSocketLike` src/client/net.ts:76 type
 `WebSocketServer` src/client/node-stub.ts:21 const
@@ -6478,7 +6478,7 @@ used by: src/util/bake-map-page.ts
 `WIRE_KIND` src/server/host-path.ts:10 const
 `wishPlanar` src/shared/movements.ts:138 fn
 `wishTo` src/shared/nav/follow.ts:98 fn
-`withAuthRequired` src/server/main.ts:171 fn
+`withAuthRequired` src/server/main.ts:172 fn
 `withoutPositionTracks` src/client/pawn-feet.ts:106 fn
 `withoutRootMotionY` src/client/pawn-feet.ts:119 fn
 `WorldAabb` packages/bot-client/src/world.ts:44 type
@@ -6493,7 +6493,7 @@ used by: src/util/bake-map-page.ts
 `wrapRad` packages/bot-client/src/nav/gap.ts:270 fn
 `wrapYaw` src/shared/bots/sense.ts:209 fn
 `writeNewFile` src/server/auth/token-cli.ts:173 fn
-`writeQaSnapshot` src/server/main.ts:97 async fn
+`writeQaSnapshot` src/server/main.ts:98 async fn
 `writeY` src/shared/hitscan.ts:441 fn
 `wsOf` packages/bot-client/src/connection.ts:530 fn
 `XZ_EPS` src/shared/hitscan.ts:500 const

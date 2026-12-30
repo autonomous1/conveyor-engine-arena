@@ -197,12 +197,13 @@ test("brain, predict, and missions stay free of node, ws, and the host", () => {
 });
 
 test("patrol_leg_policy", () => {
-  // 201: one leg = one reach; a `no plan:` leg retries once, then skips; two
-  // consecutive skips stop the patrol; any other 2/3 propagates.
+  // 201/502/503: one leg = one reach; a `no plan:` leg retries once, then
+  // skips; consecutive no-plan legs keep skipping (the 8-NPC patrol must not
+  // stop/exit 2 and trigger the 495 launcher restart); any other 2/3 propagates.
   assert.deepEqual(patrolLegOutcome(0, null, 0, false), { action: "advance", consecutiveSkips: 0 });
   assert.deepEqual(patrolLegOutcome(2, "unsatisfiable", 0, false), { action: "retry", consecutiveSkips: 0 });
   assert.deepEqual(patrolLegOutcome(2, "unsatisfiable", 0, true), { action: "skip", consecutiveSkips: 1 });
-  assert.deepEqual(patrolLegOutcome(2, "unsatisfiable", 1, true), { action: "stop", consecutiveSkips: 2 });
+  assert.deepEqual(patrolLegOutcome(2, "unsatisfiable", 1, true), { action: "skip", consecutiveSkips: 2 });
   assert.deepEqual(patrolLegOutcome(2, null, 0, false), { action: "propagate", consecutiveSkips: 0 });
   assert.deepEqual(patrolLegOutcome(3, null, 0, false), { action: "propagate", consecutiveSkips: 0 });
 });

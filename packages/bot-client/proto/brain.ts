@@ -142,15 +142,16 @@ export type BrainOptions = {
 /**
  * The patrol leg policy (201), pure so the matrix can drive it.
  * - 0 → advance;
- * - 2 with a `no plan:` line → retry the leg once, then skip it (or stop after 2
- *   consecutive skips);
+ * - 2 with a `no plan:` line → retry the leg once, then skip it; consecutive
+ *   skips keep skipping (502/503: the 8-NPC patrol must not stop/exit 2 and
+ *   trigger the 495 launcher's restart);
  * - any other 2 (refused/lost/no-ammo/died) or 3 → propagate.
  */
-export type PatrolLegOutcome = { action: "advance" | "retry" | "skip" | "stop" | "propagate"; consecutiveSkips: number };
+export type PatrolLegOutcome = { action: "advance" | "retry" | "skip" | "propagate"; consecutiveSkips: number };
 
 /**
  * The patrol leg outcome for one leg.
- * @post The retry/skip/stop/propagate rule above; the leg index survives a dead leg.
+ * @post The retry/skip/propagate rule above; the leg index survives a dead leg.
  */
 export function patrolLegOutcome(
   code: number,
@@ -162,7 +163,10 @@ export function patrolLegOutcome(
   if (code === 2 && noPlan !== null) {
     if (!retried) return { action: "retry", consecutiveSkips };
     const skips = consecutiveSkips + 1;
-    return skips >= 2 ? { action: "stop", consecutiveSkips: skips } : { action: "skip", consecutiveSkips: skips };
+    // 502/503: a no-plan leg is a dead end of the patrol loop, not a reason to
+    // stop/exit 2 and make the host launcher restart the 8 NPCs. Keep skipping
+    // to the next place; the reachable/team patrol list is the 504.
+    return { action: "skip", consecutiveSkips: skips };
   }
   return { action: "propagate", consecutiveSkips };
 }
@@ -181,14 +185,6 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
   let consecutiveSkips = 0;
   while (clock() < deadline) {
     const place = mission.places[index]!;
-    // 493: the old host's Escape is the wander's dead-end fallback
-    // (`planEscapeGoal`/the exit door press). The patrol's legs are the host
-    // NPC places (usually inside); when there is no way out of the current
-    // place, run the bot-client's outside goal before the leg so the NPC
-    // escapes like the old host instead of only skipping/stalling a leg.
-    if (await runBrain(session, reach("outside"), { ...opts, timeoutMs: Math.min(5000, deadline - clock()) }) === 0) {
-      opts.log?.("patrol: escape outside");
-    }
     // One leg = one `reach(place)`; the ladder inside runBrain pre-empts for
     // combat and the leg resumes because its `at` fact is still unmet (201).
     let noPlan: string | null = null;
@@ -198,6 +194,15 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
       if (m) noPlan = m[1]!;
     };
     let code = await runBrain(session, reach(place), { ...opts, timeoutMs: deadline - clock(), log: legLog });
+    // 502/503: the 493 Escape fallback is the old host's no-plan fallback
+    // (`planEscapeGoal`/the exit door press), not a pre-leg outside trip on
+    // every leg. Run the outside goal only when this leg has no plan (the
+    // trapped hall), so the 8-NPC patrol does not leave/enter every leg.
+    if (code === 2 && noPlan !== null) {
+      if (await runBrain(session, reach("outside"), { ...opts, timeoutMs: Math.min(5000, deadline - clock()) }) === 0) {
+        opts.log?.("patrol: escape outside");
+      }
+    }
     let retried = false;
     let outcome = patrolLegOutcome(code, noPlan, consecutiveSkips, retried);
     if (outcome.action === "retry") {
@@ -215,10 +220,6 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
       outcome = patrolLegOutcome(code, retryNoPlan, consecutiveSkips, retried);
     }
     if (outcome.action === "propagate") return code;
-    if (outcome.action === "stop") {
-      opts.log?.(`patrol: stop after ${outcome.consecutiveSkips} dead legs`);
-      return 2;
-    }
     if (outcome.action === "skip") {
       opts.log?.(`patrol: skip leg=${place} reason=${noPlan ?? "unknown"}`);
       consecutiveSkips = outcome.consecutiveSkips;
