@@ -1,9 +1,9 @@
 // ARCHITECTURE: Composition root for the authoritative arena. No Node imports;
 //   main.ts serves it over HTTP, and solo attaches a memoryPair directly.
 // Wiring: main.ts and solo → createArenaHost → EngineWsServer; main.ts also
-//   reads npcPatrolPlaces for the 495 external NPC launcher. Sub-hosts are
-//   built below in dependency order and shared through the returned
-//   ArenaSession.
+//   reads npcPatrolPlaces for the 495 external NPC launcher (the 504 team's
+//   reachable base places). Sub-hosts are built below in dependency order and
+//   shared through the returned ArenaSession.
 // Order: doors and elevators are constructed before startHostLoop. Reordering
 //   breaks door use on the first tick.
 // Invariants: SnapshotStore's two maps hold the same jobs (mutual
@@ -18,7 +18,8 @@ import { createPawnHealth, type SpawnPick } from "../shared/health.js";
 import { helloModel, parseModelFrame } from "../shared/model-choice.js";
 import { createPawnKit, createPickupHost } from "../shared/pickups.js";
 import { decodeMoveButtons } from "../shared/movements.js";
-import { canonicalJson, sceneGraphPayload, sha256Hex } from "../shared/scene-graph.js";
+import { canonicalJson, placeAt, sceneGraphPayload, sha256Hex, type ScenePortal } from "../shared/scene-graph.js";
+import { planRoute, type Gate } from "../shared/nav/route.js";
 import { spawnFrame } from "../shared/spawn-frame.js";
 import { createArenaDoors, createDoorBlockers } from "./doors.js";
 import { createArenaElevators } from "./elevators.js";
@@ -126,12 +127,45 @@ export type ArenaSession = {
 };
 
 /**
- * The host's walkable place ids in baked-region order: the 493 patrol's place
- * list and the set the old host wander sampled.
- * @post A fresh array; absent regions are an empty list.
+ * The team's reachable patrol places in baked-region order: the places in the
+ * team's base building (the building of its player pad) reachable from that pad
+ * with the locked doors closed. Without a team, the union of the player teams'
+ * lists. The 108 all-region list (the locked/other-team/outside places) is not
+ * the patrol.
+ * @post A fresh array; absent regions/scene graph or an unknown team are an
+ *       empty list; a locked door is never crossed (the team holds no key).
  */
-export function npcPatrolPlaces(loaded: LoadedArena): string[] {
-  return (loaded.regions?.places ?? []).map((place) => place.placeId);
+export function npcPatrolPlaces(loaded: LoadedArena, team?: string): string[] {
+  const graph = loaded.sceneGraph;
+  const regions = loaded.regions;
+  if (!graph || !regions) return [];
+  const buildingOf = (placeId: string): string | undefined => {
+    const place = graph.placeById.get(placeId);
+    return place !== undefined && "building" in place ? place.building : undefined;
+  };
+  const teamIds = team === undefined
+    ? [...new Set(loaded.playerSpawns.map((spawn) => spawn.team).filter((id): id is string => id !== undefined))]
+    : [team];
+  const bases: Array<{ pad: { x: number; y: number; z: number; yaw: number; id: string; team?: string }; building: string }> = [];
+  for (const id of teamIds) {
+    const pad = loaded.playerSpawns.find((spawn) => spawn.team === id);
+    if (!pad) continue;
+    const place = placeAt(graph, pad.x, pad.y, pad.z);
+    const building = buildingOf(place.id);
+    if (building !== undefined) bases.push({ pad, building });
+  }
+  if (bases.length === 0) return [];
+  const gate = (portal: ScenePortal): Gate => {
+    if (portal.kind !== "door") return "open";
+    return portal.locked === true ? "locked" : "closed-unlocked";
+  };
+  return regions.places
+    .map((place) => place.placeId)
+    .filter((placeId) => {
+      const building = buildingOf(placeId);
+      if (building === undefined) return false;
+      return bases.some((base) => base.building === building && planRoute(graph, base.pad, placeId, gate, { elevators: true }).ok);
+    });
 }
 
 /**

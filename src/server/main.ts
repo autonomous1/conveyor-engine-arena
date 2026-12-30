@@ -336,10 +336,13 @@ function ceBotPath(): string {
 
 /**
  * The external NPC plan: one ce-bot per host NPC, its team from the 4v4 team
- * files, and the host's place list as the patrol.
+ * files, and the team's reachable base places rotated by the seat within the
+ * team (the 504: the 4 alpha/4 bravo start at different places).
  * @post The 4v4 team file with the most members at the seat wins; the host
  *       team is the file's id, never its display name; the ce-bot's model is
  *       the `npc-default` sentinel the host ignores, so an NPC keeps its model.
+ *       Each seat's `--goal` is the team's `npcPatrolPlaces(loaded, team)`
+ *       rotated by its index among the team's seats.
  */
 export async function npcLaunchSpecs(opts: {
   loaded: LoadedArena;
@@ -367,8 +370,7 @@ export async function npcLaunchSpecs(opts: {
       // A malformed team file is not an NPC roster; the seat has no team.
     }
   }
-  const places = npcPatrolPlaces(opts.loaded);
-  const goal = `patrol:${places.join(",")}`;
+  const placesByTeam = new Map<string, string[]>();
   const timeoutS = opts.timeoutS ?? 86_400;
   const ceBot = ceBotPath();
   const cwd = repoRoot();
@@ -381,6 +383,15 @@ export async function npcLaunchSpecs(opts: {
     const member = team.members.find((row) => row.seat === agent.id);
     if (!member) continue;
     const name = member.name && member.name.length > 0 ? member.name : `npc-${agent.id}`;
+    let places = placesByTeam.get(team.id);
+    if (places === undefined) {
+      places = npcPatrolPlaces(opts.loaded, team.id);
+      placesByTeam.set(team.id, places);
+    }
+    const seats = [...team.members].sort((a, b) => a.seat - b.seat);
+    const offset = Math.max(0, seats.findIndex((row) => row.seat === agent.id));
+    const rotated = places.length === 0 ? [] : places.map((_, index) => places[(index + offset) % places.length]!);
+    const goal = `patrol:${rotated.join(",")}`;
     specs.push({
       seat: agent.id,
       name,
@@ -487,9 +498,10 @@ function startNpcLauncher(specs: readonly NpcLaunchSpec[], restartMs = NPC_RESTA
 
 /**
  * Start the 495 launcher after the host listens.
- * @post A missing/unreadable token, fewer than two places, a missing bundle or
- *       an uncovered NPC seat halts the launcher (not the host) with one log
- *       line; otherwise one ce-bot per NPC seat runs under the supervisor.
+ * @post A missing/unreadable token, fewer than two team places (the union of
+ *       the teams' reachable bases), a missing bundle or an uncovered NPC seat
+ *       halts the launcher (not the host) with one log line; otherwise one
+ *       ce-bot per NPC seat runs under the supervisor.
  */
 async function launchNpcInstances(
   loaded: LoadedArena,
@@ -541,8 +553,9 @@ async function launchNpcInstances(
 /**
  * Starts Arena Server.
  * @invariant With `opts.npcInstances`, one ce-bot child per host NPC is spawned
- *            from the host's place list and redirected seat/team; a missing
- *            token file halts the launcher, and close stops every child
+ *            from the team's reachable places rotated by seat and redirected
+ *            seat/team; a missing token file halts the launcher, and close stops
+ *            every child
  *            (test: the_launcher_spawns_external_npc_seats).
  */
 export async function startArenaServer(
