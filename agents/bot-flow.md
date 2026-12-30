@@ -6,7 +6,7 @@ single sources. The lane's state — containers, keys, writers, lifetimes — is
 `bot-model.md` §13. `agents/bot-kb.md` is the index; the codemap owns the module
 and line counts.
 
-*Last verified: 2026-12-27 @ 38d5b62.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## 1. Boot and connect
 
@@ -16,8 +16,11 @@ and line counts.
 the world with `createBotWorld`, optionally loads a preloaded scene graph or
 regions, opens a `SocketLike` (`socket.ts`; `node-socket.ts` wraps `ws`), and
 sends `helloFrame` — the fields of the browser's `connectLive` (`src/client/net.ts`)
-plus `name`. The welcome is parsed by `parseWelcomeExtras` (`src/shared/bot-protocol.ts`)
-and applied to the world; `WELCOME_MS` bounds the wait.
+plus `name`; the 492/498 hello also carries `seat`/`team`/`role`, which the 494
+host NPC seat reads. The welcome is parsed by `parseWelcomeExtras`
+(`src/shared/bot-protocol.ts`) and applied to the world; `WELCOME_MS` bounds the
+wait. The 495 launcher passes `--seat`/`--team`; the `npc` role selects the 505
+wander mission (506).
 
 Failures are typed: `BotAuthRejected` (4401/4403) and `BotRejected` (a non-auth
 refusal such as `SERVER_FULL`). A mid-sequence close is an abort, not a retry:
@@ -41,12 +44,13 @@ pickups, claims, `msg` batches, and grenade poses.
 
 The accessors are the brain's whole surface: `self`, `others`, `healthOf`,
 `door`/`doors`, `cabs`, `grenades`/`landed`, `claims`, `messages`, `playerIds`,
-`weapon`/`ammo`, `placeOf`, `summary`, `sceneGraph`/`sceneGraphHash`, `regions`, `teamOf`.
+`weapon`/`ammo`, `placeOf`, `summary`, `sceneGraph`/`sceneGraphHash`, `regions`,
+`spatialDAG` (the arena-1 `e9499bc4` DAG), `teamOf`.
 
 Two rings bound memory: `MSG_RING` keeps the last 64 signal rows and `messages()`
 returns a copy; `landed` keeps the last 16 stop poses. `pickupPlacements()`
 deliberately keeps taken ids, so a plan can still name them. The host roster is the team truth: `teamOf` classifies a pawn; the 302 friend/foe
-targets only the opposite team, an unknown team (a wander NPC) is neutral, and
+targets only the opposite team, a host NPC (team `npc`) is neutral, and
 the operator is never a foe.
 
 ## 3. The brain
@@ -64,7 +68,7 @@ budgets, the per-goal heuristic/action set, the `chooseCombatGoal` call, the saf
 retry and the 246 `replanWithout`), `brain/steps.ts` (the action-id step binders,
 `STEP_BINDERS`, the attack/pursuit helpers and `runAttack`) and the R3
 `brain/runtime.ts` (the typed step runtime). `runBrain`/`runMission` stay the
-entry; the 56-name public export surface is preserved. The frozen shared planner
+entry; the 50-name public export surface is preserved. The frozen shared planner
 (`src/shared/bots/goap.ts`) with the shared actions, goals, cover and state is
 unchanged.
 
@@ -77,8 +81,10 @@ alternative-stand penalty (`doctrine.plan.altStandPenaltyM` 1.0), the settle
 (`D.attack.faceSettleMs`), the fire band (`D.attack.fireMinM`/`fireMaxM`), the
 retreat (`D.attack.retreatHp`/`retreatThreats`/`retreatThreatM`) and the movement
 windows are the doctrine's. `brain-genome.ts` (`GENE_SPECS`) and
-`brains/brain-search.json` are the bounded GA whitelist (43 → 45 genes with the
-two R3 plan keys); `getGene`/`setGene` never mutate the input.
+`brains/brain-search.json` are the bounded GA whitelist (52 genes; the 470 A
+`creepFloor` is the latest; the 420 <=50 cap test remains red); `getGene`/
+`setGene` never mutate the input. The 508 migration puts the 505/506 mission in
+`brain.ts`, which is 1,544 lines vs the 355 thin-entry budget (test red).
 
 ### The R3 step runtime (355)
 
@@ -99,80 +105,66 @@ door and 8-bot door/cover rows at R2, corridor 15/16, room 16/16 (aggregate
 readiness remain before R5. The runtime check is 11/11
 (`test/bot-nav-runtime.test.ts`).
 
-### The navigation seam (R1)
+### The navigation seam and crossing
 
 `nav/` is the one movement source: `nav/service.ts` (`NavTarget` — goTo,
 goToDoor, crossPortal, standAt, standAlt, ride, rideTo, unlock, pickup, walkPoint —
-`Navigator.navigate`, and the typed `NavState`: plan/stand/resolvedStand/
-standYawSet/operatorId/sticky/collected/resolveStand/worldState), `nav/move.ts`
-(the constants, geometry helpers, `createWalker`, `LowLevelNav`,
-`pursuitStalled`/`approachStalled`), `nav/navigate.ts` (`navigateCrossPortal`/
-`pressDoor`), `nav/failures.ts` (`NavFailureReason`, the six typed reasons),
-`nav/types.ts` and `portal-queue.ts` (`PortalQueue`: FIFO within a priority, one
-granted bot per door, release grants the next, TTL). A plan step maps to a
-`NavTarget`; the brain calls `navigator.navigate`. The old `beginDoor`/
-`chooseStand`/`walkToPlace` fallbacks (rank chain, `shut-near-side`, `landing`,
-`dewedge`, door reroute, `queue-unreachable`) are deleted (344); the 325 team-door
-pin/step is one source (`TEAMDOOR` is the hall→outside leaf nearest the team
-centroid; no far-side door → no step), and the 325b queue holds (`QUEUE wait`/
-`stand-wait`, bounded by `queueHoldMs`) remain.
+`Navigator.navigate`, the typed `NavState`), `nav/move.ts` (the constants,
+geometry helpers, `createWalker`, `planPointDag`/`planDagLegs`, the 402/403
+`planWedge`), `nav/navigate.ts` (`navigateCrossPortal`/`pressDoor`),
+`nav/failures.ts` (the typed reasons), `nav/types.ts` and `portal-queue.ts`
+(`PortalQueue`). The 469 `beginStand` wedge guard and 470 A `creepFloor` are in
+`src` (471); the 466/468 are history. A crossing is the 327/405 `crossPortal`
+macro: 405 token, 419 rank gate (lead first; followers wait on the prior done
+claim), live queue-head slot, align, press, cross, doneClaim, clear ≥1.5 m,
+release. The 464 press also accepts `doorInReach`; the R3 runtime owns the one
+retry; no alternate-target fallback.
 
-A crossing is the 327/405 `crossPortal` macro: request the 405 token, obey the
-419 rank gate (the lead rank 0 first; followers wait on the previous rank's done
-claim), follow the live queue-head slot, align, press, cross, write the done
-claim, clear ≥1.5 m and release. The follower's `arrived` remains the arrival
-contract (336), and the 464 press also accepts `doorInReach` (the pawn capsule
-already in the host's use volume) when the follower's 0.2 m arrival stops short.
-The token releases on goal/abort/failure/clear; the R3 runtime owns the one retry;
-no alternate-target reroute remains (`alternateTargets=0`; the 344 rows are the
-337/340 baseline). The 466 proto POC removed the 447/451 `standTarget` narrow for
-an outside `stand:point`; the 467 migration is in `src/brain.ts`, and the 468
-test rescope dropped the two over-specified `code=0` assertions (39 tests,
-35/4). The 469 proto POC adds the `beginStand` wedge-arrival guard (the false
-`done` now retries/fails) but is not migrated; its witness still ends `code=2`
-at the arm wall. The 469 reach blocker is the 409 terminal brake's 0.70 m dead
-zone at rest, not the follower's arrival radius; 470 is the bounded follower
-spike.
+### The DAG point nav and follower (486-489; 496)
 
-### The 412 DAG range-finder (partial, gym/probe)
+The 486 removed the occupancy grid from the bot nav and added `planPointDag`;
+488/489 added the 488 place/outside route (`planDagLegs`, the outside visibility
+fallback, the exact segment-rect clearances). The 412 `nav/dag-sensor.ts`
+(`createDagRangeSensor`) and `nav/gap.ts` (`createGapPlanner`) are the production
+follower local: `nav/follow.ts` is the R2d ORCA plus exact capsule/AABB probes
+and the DAG sensor/gap (no `cellBlocked`, no grid); `fitWish`/`noteProgress` hand
+a blocked path or stalled progress to the gap planner. The 490 shared DAG route
+was added and then removed by 496; the shared `planPath`/`planLegs`/grid/follower
+port is gone. The 412/486/489 point nav is the production walk; the shared
+`src/shared/nav/{path,legs,grid,follow}.ts` keep only `planWedge`, `NavCache`,
+`navBoxes`/`spec*` and the stand/follow helpers. The shared grid/route port is
+not the bot's nav.
 
-`nav/dag-sensor.ts` (`createDagRangeSensor`) is the 412 DAG range-finder: the
-full/sliding/attention fan (sliding/attention within a 12-ray budget), a
-world-space surface cache and a fresh dynamic overlay for shut doors, lifts, mesh
-props and pawns. `nav/gap.ts` (`createGapPlanner`) is the follow-the-gap local
-planner: goal-in-gap steering, commit/hysteresis, final approach, the 392
-terminal braking and the 416 `escapeNow` shared wedge; it reports the 405
-token-wait and never opens a door. The DAG nav is **partial**: only the 412 gym
-(`tests/dag-gym.ts`, `--tree proto`) consumes these two modules today; the
-production brain still uses the shared `planPath`/`planWedge` route/grid seam and
-the R2 follower. The 413 exact static DAG and the dynamic overlays (421/422
-`doorLeafBox`, 429 lift boxes) are in the shared/host layer; the 460/463/465/467
-proto→src migrations are in `src`; the 469 proto POC adds the beginStand guard
-and is not migrated. The 412 gate is not met: 2-bot hall/reverse/door cells still
-have wall/peer/door failures, the 415 arm/416 safety/outside tests are red, and
-the 466 4/4 code=0/2-bot gate and the 469 witness reach are not achieved (the
-469 reach blocker is the 409 terminal-brake dead zone; 470 is the follower
-spike). The 468 rescope passes the outside/inside rewrite proof; the four known
-reds remain.
+### The host NPC wander stack (491-508)
 
-### The R2 follower (351)
+491 proved the in-process bot-client could run against `createArenaHost`; 492
+added the seat/team/role hello and `probePath`; 494 made the host NPC seat
+first-class (id/place/team/loadout preserved, not a player pad); 495 added the
+host `ce-bot` launcher (`npcLaunchSpecs`, `build:bot`, `/arena.json`, token,
+restart); 496 removed the host `bot-brain`/`bot-sense`/`WanderNav` and the shared
+nav port; 501 removed the dead host label/fire hooks. 505 added the standalone
+`npc-default` goal set (`wander`/`escape`/`evade`/`fightback`) and `nav/wander.ts`
+(old `judge`/`WanderNav` sampler); 506 `missionForRole` makes the `npc` role own
+wander even when the 495/504 launcher passes `--goal patrol:<team places>`;
+507 added the command-host `wander` and the 16-seat `--npc --teams` shell; 508
+migrated the 505/506/507 stack into `src`. The 8 host NPCs are external bot-client
+instances; the team/soldier seats keep the team patrol. The 505 no-target
+(minTargets 2), the 507 target threshold, the 508 thin-entry red, the 486 hunt
+timing and the 485 wall are separate.
+
+### The R2 follower
 
 The R2d bot-local follower (`nav/follow.ts`: `createBotFollower`/`BotFollower`;
-`nav/velocity.ts`: `VelocityBook`/`createVelocityBook`) replaces both R1
-`makeFollow` sites inside the seam. It is a strategy behind `Navigate`, not a
-new planner: the preferred velocity comes from the path lookahead, ORCA
-half-planes/`linearProgram2` adjust it, the full `linearProgram3` is the
-fallback; the shared safety (`shouldYield`, the side push/slide, the probes, the
-contact-hold) is re-expressed alongside. The shared `src/shared/nav/follow.ts`
-is unchanged. The tunables are `doctrine.nav.*` (`neighborDistM` 3.0,
-`timeHorizonS` 2.0, `portalZoneM` 2.5, `portalSpeedScale` 0.7, `stuckTicks` 40)
-and the five new `doctrine.nav` genes (38 → 43) in `brain-genome.ts`/
-`brains/brain-search.json`; the two R3 `doctrine.plan` genes take the whitelist
-to 45. The 348 removed the 315/322 target-machine
-avoidance and the `walkToPoint` pawn cost; the 330/348/349/350 are the POCs and
-351 is the coder migration. The R2 exit is functional (2-bot 2/2; 8-bot door
-6/8; 16-bot 30 s 16/16, 25 s 15/16), with the R2d contacts/wall still above the
-R1 final; the 0 collisions/0.5 bot/s/stuck readiness remains before R5.
+`nav/velocity.ts`: `VelocityBook`/`createVelocityBook`) remains the ORCA
+follower: the path lookahead/preferred velocity, ORCA half-planes/`linearProgram2`
+and the `linearProgram3` fallback; the shared safety (`shouldYield`, probes, slide)
+is re-expressed alongside. The 486/489 changed the local avoidance from the occupancy
+grid to the exact capsule/AABB probes plus the 412 DAG sensor/gap; the tunables
+are `doctrine.nav.*` (`neighborDistM` 3.0, `timeHorizonS` 2.0, `portalZoneM` 2.5,
+`portalSpeedScale` 0.7, `stuckTicks` 40) and the 470 A `creepFloor` (0.08).
+The 488/489 path/follower is the production; the shared follower was removed by
+496. The 415/416 0-collision gate, the 484/486/488 wall tables and the 505
+no-target remain the readiness gaps.
 
 ### The hunt, cover and arm
 
@@ -197,9 +189,11 @@ timeout; 4 auth/seat.
 **Owns:** the text order into the planner's goal.
 
 `parseMission` (`missions.ts`) is the only text surface: `reach:<place>`,
-`retrieve:<pickup>@<place>`, `patrol:<place,place,…>`, `stand:<x>,<y>,<z>[,yaw]`,
-`stand:door:<id>[:in|:out]`, and `idle`. It returns a `Mission` — one goal, a
-patrol loop, or a stand target; execution is `brain.ts`.
+`retrieve:<pickup>@<place>`, `patrol:<place,place,…>`, `wander`,
+`stand:<x>,<y>,<z>[,yaw]`, `stand:door:<id>[:in|:out]`, and `idle`. It returns a
+`Mission` — one goal, a patrol loop, a wander loop, or a stand target; execution
+is `brain.ts`. `missionForRole` maps the `npc` brain role to `wander` and leaves
+every other role's parsed mission (the team/soldier patrol) unchanged (506).
 
 ## 5. Mailbox and the command surface
 
@@ -210,12 +204,14 @@ patrol loop, or a stand target; execution is `brain.ts`.
 `transcript.ndjson`, and `notes.md`. A row is returned at most once until the
 inbox is truncated; `NOTE_MAX` bounds the note text.
 
-`createCommandHost` (`commands.ts`) is the production interface: **22 typed
-handlers** (`arm`, `goto`, `stand`, `path`, `gotoAt`, `walk`, `reload`, `hunt`,
-`patrol`, `retrieve`, `getkey`, `projectile`, `seekHealth`, `takeCover`,
-`returnFire`, `retreat`, `rearm`, `survive`, `defend`, `assault`, `regroup`,
-`brain`), `dispatch`, `status`, `abort`, and the `CommandResult`/`CommandArtifact`/
-`CommandStatus` shapes. One dispatch at a time; `TASK_TIMEOUT_MS` (180 s) clamps
+`createCommandHost` (`commands.ts`) is the production interface: **23 command
+names** (`arm`, `goto`, `stand`, `path`, `gotoAt`, `walk`, `reload`, `hunt`,
+`patrol`, `wander`, `retrieve`, `getkey`, `projectile`, `seekHealth`,
+`takeCover`, `returnFire`, `retreat`, `rearm`, `survive`, `defend`, `assault`,
+`regroup`, `brain`), `dispatch`, `status`, `abort`, and the
+`CommandResult`/`CommandArtifact`/`CommandStatus` shapes. The 507/508 `wander`
+handler runs the 505 wander mission only for a policy with the `wander` goal
+(the npc role); a soldier seat gets `not-npc`. One dispatch at a time; `TASK_TIMEOUT_MS` (180 s) clamps
 a task; the packed status is trimmed to `MAX_TEXT` (256) for the host's text
 frame. The `brain` command validates a JSON brain under `brains/` (≤64 KiB, the
 closed schema, `force` preempts a busy task) and swaps the live seat's brain; the
@@ -269,23 +265,28 @@ step runtime reads no wall clock/random; its entries are per brain run and the
 ## 8. Single sources
 
 The bot imports, never copies: `bot-protocol.ts`, `wire.ts`, `arena-view.ts`,
-`health.ts`, `hitscan.ts`, `look.ts`, `pickups.ts`, `nav/follow.ts`, `nav/stand.ts`
-(the R3d `alternativeStandPoint`), `bots/actions.ts` (the R3d
-`alternativeStandAction`) and `bots/goap.ts` live in `src/shared/`, one file each,
-shared with the host and the browser.
+`health.ts`, `hitscan.ts`, `look.ts`, `pickups.ts`, `nav/route.ts`,
+`nav/regions.ts`, `nav/stand.ts`, `nav/follow.ts` (the retained helpers), and the
+shared robot core (`bots/actions.ts`, `bots/goap.ts`, `bots/arbiter.ts`,
+`bots/state.ts`) live in `src/shared/`. The old host bot brain/sense was removed
+by 496; the shared core is the bot-client's robot core, including the host NPC
+instances.
 
 The bot's own movement seam is one source: `nav/service.ts` (`Navigator`/
 `NavState`/`LowLevelNav`), `nav/navigate.ts` (`navigateCrossPortal`/`pressDoor`),
-`nav/move.ts` (the low-level helpers and `pursuitStalled`/`approachStalled`),
-`nav/types.ts`, `nav/failures.ts`, `portal-queue.ts`, and the R2 `nav/follow.ts`
-(`createBotFollower`/`BotFollower`)/`nav/velocity.ts` (`VelocityBook`/
-`createVelocityBook`); the brain modules import it. The R2 tunables are
-`doctrine.nav.*` (`DEFAULT_DOCTRINE.nav`); the R3 plan keys are
-`doctrine.plan.exhaustedWaitMs`/`altStandPenaltyM`; the whitelist is 45 genes.
+`nav/move.ts` (`planPointDag`/`planDagLegs`/`planWedge`, the low-level helpers),
+`nav/types.ts`, `nav/failures.ts`, `portal-queue.ts`, `nav/dag-sensor.ts`,
+`nav/gap.ts`, `nav/wander.ts`, and the R2 `nav/follow.ts` (`createBotFollower`/
+`BotFollower`)/`nav/velocity.ts` (`VelocityBook`/`createVelocityBook`); the brain
+modules import it. The R2 tunables are `doctrine.nav.*`; the 470 A `creepFloor` is
+`doctrine.nav.creepFloor`; the R3 plan keys are `doctrine.plan.*`; the whitelist is
+52 genes (420 cap red).
 The resolved brain is one source: `brain-json.ts` (`DEFAULT_DOCTRINE`,
 `resolveBrainFile`/`loadBrain`) and `brain-genome.ts` (`GENE_SPECS`); the GA
 whitelist is `brains/brain-search.json`; the team files are `teams/*.json` read by
-`team-json.ts`. The shared `src/shared/nav/{route,legs,grid,path,follow,stand}.ts`
-remain the geometry/follower/stand sources. The 412 `nav/dag-sensor.ts`/
-`nav/gap.ts` are the DAG gym/probe sources; they are not wired into the
-production brain.
+`team-json.ts`. The shared `src/shared/nav/{route,regions,path,legs,grid,follow,stand}.ts`
+remain the route/region/stand/AABB helper sources; the 496 removed the shared
+grid/follower/planPath/planLegs port. The 412 `nav/dag-sensor.ts`/`nav/gap.ts` are
+the production bot follower sources; the 505 `nav/wander.ts`/`brains/npc-default`
+are the host NPC wander stack; the 508 migration put the 505/506/507 stack in
+`src`.

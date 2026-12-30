@@ -6,7 +6,7 @@ The frame budget table (§11), the invariant index (§12), the client state mode
 ones, so a task that names `client-kb` §13 still means this §13.
 `agents/client-kb.md` is the index.
 
-*Last verified: 2026-12-05 @ ef07fea.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## 11. Frame budget table
 
@@ -68,7 +68,7 @@ internals are the linked sections and the codemap. `S`/`B`/`X`: see
 | KB-client-13.1-7 | S | sound system | `sfx`, `pickupSounds`, `doorSounds`, `elevatorSounds` | §8 | effect name → voices | boot, host frames | page-lifetime; unlock listeners removed |
 | KB-client-13.1-8 | S | elevator rooms | `elevatorRooms` | `createElevatorRooms` | cab id → room | `applyCab` | page-lifetime |
 | KB-client-13.1-9 | X | kernel client | `client` | `EngineClient` | entity id → interpolated pose; owned id | `link` | per session, kernel-owned (§3–§4) |
-| KB-client-13.1-10 | S | diagnostics and debug hooks | `diag`, `fireDebug`, `botLabels`, `pushModel` | §10 | — | boot | page-lifetime |
+| KB-client-13.1-10 | S | diagnostics and debug hooks | `diag`, `fireDebug`, `botLabels`, `pushModel` | §10; the `botLabels` option is host-unused after the 496/501 host label removal (the protocol/render stay) | — | boot | page-lifetime |
 | KB-client-13.1-11 | S | QA surface | `installQaApi` | `QaApi` | — | boot when `qa` | only with `qa` |
 <!-- /generated -->
 

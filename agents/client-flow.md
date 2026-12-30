@@ -10,7 +10,7 @@ described. The client's state model (§13) is the model half,
 Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 16 agents (`loadArena()`); 630 tests at that commit; 757 on 2026-11-21 (755 pass, 2 skipped). Target frame is 16.7 ms at 60 Hz.
 
-*Last verified: 2026-12-05 @ a5d6c6b.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## 1. Boot and composition
 

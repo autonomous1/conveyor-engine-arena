@@ -9,28 +9,33 @@ The host's state — containers, keys, writers, lifetimes — is §13, in
 `agents/host-model.md`. A task's **Knowledge base** slot names the half it
 needs; `agents/host-kb.md` is the index.
 
-Scale on the reviewed tree (`984e20a`, 2026-11-14): **1,618** live collision
-AABBs, **98** doors, **4** elevator cabs, **156** pickups, **16** wander agents.
+Scale on the current tree (`4be44fa`, 2026-12-30): **1,654** live collision
+AABBs, **98** doors, **4** elevator cabs, **192** pickups, **8** host NPCs and
+**9** player agents.
 The arena loader is `src/server/world-loader.ts`; the numbers come from
 `world.listObstacles()`, `view.doors`, `view.elevators`, `view.pickups`, and
 `agents` after `loadArena()`.
 
-*Last verified: 2026-12-27 @ 428f6d6.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## 1. Boot and composition
 
 **Owns:** assembling one authoritative arena from the manifest and socket
 server; nothing here runs per tick.
 
-`startArenaServer` (`src/server/main.ts`) loads the arena, then calls
-`createArenaHost` (`src/server/main.ts` → `src/server/arena-host.ts`).
-Inside `createArenaHost` the order is deliberate: fire, bot sense, bot brain,
-then elevators/doors, then `startWanderLoop`. Fire is built before the brain
-because FightBack needs `fireAsBot` and `forgetBot`
-(`src/server/arena-host.ts`); doors and elevators are built before the
-loop because the first tick already steps cabs and blockers
-(`src/server/arena-host.ts`). Reordering this wiring silently disables bot
-shooting or leaves the first tick without door collision.
+`startArenaServer` (`src/server/main.ts`) loads the arena, calls
+`createArenaHost` (`src/server/arena-host.ts`), awaits `sceneGraphReady`, serves
+HTTP/WS, and then, when `npcInstances` is true, `launchNpcInstances` builds
+`npcLaunchSpecs` and `startNpcLauncher` spawns one `ce-bot` per host NPC. Inside
+`createArenaHost` fire, health, elevators/doors are constructed before
+`startHostLoop`; there is no host bot sense/brain (496). The main entry passes
+`holdNpcs` true, so the host runs only the plant and the external bot-client
+instances drive the NPC seats. The launcher needs `ARENA_NPC_TOKEN_FILE`; a
+missing token halts it with the host still up, and `--no-npcs`/`ARENA_NO_NPCS`
+skips it. The 498 CLI forwards `--seat`/`--team`; the 506 `missionForRole` makes
+the `npc` role run the 505 wander mission, while team/soldier seats keep the
+launcher's patrol goal. The old `fireAsBot`/`forgetBot`/`useDoorAs` and host bot
+labels were removed (501); fire and doors are the player-frame paths.
 
 The session object is the only surface (`ArenaSession` in the codemap). `attach`
 (`src/server/arena-host.ts`) owns per-connection inbound frames and the two
@@ -45,8 +50,8 @@ keeps the revocation list — host state, §13.2.
 
 **Owns:** everything that changes authoritative state without a client frame.
 
-`startWanderLoop` (`src/server/game.ts`) is the only `setInterval` on the
-path, 50 ms (`TICK_MS`). One tick, in order:
+`startHostLoop` (`src/server/game.ts`) is the only `setInterval` on the path,
+50 ms (`TICK_MS`). One tick, in order:
 
 1. Drain gateway timeouts; `clearInput` + `held.drop` (`game.ts`).
 2. Build the owned-entity set from connected clients; drop held
@@ -54,21 +59,22 @@ path, 50 ms (`TICK_MS`). One tick, in order:
 3. `noteArenaInterest(server)` sets every session's interest radius
  (`game.ts`, called each tick after the owned set).
 4. `elevators.step(MOVE_DT)` returns riders (`game.ts`).
-5. Per agent: riders skip input; dead agents latch fall/idle; unowned players are skipped; owned agents take held
- input through `enqueueOwnedMove`; unowned bots run
- `steerUnownedWander` then `stepUnownedWander`.
+5. Per agent: riders skip input; dead agents latch fall/idle; unowned agents
+ (including the host NPCs until a bot-client seats them) are skipped; owned
+ agents take held input through `enqueueOwnedMove`. There is no host NPC AI or
+ unowned wander (496).
 6. Respawn timers.
 7. `commitShielded` for riders/noclip, else `world.commit`.
 8. `onTick`: `claimHost.tick(now)` + `msgHost.tick(now)` (one `Date.now()` per
- tick), then pickup grant + obstacle release, grenade tick, bot
- sense, bot brain, bot labels — in that order (`arena-host.ts`).
+ tick), then pickup grant + obstacle release, grenade tick (`arena-host.ts`).
+ The host does not run bot sense/brain/labels (496/501).
 9. Publish replication envelopes and send one snapshot per client
  (`game.ts`), then health frames and audit.
 
 The order is a contract: pickups run before `grenades.tick`, so a grenade swept
-on this tick sees the post-pickup obstacle array; bot sense runs after the
-pickup/commit so it reads the tick's final world. A reorder makes pickup and
-grenade interactions depend on tick parity.
+on this tick sees the post-pickup obstacle array. A reorder makes pickup and
+grenade interactions depend on tick parity. The host's NPCs are external
+bot-client instances; their AI does not run in this loop.
 
 **Sequence: one tick's snapshot (`host §2`; the snapshot path is `host §10`).**
 
@@ -116,7 +122,7 @@ sequenceDiagram
 
 ## 4. Collision and the floor index
 
-**Owns:** the 1,618-box obstacle array and the grid that makes floor and
+**Owns:** the 1,654-box obstacle array and the grid that makes floor and
 hitscan queries sub-linear.
 
 `floorIndexFor(boxes)` (`src/shared/movements.ts`) is a `WeakMap` keyed by
@@ -208,31 +214,41 @@ per body, not per tick; `bodies` has no cap (`throwAs` pushes).
 Gate rate is 1/s and grenade life is 4 s, so one client can keep ~4 bodies
 alive; 16 clients can keep ~64.
 
-## 8. Bots and nav
+## 8. Host NPCs and navigation
 
-**Owns:** the per-bot decision work the loop triggers, and the caches that make
-it affordable.
+**Owns:** the host NPC seat and the external bot-client instances; the host no
+longer runs an NPC brain, sense or wander loop.
 
-The loop calls `steerUnownedWander` then `stepUnownedWander` per unowned agent
-(`game.ts`). `steerUnownedWander` (`game.ts`) builds
-`doorFlags` (`game.ts`) every tick per agent, which asks
-`nav.liveDoors()` (`arena-host.ts` → `doorHost.snapshot()`, `doors.ts`)
-and allocates a fresh sorted 98-row array. It also allocates `followOthers`
-(`game.ts`) per agent per tick. Route work is cached by
-`createRoadCache` (`src/shared/nav/route.ts`), region overlays by
-`overlayShutDoors` (`src/shared/nav/regions.ts`), nav grids by `navBoxes`
-(`src/shared/nav/grid.ts`). The arbiter is latched per mind
-(`src/shared/bots/arbiter.ts`); its latches survive a calm reading until
-outside.
+The 494 seat owns an NPC agent (id, place, team, loadout) without moving it to
+a player pad; the 495 launcher starts one `ce-bot` per host NPC from
+`packages/bot-client/dist/ce-bot.mjs`, with `npcLaunchSpecs`/`npcPatrolPlaces`
+(495/504) and the 498 CLI `--seat`/`--team`. `npcPatrolPlaces` scopes each seat
+to the team base building's reachable places (team a 10, team b 10, union 20)
+with locked doors closed; `npcLaunchSpecs` rotates the team list by seat. The
+launcher passes `--goal patrol:<team places>`; the 506 `missionForRole` makes
+the `npc` role run the 505 wander mission (the standalone `npc-default` goal
+set `wander`/`escape`/`evade`/`fightback`, the old `WanderNav` sampler), while
+team/soldier seats keep the parsed patrol. The 508 migrated the 505/506/507
+stack into `src`; the 507 `--npc` combined shell is a probe. The 493 driver's
+old-host reference remains a separate 496 leftover.
+
+The 496 deleted `bot-brain.ts`, `bot-sense.ts`, `WanderNav` and the shared nav
+port; the 501 removed `bot-label`/`botDebug`/`useDoorAs`/`fireAsBot`/`forgetBot`.
+The host loop is plant-only (`startHostLoop`); the 8 NPCs are external
+bot-client instances. `ArenaSession.botSense` is gone; the 494 seat and 495
+launcher stay. The host's `planRoute`/`regions` still serve `npcPatrolPlaces` and
+the route helpers; the shared `planPath`/`planLegs`/grid/follower are gone (496).
 
 **The exact DAG and the dynamic blocker overlay.** `world-loader.ts` loads the
 raw `web/game/spatial-dag.json` as the static DAG (7,080 triangles, 182 nodes,
-hash `5bd3942c`); `withDagAabbs` is gone. The 1,654 `view.aabbs` remain the host
+hash `e9499bc4`); `withDagAabbs` is gone. The 1,654 `view.aabbs` remain the host
 collision set; the host's collision and shot paths are unchanged. The manifest
 marks the elevator lift boxes `mesh: true`/`source: "lift:<id>"`;
 `arena-host.ts` composes `liftBoxes()` into spawn/claim, cover/LOS and
-`hasLineOfSightDag`. `shutDoorBoxes` now returns the host `doorLeafBox`
+`hasLineOfSightDag`. `shutDoorBoxes` returns the host `doorLeafBox`
 (yaw/hinge/sill y); the host's `doorLeafBox` and the 1,654 AABBs are unchanged.
+The bot-client's `nav/dag-sensor.ts`/`nav/gap.ts` (486-489) are the production
+point-nav local; the shared grid is gone.
 
 **Named collision telemetry.** The kernel records the last collision blocker
 per entity (`lastBlocker`). `blockedByFor` maps it to a named `BlockedBy`
@@ -244,7 +260,10 @@ resolves the client seat through the replicator with the gateway fallback. The
 welcome, query and per-tick fields are distinct; the bot's `BotSession` keeps
 the live and welcome fields separate. The host's 1,654 AABBs, collision radius
 and exact DAG are unchanged; the 423 bot reads its own snapshot `view.radius`
-for its collision radius.
+for its collision radius. The launcher's NPCs use the 506 role/mission; the
+508's 495 parity is the 8/8 movement. The 507 command-suite `--npc` shell and
+the 508 `wander` command host are the command surface; the 505 no-target,
+486 hunt timing, 508 thin-entry and 485 wall are separate.
 
 ## 9. Health, audit, pickups
 

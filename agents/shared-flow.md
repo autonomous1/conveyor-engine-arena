@@ -13,9 +13,10 @@ needs; `agents/shared-kb.md` is the index.
 Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 16 agents; 630 tests at that commit; 757 on 2026-11-21 (755 pass, 2 skipped). Task 19's host numbers (`sweepSegment` 753 µs,
 `floorIndexFor` rebuild 0.89 ms, `DoorBlockers.sync` 33 µs, `hasLineOfSight`
-3.8 µs, F1–F10/H1–H11) are cited, not re-derived.
+3.8 µs, F1–F10/H1–H11) are cited, not re-derived. Current (`4be44fa`, 2026-12-30):
+1,654 AABBs, 98 doors, 4 cabs, 192 pickups; 8 host NPCs + 9 player agents.
 
-*Last verified: 2026-12-27 @ 428f6d6.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## 1. Layer map
 
@@ -25,12 +26,15 @@ Baseline (`984e20a`, 2026-11-14): 1,618 boxes, 98 doors, 4 cabs, 156 pickups,
 | data model | `arena-view.ts`, `scene-graph.ts`, `pickups.ts`, `health.ts`, `audit.ts` | boot + tick | boot + snapshot | boot, tick, event |
 | geometry | `doors.ts`, `elevators.ts`, `building-profile.ts`, `svg-bounds.ts`, `map-frame.ts` | doors/elevators | scene build, use prompt | tick, frame, boot |
 | movement/collision | `movements.ts`, `hitscan.ts`, `look.ts`, `gamepad-map.ts` | owned step, fire, LOS | predicted step, shot, input | tick/frame |
-| nav | `nav/grid.ts`, `funnel.ts`, `regions.ts`, `legs.ts`, `route.ts`, `follow.ts` | bot replan | not used | per replan |
-| bots | `bots/*` | brain/sense/arbiter | not used | per tick |
+| nav | `nav/nav-boxes.ts`, `funnel.ts`, `regions.ts`, `route.ts`, `path.ts`, `legs.ts`, `follow.ts` | team patrol places/route/region helpers | not used | per query/plan |
+| bots | `bots/*` | the shared robot core (no host bot brain) | bot-client | per tick/plan |
 
 The host is the authority for movement, doors, health, and pickups; the client
-predicts only the camera and its own visual step; the bot-client and the host's bots import the frozen planner `goap.ts`
-(`src/shared/bots/goap.ts`, kernel-independent; both sides import the one file).
+predicts only the camera and its own visual step; the bot-client (including the
+host NPC instances) imports the frozen planner `goap.ts`
+(`src/shared/bots/goap.ts`, kernel-independent). The host no longer runs a
+separate bot brain/sense stack (496); its NPCs are the 495 launcher's bot-client
+instances.
 
 ## 2. Wire and protocol
 
@@ -147,40 +151,43 @@ the reference, `sweepSegment` is grenade-only and linear (F1).
 
 ## 6. Nav
 
-**Owns:** the exact static DAG and its dynamic blocker overlay, the occupancy
-grid, region graphs, route nets, the bounded start wedge and the follower.
+**Owns:** the exact static DAG and its dynamic blocker overlay, the region
+graphs, the shared route/portal rule, the bounded start wedge (`planWedge`), the
+retained AABB/spec helpers (`navBoxes`/`spec*`) and the retained shared
+stand/follow helpers. The occupancy grid, `planPath`/`planLegs` and the shared
+follower were removed by 496; the production bot point/place nav is
+`packages/bot-client/src/nav/{move,follow,dag-sensor,gap,wander}.ts` (486-489,
+505-508). The host uses `planRoute`/regions for `npcPatrolPlaces` and `navBoxes`
+for nav helpers.
 
-`navBoxes` (`nav/grid.ts`) flattens the view AABBs + door leaves into
-floor boxes; `buildGrid` (-ish) makes the occupancy grid.
-`overlayShutDoors` (`nav/regions.ts`) drops portals a shut leaf covers;
-`createRoadCache` (`nav/route.ts`) keeps one compiled net per gate
-signature; `planRoute`/`planLegs` consume it. `nav/legs.ts` memoizes
-`navBoxes` per walk (`boxes ??=`), so the 460 µs build is per replan, not per
-tick. `follow.ts` turns a path into an input frame and owns `doorStand` and the
-`doorPassage` strip.
-
-`portalAllowed`/`choosePortal`/`portalCandidates` (`nav/route.ts`; the 319) are
-the single portal rule: a hall↔outside step excludes the interior-room door and
-the far-leaf side; the legal set is the portal nearest the target then the pad.
-`actions.ts` grounds `goToDoor` with the runtime `PortalPreference` (the
-stand/target and the team centroid); `follow.ts` names an aperture wedge at 20
-ticks (`APERTURE_STUCK_TICKS`; `FollowStep.reason: "aperture"`) and the 324
-yield is `shouldYield` (the lower id leads, both directions).
+`navBoxes` (`nav/nav-boxes.ts`, re-exported by `grid.ts`) flattens the view
+AABBs + door leaves; `overlayShutDoors` (`regions.ts`) drops shut portals;
+`createRoadCache`/`planRoute`/`portalAllowed`/`choosePortal`/`portalCandidates`
+(`route.ts`) are the shared route/portal rule. The 490 `resolveDagNode`/
+`dagMacroPath` remain in `route.ts`; `planPath`/`planLegs`/`grid`/`follow` are
+removed. `legs.ts` keeps only the minimal `NavCache`; `follow.ts` keeps
+`shouldYield`/`wishTo`/`doorPassage`/`doorStand`/`Pose`/`Follow*`; `stand.ts`
+keeps the stand/R3d alternative helpers. The bot's `nav/move.ts` owns
+`planPointDag`/`planDagLegs` and the `planWedge` start escape; `nav/follow.ts`
+is the ORCA follower plus the 412 DAG sensor/gap local and exact capsule/AABB
+probes (no occupancy grid); `nav/wander.ts` is the 505 old host wander
+judge/sampler. The 402/403 start escape is `planWedge`; the 464 align/press gate
+is the shared `doorInReach` use-volume test.
 
 **The exact static DAG and the dynamic overlay (413/421/422/429).**
 `world-loader.ts` serves the raw `web/game/spatial-dag.json` as the static DAG
-(7,080 triangles, 182 nodes, hash `5bd3942c`); `withDagAabbs` is gone. The 1,654
+(7,080 triangles, 182 nodes, hash `e9499bc4`); `withDagAabbs` is gone. The 1,654
 `ArenaView` AABBs remain the separate host collision set. The dynamic half is
 composed at query time: `shutDoorBoxes` (`bots/cover.ts`) returns the host
 `doorLeafBox` (yaw/hinge/sill y) for every shut leaf, `elevatorDynamicBoxes`
 (`spatial-dag.ts`) selects the lift landing/door-frame AABBs contained within
 each elevator bounds ±0.25 m, and the 412 sensor adds mesh props and pawns per
 scan. `hasLineOfSightDag`/`traceHitscanDag`/`sweepDag` take these boxes as
-`dynamic`; the static DAG never carries a door, lift or pawn. The 402/403
-`planWedge` (`nav/path.ts`) is the bounded contiguous start escape, and the
-464 align/press gate is the shared `doorInReach` use-volume test. The grid/
-`navBoxes` route and the R2 follower remain the production walk; the 412 DAG
-sensor/gap (`nav/dag-sensor.ts`/`nav/gap.ts`) is the gym/probe and is partial.
+`dynamic`; the static DAG never carries a door, lift or pawn. The 486-489 bot
+point nav and follower are the production route; the 496 removed the shared
+`planPath`/`planLegs`/grid/follower port. The 490 shared DAG route was added and
+then removed by 496; the shared route keeps `planRoute`/portal/region and the
+DAG node/macro helpers.
 
 ## 7. Bots
 
@@ -194,10 +201,11 @@ priority factories (task 11 tags); the R3d `standAlt:<key>` alternative
 (`alternativeStandAction`, 359) and the clear-ring point (`alternativeStandPoint`
 in `nav/stand.ts`) are shared, so the bot and host ground the same stand actions.
 `arbiter.ts` latches Escape until outside
-and Evade under fire; `bot-brain.ts` calls `judge` per bot per tick
-(and again on the door path ). `sense.ts` owns the exit index and
-per-bot rows; `flee.ts` scores region centres; `aim.ts` is the pure RNG-driven
-shot solve. All take the RNG/clock from the caller.
+and Evade under fire; the bot-client's brain/`nav/wander.ts` (npcJudge) calls
+`judge`/the old priorities (505). The host's old `bot-brain.ts`/`bot-sense.ts`
+were removed by 496; the shared robot core remains for the bot-client. `sense.ts`
+keeps the shared sensor types; `flee.ts` scores region centres; `aim.ts` is the
+pure RNG-driven shot solve. All take the RNG/clock from the caller.
 
 ## 8. Determinism and injection
 
@@ -205,10 +213,11 @@ shot solve. All take the RNG/clock from the caller.
 
 No algorithm reads `Math.random`; no algorithm reads the wall clock except the
 two injected defaults: `createPawnHealth(now = Date.now())` (`health.ts`) and
-`losGate(clock = Date.now())` (`hitscan.ts`). `bot-brain`/`sense` inject a
-clock and `splitMix` RNG for bots; `goap.ts` and `aim.ts` state their
-determinism in their headers. A new hidden clock in shared would break bot
-replays and both hashes; the defaults are the only boundary.
+`losGate(clock = Date.now())` (`hitscan.ts`). The bot-client brain/follower
+inject a clock and `splitMix` RNG; the host's old bot brain/sense are gone (496).
+`goap.ts` and `aim.ts` state their determinism in their headers. A new hidden
+clock in shared would break bot replays and both hashes; the defaults are the
+only boundary.
 
 ## 9. Single-source table
 
@@ -227,17 +236,18 @@ The one real duplicate is door yaw; the two bodies are byte-identical today, and
 
 ## 10. Hot-path table
 
-Measured on this tree, Node v24.0.2, median of three runs unless noted. The
-task's calibration numbers are in parentheses where they differ by >2×.
+Historical measurements on the 2026-11-14 baseline, Node v24.0.2, median of
+three runs unless noted; the 486/496 nav rows below name the current consumer.
+The task's calibration numbers are in parentheses where they differ by >2×.
 
 | Shared call | Consumer / cadence | µs/call | Calls/s | Cost | Budget share |
 |---|---|---:|---:|---|---|
 | `pickDoorForUse` over 98 rows | client `overlapsDoor`, per frame | **26.6** (body 21.7 + build 4.9) | 60 | **1.60 ms/s** | 0.16% of 16.7 ms |
 | `doorUseVolume` ×98 | inside the pick | **14.7** | 60 | 0.88 ms/s | 68% of the pick |
 | `pickDoorForUse` over `view.doors` | host press, per event | **49.0** (cal. 126.4) | event | — | per press |
-| `judge` | host brain, 16 bots × 20 Hz | **0.38** (cal. 3.9) | 320 | 0.12 ms/s | 0.012% of 50 ms/tick |
-| `placeAt` | host brain/sense, ~2/bot/tick | **1.5** (cal. 5.8) | ~640 | 0.96 ms/s | 0.096% of tick |
-| `navBoxes` | per replan (`nav/legs.ts` memo) | **460** (cal. 1,218) | per plan | — | per plan, not tick |
+| `judge` | bot-client NPC/team brains (the host's old brain is gone, 496) | **0.38** (cal. 3.9) | bot ticks | 0.12 ms/s | 0.012% of 50 ms/tick |
+| `placeAt` | bot-client/host nav helpers | **1.5** (cal. 5.8) | per query | 0.96 ms/s | 0.096% of tick |
+| `navBoxes` | bot nav point/place planner / host team-place helper (no `planLegs` memo) | **460** (cal. 1,218) | per query/plan | — | per plan, not tick |
 | `revive` (16 entities) | client, per snapshot | **55** | 20 | 1.10 ms/s | 0.11% of the second |
 | `parseArenaFrame` | both, per frame | **0.9** (cal. 9.96) | 20–60 | ~0.05 ms/s | negligible |
 | `canonicalJson` (full graph) | host boot hash | **3,415** | once | 3.4 ms boot | boot-only |

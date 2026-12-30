@@ -4,7 +4,7 @@
 > cross-layer views, the trace matrix and three task recipes. A task's Knowledge
 > base slot still names one section; start here when it names none.
 
-*Last verified: 2026-12-27 @ 38d5b62.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## Start here
 
@@ -25,30 +25,30 @@ query a symbol instead.
 
 | Layer | File | Lines | What it is |
 |---|---|---|---|
-| host | [`host-flow.md`](host-flow.md) | 284 | boot, the 20 Hz tick, ownership, collision, doors, elevators, hitscan, bots, health, the exact DAG/blockedBy overlay, the match telemetry, the snapshot path |
-| host | [`host-model.md`](host-model.md) | 281 | the hot-path table, the invariant index (including the blockedBy telemetry), the state model, the quirks, the layer map |
-| shared | [`shared-flow.md`](shared-flow.md) | 245 | the layer map, the wire, the data model, geometry, movement, nav (the exact DAG + dynamic overlay, portal rule/aperture), bots (the R3d stand alternative), determinism |
-| shared | [`shared-model.md`](shared-model.md) | 224 | the invariant index and test pins, the exact DAG/dynamic blocker state, the cross-layer contract |
+| host | [`host-flow.md`](host-flow.md) | 303 | boot, the 20 Hz tick, ownership, collision, doors, elevators, hitscan, the 494 host NPC seat/495 launcher, the plant-only loop, the exact DAG/blockedBy overlay, the match telemetry, the snapshot path |
+| host | [`host-model.md`](host-model.md) | 298 | the hot-path table, the invariant index (blockedBy/NPC launcher), the state model, the quirks, the layer map |
+| shared | [`shared-flow.md`](shared-flow.md) | 255 | the layer map, the wire, the data model, geometry, movement, nav (the exact DAG + dynamic overlay, route/region/retained helpers; the shared grid/follower port removed), bots (the shared robot core), determinism |
+| shared | [`shared-model.md`](shared-model.md) | 225 | the invariant index and test pins, the exact DAG/dynamic blocker state, the retained nav helpers, the cross-layer contract |
 | client | [`client-flow.md`](client-flow.md) | 159 | boot, the frame loop, snapshot intake, presentation, scene, input, HUD, audio, effects, QA |
 | client | [`client-model.md`](client-model.md) | 165 | the frame budget, the invariant index, the client state model, the layer map |
-| bot | [`bot-flow.md`](bot-flow.md) | 291 | connect, world, the brain (the R1 nav seam, the R2 ORCA follower/`doctrine.nav`, the R3 step runtime and R4 split, the 412 DAG gym, the hunt/cover/arm), missions, the 22 commands/team JSON, drivers, determinism, single sources |
-| bot | [`bot-model.md`](bot-model.md) | 166 | the invariant index, the layer map, the state model §13 (the navigation service §13.6, the 412 DAG state, the step runtime §13.7), open gaps |
+| bot | [`bot-flow.md`](bot-flow.md) | 292 | connect, world, the brain (the DAG production nav, the 491-508 host NPC stack, the R3 runtime/R4 split, hunt/cover/arm), missions, the 23 commands/team JSON, drivers, determinism, single sources |
+| bot | [`bot-model.md`](bot-model.md) | 178 | the invariant index, the layer map, the state model §13 (host seat, the DAG state, the step runtime, NPC wander), open gaps |
 
 ## The views
 
 | View | File | Lines | What it is |
 |---|---|---|---|
-| Context & scope | [`KB-CONTEXT.md`](KB-CONTEXT.md) | 61 | the external boundaries, the trust boundary and the C4-ish context/container |
-| Deployment | [`KB-DEPLOYMENT.md`](KB-DEPLOYMENT.md) | 53 | the processes, ports, environment, static trees and the deployment diagram |
-| Quality | [`KB-QUALITY.md`](KB-QUALITY.md) | 26 | the frame/tick/plan and navigation-readiness budgets (including the partial DAG nav) and the gate cadence, each linked to its source |
-| Glossary | [`KB-GLOSSARY.md`](KB-GLOSSARY.md) | 44 | the ubiquitous language: snapshot, frame, tick, claim, pawn, seat, place, portal, region, exact DAG, blockedBy, step runtime… |
-| Risks | [`KB-RISKS.md`](KB-RISKS.md) | 20 | the folded §14 gaps, the 58 lock disagreements, the KB split debt and the 41 trace gaps |
+| Context & scope | [`KB-CONTEXT.md`](KB-CONTEXT.md) | 64 | the external boundaries, the QA/NPC token trust boundary, the host-launched NPC instances and the C4-ish context/container |
+| Deployment | [`KB-DEPLOYMENT.md`](KB-DEPLOYMENT.md) | 62 | the processes, ports, environment, the host NPC launcher/build:bot, static trees and the deployment diagram |
+| Quality | [`KB-QUALITY.md`](KB-QUALITY.md) | 28 | the frame/tick/plan and navigation-readiness budgets (the DAG production, host NPC stack, the thin-entry/gene-cap reds) and the gate cadence, each linked to its source |
+| Glossary | [`KB-GLOSSARY.md`](KB-GLOSSARY.md) | 48 | the ubiquitous language: snapshot, frame, tick, seat, exact DAG, shared nav port, host NPC seat, NPC launcher, wander mission, blockedBy, step runtime… |
+| Risks | [`KB-RISKS.md`](KB-RISKS.md) | 20 | the folded §14 gaps, the 58 lock disagreements, the KB split debt and the 39 trace gaps |
 
 ## Supporting files
 
-- [`KB-TRACE.md`](KB-TRACE.md) — the generated 224-row traceability matrix: the
+- [`KB-TRACE.md`](KB-TRACE.md) — the generated 237-row traceability matrix: the
   invariant rows, the summary and the code-tag gaps (K2).
-- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 224 nodes, the
+- [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 237 nodes, the
   section summaries and the relations; `query relation`/`query summary` read it (K4).
 - [`decisions.md`](decisions.md) — the design rationale (D1–D33); a row's `D#`
   link resolves here.

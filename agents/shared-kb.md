@@ -7,7 +7,7 @@ below is the only mapping.
 
 | Sections | File | Read it for |
 |---|---|---|
-| §1–§10 | `agents/shared-flow.md` | the layer map, wire, data model, geometry, movement, nav, bots, determinism, single sources, hot paths |
+| §1–§10 | `agents/shared-flow.md` | the layer map, wire, data model, geometry, movement, nav (DAG/route/region/retained helpers; the shared grid port removed), the shared robot core, determinism, single sources, hot paths |
 | §11–§13 | `agents/shared-model.md` | the invariant index and test pins §11, the pointer §12, the shared state model and cross-layer contract §13 (incl. §13.6 entities) |
 
 `src/shared/` is the contract both halves run; the host owns the rows and the

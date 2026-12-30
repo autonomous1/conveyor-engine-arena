@@ -119,6 +119,51 @@
       "file": "server/game.ts"
     },
     {
+      "id": "KB-host-12-14",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "startHostLoop",
+      "class": null,
+      "file": "server/game.ts"
+    },
+    {
+      "id": "KB-host-12-15",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "npcPatrolPlaces",
+      "class": null,
+      "file": "server/arena-host.ts"
+    },
+    {
+      "id": "KB-host-12-16",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "npcLaunchSpecs",
+      "class": null,
+      "file": "server/main.ts"
+    },
+    {
+      "id": "KB-host-12-17",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "npcLauncherRequested",
+      "class": null,
+      "file": "server/main.ts"
+    },
+    {
+      "id": "KB-host-12-18",
+      "layer": "host",
+      "section": "12",
+      "kind": "invariant",
+      "symbol": "NpcLaunchSpec",
+      "class": null,
+      "file": "server/main.ts"
+    },
+    {
       "id": "KB-host-13.1-1",
       "layer": "host",
       "section": "13.1",
@@ -161,15 +206,6 @@
       "kind": "state",
       "symbol": "privileged arrivals before the hash",
       "class": "B",
-      "file": null
-    },
-    {
-      "id": "KB-host-13.1-6",
-      "layer": "host",
-      "section": "13.1",
-      "kind": "state",
-      "symbol": "nav view handed to the loop and brain",
-      "class": "S",
       "file": null
     },
     {
@@ -233,15 +269,6 @@
       "kind": "state",
       "symbol": "grenade bodies + gates",
       "class": "B",
-      "file": null
-    },
-    {
-      "id": "KB-host-13.2-8",
-      "layer": "host",
-      "section": "13.2",
-      "kind": "state",
-      "symbol": "bot sense/decisions/labels",
-      "class": "S",
       "file": null
     },
     {
@@ -407,30 +434,12 @@
       "file": null
     },
     {
-      "id": "KB-host-13.4-7",
-      "layer": "host",
-      "section": "13.4",
-      "kind": "state",
-      "symbol": "wander walks",
-      "class": "B",
-      "file": null
-    },
-    {
       "id": "KB-host-13.4-8",
       "layer": "host",
       "section": "13.4",
       "kind": "state",
       "symbol": "player/NPC groups",
       "class": "S",
-      "file": null
-    },
-    {
-      "id": "KB-host-13.4-9",
-      "layer": "host",
-      "section": "13.4",
-      "kind": "state",
-      "symbol": "bot-debug ids",
-      "class": "B",
       "file": null
     },
     {
@@ -639,6 +648,24 @@
       "symbol": "doorInReach",
       "class": null,
       "file": "doors.ts"
+    },
+    {
+      "id": "KB-shared-11-22",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "resolveDagNode",
+      "class": null,
+      "file": "nav/route.ts"
+    },
+    {
+      "id": "KB-shared-11-23",
+      "layer": "shared",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "dagMacroPath",
+      "class": null,
+      "file": "nav/route.ts"
     },
     {
       "id": "KB-shared-11-pin-1",
@@ -934,15 +961,6 @@
       "section": "13.4",
       "kind": "state",
       "symbol": "nav boxes",
-      "class": "S",
-      "file": null
-    },
-    {
-      "id": "KB-shared-13.4-3",
-      "layer": "shared",
-      "section": "13.4",
-      "kind": "state",
-      "symbol": "occupancy grid",
       "class": "S",
       "file": null
     },
@@ -1712,6 +1730,96 @@
       "file": "nav/gap.ts"
     },
     {
+      "id": "KB-bot-11-17",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "missionForRole",
+      "class": null,
+      "file": "missions.ts"
+    },
+    {
+      "id": "KB-bot-11-18",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "npcJudge",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
+      "id": "KB-bot-11-19",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "chooseWanderTarget",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
+      "id": "KB-bot-11-20",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "runMission",
+      "class": null,
+      "file": "brain.ts"
+    },
+    {
+      "id": "KB-bot-11-21",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "parseCommand",
+      "class": null,
+      "file": "commands.ts"
+    },
+    {
+      "id": "KB-bot-11-22",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "npcTuning",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
+      "id": "KB-bot-11-23",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "openOnlyGate",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
+      "id": "KB-bot-11-24",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "chooseFleeTarget",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
+      "id": "KB-bot-11-25",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "routeOutOpen",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
+      "id": "KB-bot-11-26",
+      "layer": "bot",
+      "section": "11",
+      "kind": "invariant",
+      "symbol": "splitMix",
+      "class": null,
+      "file": "nav/wander.ts"
+    },
+    {
       "id": "KB-bot-13.1-1",
       "layer": "bot",
       "section": "13.1",
@@ -1753,6 +1861,15 @@
       "section": "13.1",
       "kind": "state",
       "symbol": "live blocker",
+      "class": "B",
+      "file": null
+    },
+    {
+      "id": "KB-bot-13.1-6",
+      "layer": "bot",
+      "section": "13.1",
+      "kind": "state",
+      "symbol": "host seat request/identity",
       "class": "B",
       "file": null
     },
@@ -1842,7 +1959,7 @@
       "layer": "bot",
       "section": "13.2",
       "kind": "state",
-      "symbol": "scene graph/regions",
+      "symbol": "scene graph/regions/DAG",
       "class": "S",
       "file": null
     },
@@ -1977,7 +2094,7 @@
       "layer": "bot",
       "section": "13.6",
       "kind": "state",
-      "symbol": "DAG scan/cache (412 gym)",
+      "symbol": "DAG scan/cache",
       "class": "B",
       "file": null
     },
@@ -1986,7 +2103,7 @@
       "layer": "bot",
       "section": "13.6",
       "kind": "state",
-      "symbol": "gap commit/hysteresis (412 gym)",
+      "symbol": "gap commit/hysteresis",
       "class": "B",
       "file": null
     },
@@ -2042,7 +2159,12 @@
         "KB-host-12-10",
         "KB-host-12-11",
         "KB-host-12-12",
-        "KB-host-12-13"
+        "KB-host-12-13",
+        "KB-host-12-14",
+        "KB-host-12-15",
+        "KB-host-12-16",
+        "KB-host-12-17",
+        "KB-host-12-18"
       ],
       "edges": 0
     },
@@ -2052,7 +2174,7 @@
       "title": "Read-only inputs (boot-only)",
       "owns": "the map of the host's state — which container holds which record, its key,",
       "counts": {
-        "S": 4,
+        "S": 3,
         "B": 2,
         "X": 0
       },
@@ -2065,7 +2187,7 @@
       "title": "Sub-hosts (constructed here, internals linked)",
       "owns": "the map of the host's state — which container holds which record, its key,",
       "counts": {
-        "S": 5,
+        "S": 4,
         "B": 7,
         "X": 1
       },
@@ -2092,7 +2214,7 @@
       "owns": "the map of the host's state — which container holds which record, its key,",
       "counts": {
         "S": 3,
-        "B": 7,
+        "B": 5,
         "X": 1
       },
       "invariants": [],
@@ -2129,7 +2251,9 @@
         "KB-shared-11-18",
         "KB-shared-11-19",
         "KB-shared-11-20",
-        "KB-shared-11-21"
+        "KB-shared-11-21",
+        "KB-shared-11-22",
+        "KB-shared-11-23"
       ],
       "edges": 0
     },
@@ -2191,7 +2315,7 @@
       "title": "Nav and bot derived",
       "owns": "the map of the state that lives in `src/shared/` and the **cross-layer",
       "counts": {
-        "S": 15,
+        "S": 14,
         "B": 3,
         "X": 0
       },
@@ -2306,7 +2430,17 @@
         "KB-bot-11-13",
         "KB-bot-11-14",
         "KB-bot-11-15",
-        "KB-bot-11-16"
+        "KB-bot-11-16",
+        "KB-bot-11-17",
+        "KB-bot-11-18",
+        "KB-bot-11-19",
+        "KB-bot-11-20",
+        "KB-bot-11-21",
+        "KB-bot-11-22",
+        "KB-bot-11-23",
+        "KB-bot-11-24",
+        "KB-bot-11-25",
+        "KB-bot-11-26"
       ],
       "edges": 0
     },
@@ -2317,7 +2451,7 @@
       "owns": "the lane's containers, keys, and lifetimes. The flows are §1–§6; the",
       "counts": {
         "S": 0,
-        "B": 4,
+        "B": 5,
         "X": 1
       },
       "invariants": [],

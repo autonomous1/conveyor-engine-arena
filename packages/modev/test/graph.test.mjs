@@ -74,7 +74,7 @@ test("query_summary_prints_the_counts_and_owns", () => {
   const result = cli(["query", "summary", "host", "13"]);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /host §13/);
-  assert.match(result.stdout, /rows: S 12/);
+  assert.match(result.stdout, /rows: S 10/);
   assert.match(result.stdout, /owns:/);
 });
 

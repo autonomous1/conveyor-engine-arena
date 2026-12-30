@@ -6,7 +6,7 @@ shared state model plus the cross-layer contract (§13). The flow (§1–§10) i
 that names `shared-kb` §13 still means this §13.
 `agents/shared-kb.md` is the index.
 
-*Last verified: 2026-12-27 @ 428f6d6.*
+*Last verified: 2026-12-30 @ 4be44fa.*
 
 ## 11. Invariant index
 
@@ -36,8 +36,10 @@ Existing `@invariant`s and the consumer that relies on each:
 | KB-shared-11-17 | `alternativeStandPoint` | the nearest clear point in the stand's place, 0.4–1.0 m from the resolved stand | test/goap-stand.test.ts::shared_alternative_stand_point_is_the_clear_ring | @invariant | — | 2026-12-18 @ 3870b9f |
 | KB-shared-11-18 | `shutDoorBoxes` | every shut leaf's dynamic box is the host `doorLeafBox` (yaw/hinge/sill y), so DAG LOS/cover and the host collision agree | test/bot-cover.test.ts::shutDoorBoxes_matches_doorLeafBox_for_yaw_hinge_and_floor | @invariant | — | 2026-12-27 @ 428f6d6 |
 | KB-shared-11-19 | `elevatorDynamicBoxes` | the lift landing/door-frame AABBs contained within the elevator bounds ±0.25 m are the dynamic overlay; the raw static DAG and the 1,654 collision AABBs are unchanged | test/spatial-dag.test.ts::elevator_dynamic_overlay_composes_the_a_hall_elevator | @invariant | — | 2026-12-27 @ 428f6d6 |
-| KB-shared-11-20 | `planWedge` | the bounded contiguous escape from the actual pose to a same-place clear start at pawnRadius + clearance; the normal planPath still reports start-blocked | test/nav-path.test.ts::plan_wedge_returns_a_contiguous_escape_from_the_host_face | @invariant | — | 2026-12-27 @ 428f6d6 |
+| KB-shared-11-20 | `planWedge` | the bounded contiguous escape from the actual pose to a same-place clear start at pawnRadius + clearance; the bot's planPointDag refuses a blocked start as start-blocked and uses planWedge; the shared planPath/planLegs/grid/follower were removed by 496 | test/nav-path.test.ts::plan_wedge_returns_a_contiguous_escape_from_the_host_face | @invariant | — | 2026-12-30 @ 4be44fa |
 | KB-shared-11-21 | `doorInReach` | true when the pawn capsule overlaps the door's use volume; the conservative squared-distance reject never rejects a real overlap; the 464 align/press gate uses it | test/door-reach.test.ts::door_reach_matches_pick | — | — | 2026-12-27 @ 428f6d6 |
+| KB-shared-11-22 | `resolveDagNode` | the shared DAG node resolver retained after 496; the bot point nav has its own resolver in move.ts; the shared route helpers remain | — | — | — | 2026-12-30 @ 4be44fa |
+| KB-shared-11-23 | `dagMacroPath` | the shared DAG adjacency macro retained after 496; the bot point nav has its own macro; the shared route helpers remain | — | — | — | 2026-12-30 @ 4be44fa |
 <!-- /generated -->
 
 
@@ -101,7 +103,7 @@ linked from the `X` rows rather than restated here.
 | KB-shared-13.2-1 | S | manifest view | `ArenaView` (`arena-view.ts`) | type | placements, bounds, spawn points, doors, aabbs, pickups, elevators, sounds | `game-manifest.ts` | boot-only |
 | KB-shared-13.2-2 | S | scene graph | `SceneGraph` (`scene-graph.ts`), `parseSceneGraph` | places/portals maps | id → place / portal | manifest load | boot-only |
 | KB-shared-13.2-3 | B | door locks (advisory) | `locksMatch`, `applyDoorLock` | portal fields | door id → `locked`/`key` | `parseSceneGraph`, rewritten from the compiled door | boot-only; **the door wins** |
-| KB-shared-13.2-4 | S | spatial DAG | `SpatialDAG` (`spatial-dag.ts`), `loadSpatialDAG` | chunks/nodes; the raw exact bake (7,080 tris, hash 5bd3942c) | node id → bounds; the 1,654 AABBs are the separate host collision set | manifest load; `withDagAabbs` is gone (413) | boot-only |
+| KB-shared-13.2-4 | S | spatial DAG | `SpatialDAG` (`spatial-dag.ts`), `loadSpatialDAG` | chunks/nodes; the raw exact bake (7,080 tris, hash e9499bc4) | node id → bounds; the 1,654 AABBs are the separate host collision set | manifest load; `withDagAabbs` is gone (413) | boot-only |
 | KB-shared-13.2-5 | B | canonical hashes | `canonicalJson` (`scene-graph.ts`), `sha256Hex` | strings | — | host boot | one-shot |
 | KB-shared-13.2-6 | S | place lookups | `indexGraph`, `stopOf`, `placeAt`, `isElevatorShaft` | maps | id → place; point → place | boot + per query | boot maps; queries stateless |
 | KB-shared-13.2-7 | S | player capsule | `player.radius`/`player.height` (`web/game/arena.game.json`) → `ArenaView.pawnRadius`/`pawnHeight` | numbers; the static `ArenaView.pawnRadius` is 0.40; the owned player's snapshot `view.radius` is 0.45 (423) | — | `compileGame` (`game-manifest.ts`); per-pawn `view.radius` in the snapshot | boot-only; the 0.40 m radius sets the door strip (270); the 0.45 owned player is the bot's collision radius (423) |
@@ -128,14 +130,13 @@ linked from the `X` rows rather than restated here.
 | ID | tag | state | container / owner | element type | key → value | written by | lifetime |
 |---|---|---|---|---|---|---|---|
 | KB-shared-13.4-1 | S | floor index | `FloorIndex` (`movements.ts`), `floorIndexFor`, `buildFloorIndex` | CSR grid | cell → boxes | both halves | cached by array identity + length + epoch |
-| KB-shared-13.4-2 | S | nav boxes | `navBoxes` (`nav/grid.ts`) | `FloorBox[]` | — | `planLegs` (`legs.ts`) | per plan (memo) |
-| KB-shared-13.4-3 | S | occupancy grid | `buildGrid` (`grid.ts`) | cells | cell → blocked/floor | nav consumer | per plan |
+| KB-shared-13.4-2 | S | nav boxes | `navBoxes` (`nav/nav-boxes.ts`, re-exported by `grid.ts`) | `FloorBox[]` | — | bot planPointDag / host nav helper; no planLegs | per query/plan |
 | KB-shared-13.4-4 | S | region graphs | `parseBakedRegions` (`regions.ts`), `indexRegions`, `overlayShutDoors` | maps | place id → graph | boot + per plan | boot file; overlay per plan |
 | KB-shared-13.4-5 | S | route nets | `createRoadCache` (`route.ts`) | cache | gate signature → net | per plan | cached by signature |
-| KB-shared-13.4-6 | S | plans | `planRoute`, `planLegs` (`legs.ts`), `planPath` (`path.ts`) | results | — | per plan | per plan, stateless |
+| KB-shared-13.4-6 | S | plans | `planRoute` (`route.ts`), `planWedge` (`path.ts`), `resolveDagNode`/`dagMacroPath` (`route.ts`) | results | — | per plan | per plan, stateless; planLegs/planPath removed (496) |
 | KB-shared-13.4-7 | S | bot fact record | `buildWorldState` (`state.ts`) | flat record | fact key → value | per sense tick | per tick |
 | KB-shared-13.4-8 | S | arbiter latches | `judge` (`arbiter.ts`) | `Mind` | — | per bot per tick | per session latch |
-| KB-shared-13.4-9 | S | sense rows | `SENSE_TICK_HZ` (`sense.ts`), `SensePawn`, `BotSense` | rows | bot id → row | host | per tick → host §13 |
+| KB-shared-13.4-9 | S | sense rows | `SENSE_TICK_HZ` (`sense.ts`), `SensePawn`, `BotSense` | types | bot id → row | shared robot core; the host's old sense adapter removed (496) | per bot tick; no host producer |
 | KB-shared-13.4-10 | S | action set and plan | `createBotContext` (`actions.ts`), `groundActions`, `alternativeStandAction` (`actions.ts`), `alternativeStandPoint` (`nav/stand.ts`), `estimateSeconds`, `chooseGoal` (`goap.ts`) | pure | — | per plan | per plan, stateless |
 | KB-shared-13.4-11 | S | cover / aim solves | `evaluateCover` (`cover.ts`), `nearestCover`, `sampleAim` (`aim.ts`) | pure | — | per bot | per plan |
 | KB-shared-13.4-12 | S | traces and sweeps | `traceHitscan` (`hitscan.ts`), `traceIndexed`, `sweepSegment`, `sweepIndexed`, `sweepDag` | pure | — | both | stateless; `MIN_HIT_DISTANCE` is shooter-only |
