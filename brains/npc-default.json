@@ -1,7 +1,237 @@
 {
   "v": 1,
-  "extends": "soldier-default.json",
   "id": "npc-default",
   "role": "npc",
-  "risk": "medium"
+  "risk": "medium",
+  "doctrine": {
+    "movement": {
+      "teamSpreadM": 0
+    }
+  },
+  "policy": {
+    "params": {
+      "npcWanderPriority": 1,
+      "npcEscapePriority": 6,
+      "npcEvadeHurtPriority": 8.5,
+      "npcEvadeUnderFirePriority": 9.5,
+      "npcFightPriority": 9,
+      "npcMargin": 1,
+      "npcFleeBelow": 0.5,
+      "npcFightHysteresis": 0.1,
+      "npcFightDwellMs": 1500,
+      "npcHurtMs": 10000,
+      "npcUnderFireMs": 2000,
+      "npcSafeQuietMs": 5000,
+      "npcSafeHoldMs": 3000,
+      "npcEvadeDwellMs": 1500,
+      "npcEvadeCooldownMs": 5000,
+      "npcSafeDistanceM": 35,
+      "npcTrappedMs": 60000,
+      "npcRespawnMs": 120000,
+      "npcOutsideWedgedMs": 180000,
+      "npcCoverBonus": 1,
+      "npcWanderLocalM": 15,
+      "npcWanderSampleTries": 8,
+      "npcWanderGoalMs": 12000,
+      "npcWanderRetryMs": 2000,
+      "npcFleeMinRunM": 12
+    },
+    "facts": {
+      "npcUnderFire": {
+        "<=": [
+          {
+            "var": "sinceHitMs"
+          },
+          {
+            "var": "p.npcUnderFireMs"
+          }
+        ]
+      },
+      "npcHurt": {
+        "<=": [
+          {
+            "var": "sinceHitMs"
+          },
+          {
+            "var": "p.npcHurtMs"
+          }
+        ]
+      },
+      "npcEscapeLatched": {
+        "<=": [
+          {
+            "var": "sinceHitMs"
+          },
+          {
+            "var": "p.npcHurtMs"
+          }
+        ]
+      },
+      "npcEvadeLatched": {
+        "<=": [
+          {
+            "var": "sinceHitMs"
+          },
+          {
+            "var": "p.npcHurtMs"
+          }
+        ]
+      },
+      "npcFightLatched": {
+        "and": [
+          {
+            "var": "weapon"
+          },
+          {
+            "var": "ammo"
+          }
+        ]
+      },
+      "npcCoverBlocked": {
+        "!": [
+          {
+            "var": "inCover"
+          }
+        ]
+      },
+      "npcWander": {
+        "and": [
+          {
+            "!": [
+              {
+                "var": "npcEscapeLatched"
+              }
+            ]
+          },
+          {
+            "!": [
+              {
+                "var": "npcEvadeLatched"
+              }
+            ]
+          },
+          {
+            "!": [
+              {
+                "var": "npcFightLatched"
+              }
+            ]
+          }
+        ]
+      },
+      "npcEscaped": {
+        "!": [
+          {
+            "var": "npcEscapeLatched"
+          }
+        ]
+      },
+      "npcSafe": {
+        "!": [
+          {
+            "var": "npcEvadeLatched"
+          }
+        ]
+      },
+      "npcThreatDown": {
+        "var": "targetDead"
+      }
+    },
+    "actions": [],
+    "goals": [
+      {
+        "id": "wander",
+        "want": {
+          "npcWander": true
+        },
+        "priority": {
+          "if": [
+            {
+              "var": "npcWander"
+            },
+            {
+              "var": "p.npcWanderPriority"
+            },
+            0
+          ]
+        }
+      },
+      {
+        "id": "escape",
+        "want": {
+          "npcEscaped": true
+        },
+        "priority": {
+          "if": [
+            {
+              "var": "npcEscapeLatched"
+            },
+            {
+              "var": "p.npcEscapePriority"
+            },
+            0
+          ]
+        }
+      },
+      {
+        "id": "evade",
+        "want": {
+          "npcSafe": true
+        },
+        "priority": {
+          "if": [
+            {
+              "var": "npcEvadeLatched"
+            },
+            {
+              "+": [
+                {
+                  "if": [
+                    {
+                      "var": "npcUnderFire"
+                    },
+                    {
+                      "var": "p.npcEvadeUnderFirePriority"
+                    },
+                    {
+                      "var": "p.npcEvadeHurtPriority"
+                    }
+                  ]
+                },
+                {
+                  "if": [
+                    {
+                      "var": "npcCoverBlocked"
+                    },
+                    {
+                      "var": "p.npcCoverBonus"
+                    },
+                    0
+                  ]
+                }
+              ]
+            },
+            0
+          ]
+        }
+      },
+      {
+        "id": "fightback",
+        "want": {
+          "npcThreatDown": true
+        },
+        "priority": {
+          "if": [
+            {
+              "var": "npcFightLatched"
+            },
+            {
+              "var": "p.npcFightPriority"
+            },
+            0
+          ]
+        }
+      }
+    ]
+  }
 }

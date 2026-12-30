@@ -14,14 +14,17 @@ export type Mission =
   | { kind: "goal"; goal: Goal }
   | { kind: "patrol"; places: string[] }
   | { kind: "stand"; target: StandTarget }
-  | { kind: "attack"; target: number };
+  | { kind: "attack"; target: number }
+  | { kind: "wander" };
 
 /**
  * `retrieve:<pickup>@<place>`, `reach:<place>`, `patrol:<place,place,…>`,
- * `stand:<x>,<y>,<z>[,yaw]` (or its `path:` point alias), or `idle`.
+ * `stand:<x>,<y>,<z>[,yaw]` (or its `path:` point alias), `attack:<pawnId>`,
+ * `wander` (the old host NPC goal set), or `idle`.
  */
 export function parseMission(text: string): Mission | undefined {
   if (text === "idle") return { kind: "goal", goal: idle() };
+  if (text === "wander") return { kind: "wander" };
   if (text.startsWith("attack:")) {
     const raw = text.slice("attack:".length);
     if (!/^[1-9][0-9]*$/.test(raw)) return undefined;

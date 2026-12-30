@@ -50,7 +50,22 @@ import { createMissionSense, waitForGraph, watchParts, pickupGone, angleDiff, te
 import { combatFactsFor, groundMission, satisfies } from "./brain/policy.js";
 import { choosePlan } from "./brain/planner.js";
 import { createStepBinding, delay, runAttack } from "./brain/steps.js";
-import { DEFAULT_DOCTRINE, type BrainDoctrine, type BrainPolicy, type HpClock } from "./brain-json.js";
+import { DEFAULT_DOCTRINE, nearestCoverPoint, shutDoorBoxes, type BrainDoctrine, type BrainPolicy, type HpClock } from "./brain-json.js";
+import { createMind, type GoalId, type MindSense } from "../../../src/shared/bots/arbiter.js";
+import { BOT_TUNING } from "../../../src/shared/bots/bot-tuning.js";
+import { MAX_HP } from "../../../src/shared/health.js";
+import { EYE_HEIGHT } from "../../../src/shared/look.js";
+import { hasLineOfSight, hasLineOfSightDag } from "../../../src/shared/hitscan.js";
+import {
+  chooseFleeTarget,
+  chooseWanderTarget,
+  npcJudge,
+  npcTuning,
+  openOnlyGate,
+  routeOutOpen,
+  splitMix,
+  type WanderSample,
+} from "./nav/wander.js";
 
 export { PROTECTED_REPLANS, createStepRuntime, isCrossingStep, type Step } from "./brain/runtime.js";
 export type { Running, TickStatus, Walk, UseState, DoorThreadGeometry, DoorThreadStep } from "./nav/types.js";
@@ -134,6 +149,20 @@ export type BrainOptions = {
   doctrine?: BrainDoctrine;
   /** The policy tier; absent is a contract error at the first plan (P1). */
   policy?: BrainPolicy;
+  /**
+   * 505: the wander leg's open-only door policy — a shut/locked leaf is
+   * unusable and no door action is grounded. The NPC wander never presses a door.
+   */
+  openOnly?: boolean;
+  /**
+   * 505: the NPC mission's pre-emption seam — checked once per brain tick; a
+   * true stop ends the leg with code 3 so the mission can switch the old goal.
+   * @why The old judge re-selected every tick; a leg (wander/escape/evade) must
+   *      yield to a latched evade/fightback without waiting for its target window.
+   */
+  stop?: () => boolean;
+  /** 505: the deterministic wander-sample seed (the probe's `--seed`). */
+  seed?: number;
 };
 
 
@@ -179,6 +208,7 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
   if (mission.kind === "goal") return runBrain(session, mission.goal, opts);
   if (mission.kind === "stand") return runBrain(session, standAt(mission.target), opts);
   if (mission.kind === "attack") return runAttack(session, mission.target, opts);
+  if (mission.kind === "wander") return runWanderMission(session, opts);
   const timeoutMs = opts.timeoutMs ?? 300_000;
   const deadline = clock() + timeoutMs;
   let index = 0;
@@ -229,6 +259,354 @@ export async function runMission(session: BotSession, mission: Mission, opts: Br
     consecutiveSkips = 0;
     index = (index + 1) % mission.places.length;
   }
+  return 3;
+}
+
+/**
+ * 505 — the standalone host-NPC mission: the old `createHostBotBrain` goal set
+ * (`wander`/`escape`/`evade`/`fightback`) over the old `judge` latches and the
+ * old `WanderNav` random reachable target. The goal set is NOT the soldier
+ * policy: the selector is `npcJudge` (the old arbiter with the JSON tunables),
+ * and each selected goal runs through the R2 executor with a mission-only
+ * execution policy so no `survive`/`heal`/`defend`/`rearm`/`mission`/`idle`
+ * goal can be chosen.
+ *
+ * - `wander`: a random open-door-reachable region/local target (the old
+ *   `chooseWanderGoal`), walked with `runBrain(stand:point)`, open-only, no press.
+ * - `escape`: `reach("outside")` — the only leg that may press a door, as the
+ *   old `planEscapeGoal` did; held until the judge sees the pawn outside.
+ * - `evade`: the old cover/farthest-reachable/away flee target, open-only.
+ * - `fightback`: `runAttack` on the live threat that hurt this NPC.
+ *
+ * @post Exit 0 is never returned (the wander loop runs to the mission timeout);
+ *       3 on timeout, 2 on a missing policy/graph.
+ */
+async function runWanderMission(session: BotSession, opts: BrainOptions = {}): Promise<number> {
+  const clock = opts.now ?? Date.now;
+  const log = opts.log ?? (() => {});
+  const error = opts.error ?? (() => {});
+  const D = opts.doctrine ?? DEFAULT_DOCTRINE;
+  const deadline = clock() + (opts.timeoutMs ?? 300_000);
+  if (!opts.policy) {
+    error("wander: brain policy missing (the npc-default brain carries the goal set and tunables)");
+    return 2;
+  }
+  if (!(await waitForGraph(session, deadline, error, D.movement.graphWaitMs))) return 2;
+  const policy = opts.policy;
+  const tuning = npcTuning(policy);
+  const legPolicy: BrainPolicy = {
+    params: policy.params,
+    facts: policy.facts,
+    actions: [],
+    orders: {},
+    goals: [{ id: "mission", want: {}, priority: 10, insert: "mission" }],
+  };
+  // The child may start before the first snapshot: `world.self()` is undefined
+  // until the owned pawn arrives, while `session.seat` is the requested seat
+  // immediately. Using 0 here gave every NPC the same RNG stream (all eight
+  // picked the same target) — the seat/seed must be the seat, not self().
+  const selfId = session.world.self()?.id ?? session.seat ?? 0;
+  const seat = session.seat ?? selfId;
+  const rng = splitMix((opts.seed ?? 0x505) + seat * 997);
+  const mind = createMind();
+  const startedAt = clock();
+  const secs = (): string => ((clock() - startedAt) / 1000).toFixed(2);
+  let lastHp = session.world.health()?.hp ?? MAX_HP;
+  let damageSeq = 0;
+  let damageAt = -Infinity;
+  let attackerId: number | undefined;
+  let attackerAt = -Infinity;
+  let hitPos: { x: number; y: number; z: number } | undefined;
+  let noProgressSince = clock();
+  let lastPos: { x: number; z: number } | undefined;
+  let lastGoal: GoalId | undefined;
+  let lastPriority: number | undefined;
+  let target: WanderSample | undefined;
+  let targetAt = 0;
+  let nextRetryAt = 0;
+  let escapeLogged = false;
+  let evadeLogged = false;
+  let fightLogged = false;
+  let routeCache: { at: number; sig: string; place: string; open: boolean } = { at: -Infinity, sig: "", place: "", open: false };
+  /** The previous mission log sink, so the leg's plan lines go to the run's log. */
+  const legLog = (line: string): void => log(line);
+
+  type Sensed = {
+    self: { x: number; y: number; z: number; yaw: number; id: number; [key: string]: unknown };
+    now: number;
+    hp: number;
+    place: string | undefined;
+    threat?: { id?: number; x: number; y: number; z: number };
+    verdict: ReturnType<typeof npcJudge>;
+  };
+
+  const senseNow = (): Sensed | undefined => {
+    const self = session.world.self();
+    if (!self) return undefined;
+    const now = clock();
+    const hp = session.world.health()?.hp ?? lastHp;
+    if (hp < lastHp) {
+      damageSeq += 1;
+      damageAt = now;
+      hitPos = { x: self.x, y: self.y, z: self.z };
+      lastHp = hp;
+    } else {
+      lastHp = hp;
+    }
+    const incoming = session.world.incoming?.(now);
+    if (incoming?.shooter !== undefined) {
+      attackerId = incoming.shooter;
+      attackerAt = now;
+    }
+    const threat = attackerId !== undefined ? session.world.others().find((pawn) => pawn.id === attackerId) : undefined;
+    const hasThreat = attackerId !== undefined && now - attackerAt <= BOT_TUNING.memoryMs;
+    const threatDist = threat ? Math.hypot(threat.x - self.x, threat.z - self.z) : undefined;
+    const dag = session.world.spatialDag();
+    const dynamic = shutDoorBoxes(session);
+    const los = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): boolean => (
+      dag ? hasLineOfSightDag(dag, from, to, dynamic) : hasLineOfSight(from, to, session.world.aabbs)
+    );
+    // The threat's last known feet, for the judge's evade distance and the flee picker.
+    const threatPoint = threat ?? hitPos;
+    let threatSeen: boolean | undefined;
+    if (hasThreat && threatPoint !== undefined) {
+      threatSeen = los(
+        { x: self.x, y: self.y + EYE_HEIGHT, z: self.z },
+        { x: threatPoint.x, y: threatPoint.y + EYE_HEIGHT, z: threatPoint.z },
+      );
+    }
+    const pos = { x: self.x, z: self.z };
+    if (!lastPos || Math.hypot(pos.x - lastPos.x, pos.z - lastPos.z) >= 1) {
+      lastPos = pos;
+      noProgressSince = now;
+    }
+    const place = session.world.placeOf(self)?.id;
+    const sig = session.world.doors().map((door) => `${door.id}:${door.open ? 1 : 0}:${door.locked ? 1 : 0}`).join(",");
+    if (place !== routeCache.place || sig !== routeCache.sig || now - routeCache.at > 500) {
+      routeCache = {
+        at: now,
+        sig,
+        place: place ?? "",
+        open: place === undefined ? false : routeOutOpen(session, { x: self.x, y: self.y, z: self.z }),
+      };
+    }
+    const hpFrac = hp / MAX_HP;
+    const dead = threat ? session.world.healthOf?.(threat.id)?.dead === true : false;
+    const engageable = hasThreat && threat !== undefined && threatSeen === true
+      && threatDist !== undefined && threatDist <= BOT_TUNING.engageRangeM;
+    const seenAgo = now - attackerAt;
+    const fight = hasThreat && attackerId !== undefined
+      ? {
+        threat: true,
+        engageable,
+        neutralized: dead,
+        lost: threatSeen === false && seenAgo > BOT_TUNING.lostMs,
+        forgotten: now - attackerAt > BOT_TUNING.memoryMs,
+      }
+      : undefined;
+    // The old cover fact: only when a threat exists and the bot is under half hp.
+    let cover: { block: boolean; score: number } | undefined;
+    if (hasThreat && threatPoint !== undefined && hpFrac < 0.5) {
+      const point = nearestCoverPoint(session, threatPoint, { x: self.x, y: self.y + EYE_HEIGHT, z: self.z },
+        { x: threatPoint.x, y: threatPoint.y + EYE_HEIGHT, z: threatPoint.z }, los);
+      cover = { block: point !== undefined, score: 0 };
+    }
+    const sensed: MindSense = {
+      alive: hp > 0,
+      place,
+      msNoProgress: now - noProgressSince,
+      routeOut: place === undefined ? undefined : { open: routeCache.open, unlocked: routeCache.open },
+      ...(damageAt > -Infinity
+        ? { damage: { attacker: attackerId, ageMs: now - damageAt, seq: damageSeq }, damageAt, damageSeq }
+        : {}),
+      hpFrac,
+      armed: session.world.weapon() !== undefined,
+      ...(threatDist !== undefined ? { threatDist } : {}),
+      ...(threatPoint !== undefined ? { threatPlace: session.world.placeOf(threatPoint)?.id } : {}),
+      ...(hasThreat && threatPoint !== undefined ? { threatSeen } : {}),
+      ...(fight !== undefined ? { fight } : {}),
+      ...(cover !== undefined ? { cover } : {}),
+    };
+    return { self, now, hp, place, threat: threatPoint, verdict: npcJudge(mind, sensed, now, tuning) };
+  };
+
+  const announce = (s: Sensed): void => {
+    if (s.verdict.goal !== lastGoal || s.verdict.priority !== lastPriority) {
+      log(`NPCGOAL seat=${seat} id=${s.verdict.goal} priority=${s.verdict.priority} place=${s.place ?? "-"} trapped=${s.verdict.trapped ? 1 : 0} escapeMs=${s.verdict.escapeMs} t=${secs()}s`);
+      lastGoal = s.verdict.goal;
+      lastPriority = s.verdict.priority;
+    }
+  };
+
+  const LEG_STOP_MARGIN = 1_000;
+  while (clock() < deadline) {
+    // Stop a leg early enough that the planner's budget cannot overrun the
+    // mission deadline and log a false `no plan` at the window edge.
+    if (deadline - clock() <= LEG_STOP_MARGIN) break;
+    const s = senseNow();
+    if (!s) {
+      await delay(100);
+      continue;
+    }
+    announce(s);
+    if (s.verdict.goal !== "escape") escapeLogged = false;
+    if (s.verdict.goal !== "evade") evadeLogged = false;
+    if (s.verdict.goal !== "fightback") fightLogged = false;
+    if (s.verdict.respawn) {
+      log(`npc: respawn seat=${seat} place=${s.place ?? "-"} escapeMs=${s.verdict.escapeMs} t=${secs()}s`);
+    }
+    const remaining = deadline - clock();
+    if (remaining <= 0) break;
+
+    if (s.verdict.goal === "wander") {
+      escapeLogged = false;
+      evadeLogged = false;
+      fightLogged = false;
+      if (target === undefined) {
+        if (clock() < nextRetryAt) {
+          await delay(100);
+          continue;
+        }
+        target = chooseWanderTarget(session, s.self, rng, tuning);
+        if (!target) {
+          log(`wander: no target seat=${seat} at=${s.self.x.toFixed(2)},${s.self.z.toFixed(2)} try=${tuning.wanderSampleTries}`);
+          nextRetryAt = clock() + tuning.wanderRetryMs;
+          await delay(100);
+          continue;
+        }
+        targetAt = clock();
+        log(`WANDER seat=${seat} target=${target.x.toFixed(2)},${target.z.toFixed(2)} place=${target.placeId} sample=${target.sample} route=open-only t=${secs()}s`);
+        log(`wander: target seat=${seat} at=${target.x.toFixed(2)},${target.z.toFixed(2)} place=${target.placeId} sample=${target.sample}`);
+        if (target.sample === "local") {
+          log(`wander: local seat=${seat} at=${target.x.toFixed(2)},${target.z.toFixed(2)} place=${target.placeId} localM=${tuning.wanderLocalM}`);
+        }
+      }
+      const legEnd = Math.min(deadline, targetAt + tuning.wanderGoalMs) - LEG_STOP_MARGIN;
+      if (clock() >= legEnd) {
+        log(`wander: goal-time seat=${seat} target=${target.x.toFixed(2)},${target.z.toFixed(2)} t=${secs()}s`);
+        target = undefined;
+        continue;
+      }
+      const code = await runBrain(session, standAt({ kind: "point", x: target.x, y: target.y, z: target.z }), {
+        ...opts,
+        policy: legPolicy,
+        openOnly: true,
+        claim: false,
+        timeoutMs: Math.max(1, legEnd - clock()),
+        stop: () => {
+          if (clock() >= legEnd) return true;
+          const now = senseNow();
+          return now !== undefined && now.verdict.goal !== "wander";
+        },
+        log: legLog,
+      });
+      if (code === 0) {
+        log(`wander: reached seat=${seat} target=${target.x.toFixed(2)},${target.z.toFixed(2)} t=${secs()}s`);
+        target = undefined;
+      } else if (code === 2) {
+        log(`wander: leg-fail seat=${seat} target=${target.x.toFixed(2)},${target.z.toFixed(2)} reason=no-plan t=${secs()}s`);
+        target = undefined;
+        nextRetryAt = clock() + tuning.wanderRetryMs;
+      } else {
+        // 3 = the target window or the mission deadline (or a stop; re-announce next loop).
+        const after = senseNow();
+        if (after === undefined || after.verdict.goal !== "wander") target = undefined;
+        else if (clock() >= legEnd) target = undefined;
+      }
+      continue;
+    }
+
+    if (s.verdict.goal === "escape") {
+      if (!escapeLogged) {
+        log(`wander: escape seat=${seat} from=${s.place ?? "-"} t=${secs()}s`);
+        escapeLogged = true;
+      }
+      const legEnd = Math.min(deadline, clock() + tuning.wanderGoalMs) - LEG_STOP_MARGIN;
+      const code = await runBrain(session, reach("outside"), {
+        ...opts,
+        policy: legPolicy,
+        openOnly: false,
+        claim: false,
+        timeoutMs: Math.max(1, legEnd - clock()),
+        stop: () => {
+          if (clock() >= legEnd) return true;
+          const now = senseNow();
+          return now !== undefined && now.verdict.goal !== "escape";
+        },
+        log: legLog,
+      });
+      if (code === 0) {
+        log(`wander: escaped seat=${seat} t=${secs()}s`);
+        escapeLogged = false;
+      } else if (clock() >= legEnd || code === 2) {
+        escapeLogged = false;
+      }
+      continue;
+    }
+
+    if (s.verdict.goal === "evade") {
+      const threat = s.threat ?? { x: s.self.x, y: s.self.y, z: s.self.z };
+      const flee = chooseFleeTarget(session, s.self, threat, rng, tuning);
+      if (!flee) {
+        if (!evadeLogged) {
+          log(`wander: evade seat=${seat} target=none threat=${s.threat?.id ?? "-"} t=${secs()}s`);
+          evadeLogged = true;
+        }
+        await delay(100);
+        continue;
+      }
+      if (!evadeLogged || lastGoal !== "evade") {
+        log(`wander: evade seat=${seat} target=${flee.x.toFixed(2)},${flee.z.toFixed(2)} place=${flee.placeId} kind=${flee.kind} threat=${s.threat?.id ?? "-"} t=${secs()}s`);
+        evadeLogged = true;
+      }
+      const legEnd = Math.min(deadline, clock() + tuning.wanderGoalMs) - LEG_STOP_MARGIN;
+      const code = await runBrain(session, standAt({ kind: "point", x: flee.x, y: flee.y, z: flee.z }), {
+        ...opts,
+        policy: legPolicy,
+        openOnly: true,
+        claim: false,
+        timeoutMs: Math.max(1, legEnd - clock()),
+        stop: () => {
+          if (clock() >= legEnd) return true;
+          const now = senseNow();
+          return now !== undefined && now.verdict.goal !== "evade";
+        },
+        log: legLog,
+      });
+      if (code === 0) {
+        log(`wander: evade-reached seat=${seat} target=${flee.x.toFixed(2)},${flee.z.toFixed(2)} t=${secs()}s`);
+      }
+      if (code === 2) {
+        // a flee point the planner cannot reach; re-evaluate and pick another
+        evadeLogged = false;
+      }
+      continue;
+    }
+
+    // fightback: the live threat that hurt this NPC, through the R2 attack loop.
+    const fightTarget = attackerId;
+    if (fightTarget === undefined) {
+      await delay(100);
+      continue;
+    }
+    if (!fightLogged) {
+      log(`wander: fightback seat=${seat} target=${fightTarget} priority=${s.verdict.priority} t=${secs()}s`);
+      fightLogged = true;
+    }
+    const code = await runAttack(session, fightTarget, {
+      ...opts,
+      timeoutMs: Math.min(1_000, Math.max(1, remaining)),
+      policy: legPolicy,
+      log: legLog,
+    });
+    if (code === 0) {
+      log(`wander: fightback done seat=${seat} target=${fightTarget} t=${secs()}s`);
+      fightLogged = false;
+    } else if (code === 2) {
+      fightLogged = false;
+    }
+  }
+  log(`wander: timeout seat=${seat} t=${secs()}s`);
   return 3;
 }
 
@@ -544,6 +922,15 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     const groundedActions = groundMission({ session, graph, goal, placements, stand, doctrine: D, log, operatorId: opts.operatorId });
     actions = groundedActions.actions;
     missionActions = groundedActions.missionActions;
+    // 505: the open-only leg drops every door action (goToDoor/crossPortal/unlock):
+    // the old wander/evade planned only through currently open doors and never pressed.
+    if (opts.openOnly) {
+      const keep = (act: Action<BotCtx>): boolean => (
+        !act.id.startsWith("goToDoor:") && !act.id.startsWith("crossPortal:") && !act.id.startsWith("unlock:")
+      );
+      actions = actions.filter(keep);
+      missionActions = missionActions.filter(keep);
+    }
     // 285/325: a team order exits as a team — one door, one source. The pin is
     // the hall→outside leaf nearest the team centroid (the seats see the same
     // pawns, so they compute the same centroid and door independently); the
@@ -551,7 +938,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // invocation. 324: the old pick followed the goal's *get* place, and a
     // staging `stand:point` names no place, so the nearest fallback pinned an
     // interior room door while the arm had logged the exit.
-    if (teamDoorId === undefined && opts.claim !== false) {
+    if (!opts.openOnly && teamDoorId === undefined && opts.claim !== false) {
       const self0 = session.world.self();
       const team = self0 ? session.world.teamOf?.(self0.id) : undefined;
       const hall = self0 ? session.world.placeOf(self0)?.id : undefined;
@@ -623,8 +1010,12 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     // `at` is where the pawn is while an action moves; the door token is only
     // for the moment an action ended on that spot. A stale token is 20 m and
     // ~100 ms wrong, and a safety replan cannot afford it (162).
+    const snap = snapshot(exec?.moving === true);
+    // 505: the open-only leg — every shut leaf reads as locked, so the shared
+    // route gate cannot take it (wander/evade never press a door).
+    if (opts.openOnly) snap.doors = snap.doors.map((door) => (door.open ? door : { ...door, locked: true }));
     const state: Record<string, Fact> = {
-      ...buildWorldState(snapshot(exec?.moving === true)),
+      ...buildWorldState(snap),
       ...combatFactsFor(session, { clock: hpClock, now: clock(), target: missionTarget() ?? undefined, enemies: opts.enemies, policy: opts.policy }, goal),
     };
     const self = session.world.self();
@@ -640,7 +1031,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     session.input.sendInput(command);
   };
 
-  const gate = doorGate(session);
+  const gate = opts.openOnly ? openOnlyGate(session) : doorGate(session);
   const navState: NavState = {
     session,
     doctrine: D,
@@ -699,6 +1090,8 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
   try {
   while (clock() < deadline) {
     const loopStart = clock();
+    // 505: the NPC mission's pre-emption seam (a latched old goal ends the leg).
+    if (opts.stop?.()) return 3;
     if (!session.world.self() || !ensureGround() || !ctx) {
       await sleepRest(loopStart);
       continue;
@@ -860,7 +1253,7 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
       // far side is the plan's destination is legal; with none, the plan is
       // left to planPath. The rewrite only fires inside the hall, so a crossing
       // is not re-stepped from outside.
-      if (plan && opts.claim !== false) {
+      if (plan && opts.claim !== false && !opts.openOnly) {
         const first = plan.steps[0] ?? "";
         const selfNow = session.world.self();
         const hall = selfNow ? session.world.placeOf(selfNow)?.id : undefined;
