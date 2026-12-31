@@ -43,7 +43,7 @@ import type { BotSession } from "./connection.js";
 import type { Mission } from "./missions.js";
 import { createNavigator, type NavStand, type Navigator, type NavState } from "./nav/service.js";
 import type { Running, Walk } from "./nav/types.js";
-import { doorGate, pickupTaken, standFree } from "./nav/move.js";
+import { dagStatsSnapshot, doorGate, pickupTaken, standFree } from "./nav/move.js";
 import { STUCK_TICKS } from "./nav/follow.js";
 import { createStepRuntime, type Step } from "./brain/runtime.js";
 import { createMissionSense, waitForGraph, watchParts, pickupGone, angleDiff, teamCentroid } from "./brain/sense.js";
@@ -86,6 +86,7 @@ export {
   queueGate,
   shutNearStand,
   standFree,
+  dagStatsSnapshot,
 } from "./nav/move.js";
 export { combatFactsFor, combatActionsFor, combatGoalsFor, chooseCombatGoal, combatHeuristic, type VocabularyInput } from "./brain/policy.js";
 export { actionsForGoal, heuristicFor } from "./brain/planner.js";
@@ -325,6 +326,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
   const rng = splitMix((opts.seed ?? 0x505) + seat * 997);
   const mind = createMind();
   const startedAt = clock();
+  let nextDagStatsAt = startedAt + 30_000;
   const secs = (): string => ((clock() - startedAt) / 1000).toFixed(2);
   let lastHp = session.world.health()?.hp ?? MAX_HP;
   let damageSeq = 0;
@@ -461,6 +463,12 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
     return health?.dead === true || (health?.hp ?? 1) <= 0;
   };
   while (clock() < deadline) {
+    // 515: the per-seat cumulative DAG/query counters (file-only via the 514
+    // console budget; the 515 report reads the command-suite log).
+    if (clock() >= nextDagStatsAt) {
+      nextDagStatsAt += 30_000;
+      log(`DAGSTATS seat=${seat} ${JSON.stringify(dagStatsSnapshot())}`);
+    }
     // Stop a leg early enough that the planner's budget cannot overrun the
     // mission deadline and log a false `no plan` at the window edge.
     if (deadline - clock() <= LEG_STOP_MARGIN) break;

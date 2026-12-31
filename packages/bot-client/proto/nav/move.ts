@@ -34,6 +34,127 @@ import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.j
  */
 type WedgeWalk = Walk & { wedge?: true; clearance?: number };
 
+// ---------------------------------------------------------------------------
+// 515: the DAG/route query counters and the static-DAG query caches.
+// The static DAG (world.spatialDagHash) + the clearance/cab/omit key scope
+// a per-process cache; the shut-door leaf boxes are the per-query dynamic
+// overlay and the cab signature invalidates the room-shift static boxes.
+// ---------------------------------------------------------------------------
+export type DagQueryStats = {
+  planPointDag: number;
+  planDagLegs: number;
+  planOutsideVisibility: number;
+  outsideCacheHits: number;
+  outsideCacheMisses: number;
+  outsideCacheBuilds: number;
+  outsideCacheSize: number;
+  outsideNodes: number;
+  outsidePairs: number;
+  outsideQueries: number;
+  outsideGraphBuildMs: number;
+  staticBoxCacheHits: number;
+  staticBoxCacheMisses: number;
+  staticBoxCacheSize: number;
+  navBoxesCalls: number;
+  segmentStaticChecks: number;
+  segmentDynamicChecks: number;
+  segmentPlaceChecks: number;
+  dagMacroCalls: number;
+  dagMacroCacheHits: number;
+  dagMacroCacheMisses: number;
+  dagMacroScanned: number;
+  collisionBoxCacheHits: number;
+  collisionBoxCacheMisses: number;
+};
+/** 515: the cache POC is the default; CE_DAG_CACHE=0 is the 514 no-cache control. */
+const DAG_CACHE = process.env.CE_DAG_CACHE !== "0";
+const DAG_STATS: DagQueryStats = {
+  planPointDag: 0,
+  planDagLegs: 0,
+  planOutsideVisibility: 0,
+  outsideCacheHits: 0,
+  outsideCacheMisses: 0,
+  outsideCacheBuilds: 0,
+  outsideCacheSize: 0,
+  outsideNodes: 0,
+  outsidePairs: 0,
+  outsideQueries: 0,
+  outsideGraphBuildMs: 0,
+  staticBoxCacheHits: 0,
+  staticBoxCacheMisses: 0,
+  staticBoxCacheSize: 0,
+  navBoxesCalls: 0,
+  segmentStaticChecks: 0,
+  segmentDynamicChecks: 0,
+  segmentPlaceChecks: 0,
+  dagMacroCalls: 0,
+  dagMacroCacheHits: 0,
+  dagMacroCacheMisses: 0,
+  dagMacroScanned: 0,
+  collisionBoxCacheHits: 0,
+  collisionBoxCacheMisses: 0,
+};
+/** 515: a cumulative snapshot for the per-seat `DAGSTATS` log (no reset). */
+export function dagStatsSnapshot(): DagQueryStats {
+  return { ...DAG_STATS };
+}
+
+type StaticBoxCacheEntry = { boxes: ReturnType<typeof navBoxes> };
+const STATIC_BOX_CACHE = new Map<string, StaticBoxCacheEntry>();
+const STATIC_BOX_CACHE_MAX = 8;
+type CollisionBoxCacheEntry = { boxes: FollowerBox[] };
+const COLLISION_BOX_CACHE = new Map<string, CollisionBoxCacheEntry>();
+const COLLISION_BOX_CACHE_MAX = 8;
+type DagMacroCacheEntry = { sequence: string[] };
+const DAG_MACRO_CACHE = new Map<string, DagMacroCacheEntry>();
+const DAG_MACRO_CACHE_MAX = 256;
+
+/** 515: the dynamic cab signature (room-shift / lift positions invalidate the static boxes). */
+function cabSignature(cabs: Parameters<typeof navBoxes>[3]): string {
+  const rows = cabs ?? [];
+  return rows.map((cab) => `${cab.id}:${cab.y.toFixed(2)}:${String((cab as { phase?: string }).phase ?? "")}`).join(",");
+}
+
+/** 515: the omit-set signature; the static view/aabbs depend on it. */
+function omitSignature(omit: ReadonlySet<string>): string {
+  return [...omit].sort().join(",");
+}
+
+export function staticDagKey(session: BotSession): string {
+  return session.world.spatialDagHash() ?? session.world.sceneGraphHash() ?? "local";
+}
+
+/** 515: the static (no shut-door) nav boxes, keyed by the static DAG + clearance + cabs + omit. */
+function staticNavBoxes(
+  session: BotSession,
+  view: ReturnType<typeof navView>,
+  graph: SceneGraph,
+  cabs: Parameters<typeof navBoxes>[3],
+  omit: ReadonlySet<string>,
+): ReturnType<typeof navBoxes> {
+  if (!DAG_CACHE) {
+    DAG_STATS.staticBoxCacheMisses += 1;
+    DAG_STATS.navBoxesCalls += 1;
+    return navBoxes(view, graph, new Set<string>(), cabs);
+  }
+  const key = `${staticDagKey(session)}|${view.pawnRadius}|${view.pawnHeight}|${cabSignature(cabs)}|${omitSignature(omit)}`;
+  const hit = STATIC_BOX_CACHE.get(key);
+  if (hit !== undefined) {
+    DAG_STATS.staticBoxCacheHits += 1;
+    return hit.boxes;
+  }
+  DAG_STATS.staticBoxCacheMisses += 1;
+  DAG_STATS.navBoxesCalls += 1;
+  const boxes = navBoxes(view, graph, new Set<string>(), cabs);
+  STATIC_BOX_CACHE.set(key, { boxes });
+  if (STATIC_BOX_CACHE.size > STATIC_BOX_CACHE_MAX) {
+    const first = STATIC_BOX_CACHE.keys().next().value;
+    if (first !== undefined) STATIC_BOX_CACHE.delete(first);
+  }
+  DAG_STATS.staticBoxCacheSize = STATIC_BOX_CACHE.size;
+  return boxes;
+}
+
 /** Log one 402 planWedge outcome at the actual pose. */
 /**
  * 403: the 402 wedge ends at the nearest clear start (sometimes only 0.08 m from
@@ -396,36 +517,57 @@ function resolveDagNode(dag: SpatialDAG, point: { x: number; y: number; z: numbe
 }
 
 /** The macro DAG path between two nodes (the place-graph adjacency). */
-function dagMacroPath(dag: SpatialDAG, start: string, goal: string): string[] | undefined {
-  if (start === goal) return [start];
-  const open = new Set([start]);
-  const cameFrom = new Map<string, string>();
-  const cost = new Map<string, number>([[start, 0]]);
-  while (open.size > 0) {
-    let current: string | undefined;
-    let best = Infinity;
-    for (const id of open) {
-      const c = cost.get(id) ?? Infinity;
-      if (c < best) { best = c; current = id; }
+function dagMacroPath(dag: SpatialDAG, start: string, goal: string, cacheKey?: string): string[] | undefined {
+  DAG_STATS.dagMacroCalls += 1;
+  const key = cacheKey === undefined ? undefined : `${cacheKey}|${start}|${goal}`;
+  if (key !== undefined) {
+    const hit = DAG_MACRO_CACHE.get(key);
+    if (hit !== undefined) {
+      DAG_STATS.dagMacroCacheHits += 1;
+      return [...hit.sequence];
     }
-    if (current === undefined) break;
-    if (current === goal) {
-      const out = [goal];
-      let at = goal;
-      while (at !== start) { const prev = cameFrom.get(at); if (!prev) return undefined; out.unshift(prev); at = prev; }
-      return out;
+    DAG_STATS.dagMacroCacheMisses += 1;
+  }
+  const result = ((): string[] | undefined => {
+    if (start === goal) return [start];
+    const open = new Set([start]);
+    const cameFrom = new Map<string, string>();
+    const cost = new Map<string, number>([[start, 0]]);
+    while (open.size > 0) {
+      let current: string | undefined;
+      let best = Infinity;
+      for (const id of open) {
+        const c = cost.get(id) ?? Infinity;
+        if (c < best) { best = c; current = id; }
+      }
+      if (current === undefined) break;
+      DAG_STATS.dagMacroScanned += 1;
+      if (current === goal) {
+        const out = [goal];
+        let at = goal;
+        while (at !== start) { const prev = cameFrom.get(at); if (!prev) return undefined; out.unshift(prev); at = prev; }
+        return out;
+      }
+      open.delete(current);
+      for (const next of dag.byId.get(current)?.adjacency ?? []) {
+        if (!dag.byId.has(next)) continue;
+        const nextCost = (cost.get(current) ?? Infinity) + 1;
+        if (nextCost >= (cost.get(next) ?? Infinity)) continue;
+        cost.set(next, nextCost);
+        cameFrom.set(next, current);
+        open.add(next);
+      }
     }
-    open.delete(current);
-    for (const next of dag.byId.get(current)?.adjacency ?? []) {
-      if (!dag.byId.has(next)) continue;
-      const nextCost = (cost.get(current) ?? Infinity) + 1;
-      if (nextCost >= (cost.get(next) ?? Infinity)) continue;
-      cost.set(next, nextCost);
-      cameFrom.set(next, current);
-      open.add(next);
+    return undefined;
+  })();
+  if (key !== undefined && result !== undefined) {
+    DAG_MACRO_CACHE.set(key, { sequence: [...result] });
+    if (DAG_MACRO_CACHE.size > DAG_MACRO_CACHE_MAX) {
+      const first = DAG_MACRO_CACHE.keys().next().value;
+      if (first !== undefined) DAG_MACRO_CACHE.delete(first);
     }
   }
-  return undefined;
+  return result;
 }
 
 
@@ -550,6 +692,236 @@ function segmentRectDistance(
 
 type OutsideNode = { x: number; z: number; y: number };
 
+type OutsideBox = { minX: number; maxX: number; minY?: number; maxY?: number; minZ: number; maxZ: number };
+type OutsideGraphCache = {
+  nodes: OutsideNode[];
+  clear: Uint8Array;
+  n: number;
+  staticActive: OutsideBox[];
+};
+const OUTSIDE_GRAPH_CACHE = new Map<string, OutsideGraphCache>();
+const OUTSIDE_GRAPH_CACHE_MAX = 4;
+type OutsideVisibilityOptions = {
+  cacheKey?: string;
+  staticBoxes?: readonly OutsideBox[];
+  doorBoxes?: readonly OutsideBox[];
+};
+
+/** 515: the static/cached outside visibility graph (global obstacle nodes + static clear matrix). */
+function buildOutsideGraph(
+  graph: SceneGraph,
+  view: ReturnType<typeof navView>,
+  floorY: number,
+  staticBoxes: readonly OutsideBox[],
+  radius: number,
+  height: number,
+): OutsideGraphCache {
+  const staticActive = staticBoxes.filter((box) => {
+    const lo = box.minY ?? -Infinity;
+    const hi = box.maxY ?? Infinity;
+    return hi > floorY + STEP_HEIGHT && lo < floorY + height;
+  });
+  const blockedStatic = (x: number, y: number, z: number): boolean =>
+    staticActive.some((box) => capsuleOverlapsAabb(x, y, z, radius, height, {
+      minX: box.minX,
+      maxX: box.maxX,
+      minY: box.minY ?? -1e9,
+      maxY: box.maxY ?? 1e9,
+      minZ: box.minZ,
+      maxZ: box.maxZ,
+    }));
+  const nodes: OutsideNode[] = [];
+  const seen = new Set<string>();
+  const addNode = (x: number, z: number, y = floorY): void => {
+    const key = `${Math.round(x * 50)}:${Math.round(z * 50)}`;
+    if (seen.has(key)) return;
+    if (placeAt(graph, x, floorY, z).id !== "outside" || blockedStatic(x, floorY, z)) return;
+    seen.add(key);
+    nodes.push({ x, z, y });
+  };
+  const offset = radius + 0.25;
+  for (const place of graph.places) {
+    if (place.id === "outside" || Math.abs(place.y - floorY) > 0.5) continue;
+    const poly = place.polygon;
+    if (!poly || poly.length < 3) continue;
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i += 1) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      area2 += a[0] * b[1] - b[0] * a[1];
+    }
+    const ccw = area2 >= 0;
+    const outward = (ex: number, ez: number): [number, number] => {
+      const len = Math.hypot(ex, ez);
+      if (!(len > 1e-9)) return [0, 0];
+      return ccw ? [ez / len, -ex / len] : [-ez / len, ex / len];
+    };
+    for (let i = 0; i < poly.length; i += 1) {
+      const prev = poly[(i - 1 + poly.length) % poly.length]!;
+      const cur = poly[i]!;
+      const next = poly[(i + 1) % poly.length]!;
+      const n1 = outward(cur[0] - prev[0], cur[1] - prev[1]);
+      const n2 = outward(next[0] - cur[0], next[1] - cur[1]);
+      const bx = n1[0] + n2[0];
+      const bz = n1[1] + n2[1];
+      const bl = Math.hypot(bx, bz);
+      const candidates: Array<[number, number]> = [];
+      if (bl > 1e-6) candidates.push([cur[0] + (bx / bl) * offset, cur[1] + (bz / bl) * offset]);
+      candidates.push([cur[0] + n1[0] * offset, cur[1] + n1[1] * offset]);
+      candidates.push([cur[0] + n2[0] * offset, cur[1] + n2[1] * offset]);
+      for (const [x, z] of candidates) addNode(x, z);
+    }
+  }
+  const cornerOffset = radius + 0.05;
+  for (const box of view.aabbs) {
+    const source = box.source ?? "";
+    if (source.startsWith("brutalist-") || source.startsWith("rect")) continue;
+    const lo = box.minY ?? -Infinity;
+    const hi = box.maxY ?? Infinity;
+    if (!(hi > floorY + STEP_HEIGHT && lo < floorY + height)) continue;
+    const cx = (box.minX + box.maxX) / 2;
+    const cz = (box.minZ + box.maxZ) / 2;
+    if (placeAt(graph, cx, floorY, cz).id !== "outside") continue;
+    for (const [x, z] of [
+      [box.minX - cornerOffset, box.minZ - cornerOffset],
+      [box.maxX + cornerOffset, box.minZ - cornerOffset],
+      [box.minX - cornerOffset, box.maxZ + cornerOffset],
+      [box.maxX + cornerOffset, box.maxZ + cornerOffset],
+    ] as Array<[number, number]>) addNode(x, z);
+  }
+  const n = nodes.length;
+  const clear = new Uint8Array(n * n);
+  const segmentStatic = (a: OutsideNode, b: OutsideNode): boolean => {
+    DAG_STATS.segmentStaticChecks += 1;
+    if (Math.hypot(a.x - b.x, a.z - b.z) < 1e-6) return true;
+    for (const box of staticActive) {
+      if (segmentRectDistance(a.x, a.z, b.x, b.z, box) <= radius) return false;
+    }
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const samples = Math.max(1, Math.ceil(len / 0.25));
+    for (let i = 0; i <= samples; i += 1) {
+      DAG_STATS.segmentPlaceChecks += 1;
+      const t = i / samples;
+      const x = a.x + (b.x - a.x) * t;
+      const z = a.z + (b.z - a.z) * t;
+      if (placeAt(graph, x, floorY, z).id !== "outside") return false;
+    }
+    return true;
+  };
+  for (let i = 0; i < n; i += 1) {
+    for (let j = i + 1; j < n; j += 1) {
+      if (segmentStatic(nodes[i]!, nodes[j]!)) {
+        clear[i * n + j] = 1;
+        clear[j * n + i] = 1;
+      }
+    }
+  }
+  return { nodes, clear, n, staticActive };
+}
+
+/** 515: one cached outside visibility query; the static matrix + the shut-door dynamic overlay. */
+function planOutsideVisibilityCached(
+  graph: SceneGraph,
+  from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number },
+  floorY: number,
+  radius: number,
+  height: number,
+  cache: OutsideGraphCache,
+  doorBoxes: readonly OutsideBox[],
+): Array<[number, number, number]> | undefined {
+  const doorActive = doorBoxes.filter((box) => {
+    const lo = box.minY ?? -Infinity;
+    const hi = box.maxY ?? Infinity;
+    return hi > floorY + STEP_HEIGHT && lo < floorY + height;
+  });
+  const start: OutsideNode = { x: from.x, z: from.z, y: from.y };
+  const goal: OutsideNode = { x: to.x, z: to.z, y: to.y };
+  const segmentStatic = (a: OutsideNode, b: OutsideNode): boolean => {
+    DAG_STATS.segmentStaticChecks += 1;
+    if (Math.hypot(a.x - b.x, a.z - b.z) < 1e-6) return true;
+    for (const box of cache.staticActive) {
+      if (segmentRectDistance(a.x, a.z, b.x, b.z, box) <= radius) return false;
+    }
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const samples = Math.max(1, Math.ceil(len / 0.25));
+    for (let i = 0; i <= samples; i += 1) {
+      DAG_STATS.segmentPlaceChecks += 1;
+      const t = i / samples;
+      const x = a.x + (b.x - a.x) * t;
+      const z = a.z + (b.z - a.z) * t;
+      if (placeAt(graph, x, floorY, z).id !== "outside") return false;
+    }
+    return true;
+  };
+  const segmentDynamic = (a: OutsideNode, b: OutsideNode): boolean => {
+    if (doorActive.length === 0) return true;
+    DAG_STATS.segmentDynamicChecks += 1;
+    for (const box of doorActive) {
+      if (segmentRectDistance(a.x, a.z, b.x, b.z, box) <= radius) return false;
+    }
+    return true;
+  };
+  const nodes: OutsideNode[] = [start, goal, ...cache.nodes];
+  const n = nodes.length;
+  const obstacleCount = cache.n;
+  const segmentQuery = (i: number, j: number): boolean => {
+    if (i >= 2 && j >= 2) {
+      const a = i - 2;
+      const b = j - 2;
+      if (cache.clear[a * obstacleCount + b] !== 1) return false;
+      return segmentDynamic(nodes[i]!, nodes[j]!);
+    }
+    if (!segmentStatic(nodes[i]!, nodes[j]!)) return false;
+    return segmentDynamic(nodes[i]!, nodes[j]!);
+  };
+  if (segmentStatic(start, goal) && segmentDynamic(start, goal)) {
+    return [[from.x, from.y, from.z], [to.x, to.y, to.z]];
+  }
+  const distances = new Array<number>(n).fill(Infinity);
+  const previous = new Array<number>(n).fill(-1);
+  const done = new Array<boolean>(n).fill(false);
+  distances[0] = 0;
+  for (let iteration = 0; iteration < n; iteration += 1) {
+    let u = -1;
+    let best = Infinity;
+    for (let i = 0; i < n; i += 1) {
+      if (!done[i] && distances[i]! < best) {
+        best = distances[i]!;
+        u = i;
+      }
+    }
+    if (u < 0 || u === 1) break;
+    done[u] = true;
+    const here = nodes[u]!;
+    for (let v = 0; v < n; v += 1) {
+      if (done[v] || v === u) continue;
+      if (!segmentQuery(u, v)) continue;
+      const there = nodes[v]!;
+      const cost = distances[u]! + Math.hypot(here.x - there.x, here.z - there.z);
+      if (cost < distances[v]!) {
+        distances[v] = cost;
+        previous[v] = u;
+      }
+    }
+  }
+  if (!Number.isFinite(distances[1]!)) return undefined;
+  const path: OutsideNode[] = [];
+  for (let at = 1; at >= 0; at = previous[at]!) {
+    path.push(nodes[at]!);
+    if (at === 0) break;
+    if (previous[at] === -1) return undefined;
+  }
+  path.reverse();
+  const out: Array<[number, number, number]> = [];
+  for (const p of path) {
+    const last = out[out.length - 1];
+    if (last && Math.hypot(last[0] - p.x, last[2] - p.z) < 1e-4) continue;
+    out.push([p.x, p.y, p.z]);
+  }
+  return out;
+}
+
 /**
  * 488: the grid-free outside route. The DAG outside node is one node; the
  * route is a visibility graph over the floor's interior place polygons (the
@@ -567,7 +939,40 @@ function planOutsideVisibility(
   radius: number,
   height: number,
   blockedAt: (x: number, y: number, z: number) => boolean,
+  opts: OutsideVisibilityOptions = {},
 ): Array<[number, number, number]> | undefined {
+  DAG_STATS.planOutsideVisibility += 1;
+  if (opts.cacheKey !== undefined && opts.staticBoxes !== undefined && opts.doorBoxes !== undefined) {
+    let cache = OUTSIDE_GRAPH_CACHE.get(opts.cacheKey);
+    if (cache !== undefined) {
+      DAG_STATS.outsideCacheHits += 1;
+    } else {
+      DAG_STATS.outsideCacheMisses += 1;
+      DAG_STATS.outsideCacheBuilds += 1;
+      const at = performance.now();
+      cache = buildOutsideGraph(graph, view, floorY, opts.staticBoxes, radius, height);
+      DAG_STATS.outsideGraphBuildMs += performance.now() - at;
+      DAG_STATS.outsideNodes = cache.n;
+      DAG_STATS.outsidePairs = cache.n * cache.n;
+      OUTSIDE_GRAPH_CACHE.set(opts.cacheKey, cache);
+      if (OUTSIDE_GRAPH_CACHE.size > OUTSIDE_GRAPH_CACHE_MAX) {
+        const first = OUTSIDE_GRAPH_CACHE.keys().next().value;
+        if (first !== undefined) OUTSIDE_GRAPH_CACHE.delete(first);
+      }
+      DAG_STATS.outsideCacheSize = OUTSIDE_GRAPH_CACHE.size;
+    }
+    DAG_STATS.outsideQueries += 1;
+    return planOutsideVisibilityCached(
+      graph,
+      from,
+      to,
+      floorY,
+      radius,
+      height,
+      cache,
+      opts.doorBoxes,
+    );
+  }
   const active = boxes.filter((box) => {
     const lo = box.minY ?? -Infinity;
     const hi = box.maxY ?? Infinity;
@@ -721,6 +1126,7 @@ export function planPointDag(
   gate: (portal: ScenePortal) => Gate,
   opts: { omit?: ReadonlySet<string>; clearance?: number; trace?: (line: string) => void } = {},
 ): PathPlan {
+  DAG_STATS.planPointDag += 1;
   const dag = session.world.spatialDag();
   if (!dag) return { ok: false, reason: "no-cell" };
   const omit = opts.omit ?? new Set<string>();
@@ -729,7 +1135,12 @@ export function planPointDag(
   const cabs = session.world.cabs?.() ?? [];
   const inflated = { ...view, pawnRadius: view.pawnRadius + clearance };
   const shut = new Set(view.doors.filter((door) => !door.open).map((door) => door.id));
-  const boxes = navBoxes(inflated, graph, shut, cabs);
+  // 515: the static boxes are cached by static-DAG/clearance/cabs/omit; the
+  // shut-door leaf boxes are the per-query dynamic overlay (shutDoorBoxes is
+  // already signature-cached). The full box set is the same as navBoxes().
+  const staticBoxes = DAG_CACHE ? staticNavBoxes(session, inflated, graph, cabs, omit) : [];
+  const doorBoxes = DAG_CACHE ? shutDoorBoxes(session) : [];
+  const boxes = DAG_CACHE ? [...staticBoxes, ...doorBoxes] : navBoxes(inflated, graph, shut, cabs);
   const blockedAt = (x: number, y: number, z: number): boolean =>
     boxes.some((box) => capsuleOverlapsAabb(x, y, z, inflated.pawnRadius, inflated.pawnHeight, {
       minX: box.minX,
@@ -833,8 +1244,14 @@ export function planPointDag(
     }
     opts.trace?.(`DAGPATH start=${startPlace} goal=${targetPlace} region=blocked snap=${snapped ? 1 : 0} from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${regionPoints.length}`);
   }
+  const outsideKey = DAG_CACHE && samePlace && targetPlace === "outside"
+    ? `${staticDagKey(session)}|${startFloor}|${inflated.pawnRadius}|${inflated.pawnHeight}|${cabSignature(cabs)}|${omitSignature(omit)}`
+    : undefined;
   const outsidePoints = samePlace && targetPlace === "outside"
-    ? planOutsideVisibility(graph, view, from, goal, startFloor, boxes, inflated.pawnRadius, inflated.pawnHeight, blockedAt)
+    ? planOutsideVisibility(graph, view, from, goal, startFloor, boxes, inflated.pawnRadius, inflated.pawnHeight, blockedAt, {
+      ...(outsideKey === undefined ? {} : { cacheKey: outsideKey }),
+      ...(DAG_CACHE ? { staticBoxes, doorBoxes } : {}),
+    })
     : undefined;
   if (outsidePoints) {
     opts.trace?.(`DAGPATH start=${targetPlace} goal=${targetPlace} outside=1 snap=${snapped ? 1 : 0} from=${from.x.toFixed(2)},${from.z.toFixed(2)} to=${goal.x.toFixed(2)},${goal.z.toFixed(2)} points=${outsidePoints.length}`);
@@ -846,7 +1263,7 @@ export function planPointDag(
     opts.trace?.(`DAGPATH start=${start?.id ?? "none"} goal=${end?.id ?? "none"} no-cell`);
     return { ok: false, reason: "no-cell" };
   }
-  const sequence = dagMacroPath(dag, start.id, end.id);
+  const sequence = dagMacroPath(dag, start.id, end.id, DAG_CACHE ? staticDagKey(session) : undefined);
   if (!sequence) {
     opts.trace?.(`DAGPATH start=${start.id} goal=${end.id} no-portal`);
     return { ok: false, reason: "no-portal" };
@@ -880,6 +1297,7 @@ function planDagLegs(
   gate: (portal: ScenePortal) => Gate,
   trace?: (line: string) => void,
 ): { ok: true; points: Array<[number, number, number]> } | { ok: false; step: number } {
+  DAG_STATS.planDagLegs += 1;
   if (!route.ok) return { ok: false, step: -1 };
   const points: Array<[number, number, number]> = [];
   const append = (point: [number, number, number]): void => {
@@ -947,6 +1365,25 @@ function doorList(session: BotSession): Array<{
  * and generic aabb metadata are not walls.
  */
 export function collisionBoxes(session: BotSession): FollowerBox[] {
+  // 515: the static follower boxes are keyed by the world hashes; the
+  // shut-door leaf boxes are the per-walk dynamic overlay (shutDoorBoxes).
+  const key = `${session.world.spatialDagHash() ?? "dag"}|${session.world.sceneGraphHash() ?? "graph"}`;
+  if (!DAG_CACHE) {
+    DAG_STATS.collisionBoxCacheMisses += 1;
+    const out: FollowerBox[] = [];
+    for (const box of session.world.aabbs) {
+      const source = (box as { source?: string }).source ?? "";
+      if (source.endsWith("-box") || source === "aabb") continue;
+      out.push({ minX: box.minX, maxX: box.maxX, minY: box.minY ?? 0, maxY: box.maxY ?? 0, minZ: box.minZ, maxZ: box.maxZ, source });
+    }
+    return out;
+  }
+  const hit = COLLISION_BOX_CACHE.get(key);
+  if (hit !== undefined) {
+    DAG_STATS.collisionBoxCacheHits += 1;
+    return hit.boxes;
+  }
+  DAG_STATS.collisionBoxCacheMisses += 1;
   const out: FollowerBox[] = [];
   for (const box of session.world.aabbs) {
     const source = (box as { source?: string }).source ?? "";
@@ -961,6 +1398,11 @@ export function collisionBoxes(session: BotSession): FollowerBox[] {
       // 485: carry the wall/source id to the follower's contact telemetry.
       source,
     });
+  }
+  COLLISION_BOX_CACHE.set(key, { boxes: out });
+  if (COLLISION_BOX_CACHE.size > COLLISION_BOX_CACHE_MAX) {
+    const first = COLLISION_BOX_CACHE.keys().next().value;
+    if (first !== undefined) COLLISION_BOX_CACHE.delete(first);
   }
   return out;
 }
