@@ -503,10 +503,22 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
         }
         target = chooseWanderTarget(session, s.self, rng, tuning);
         if (!target) {
-          log(`wander: no target seat=${seat} at=${s.self.x.toFixed(2)},${s.self.z.toFixed(2)} try=${tuning.wanderSampleTries}`);
-          nextRetryAt = clock() + tuning.wanderRetryMs;
-          await delay(100);
-          continue;
+          // 511: the 505 no-target fallback at the current pose, OUTSIDE only —
+          // the current outside pose is a valid 505 wander local target; the
+          // standAt is an immediate arrival, breaking the no-target loop at
+          // the seat's position (the 505 goal set/priorities/latches stay). An
+          // inside current-pose fallback would turn the seat into an
+          // escape/door-locked loop (the 511 pass 1: 64 no-plan, 7/8 outside);
+          // the inside seat keeps the normal no-target retry.
+          const here = s.place ?? session.world.placeOf(s.self)?.id;
+          if (here === "outside") {
+            target = { x: s.self.x, y: s.self.y, z: s.self.z, placeId: "outside", sample: "local" };
+          } else {
+            log(`wander: no target seat=${seat} at=${s.self.x.toFixed(2)},${s.self.z.toFixed(2)} try=${tuning.wanderSampleTries}`);
+            nextRetryAt = clock() + tuning.wanderRetryMs;
+            await delay(100);
+            continue;
+          }
         }
         targetAt = clock();
         log(`WANDER seat=${seat} target=${target.x.toFixed(2)},${target.z.toFixed(2)} place=${target.placeId} sample=${target.sample} route=open-only t=${secs()}s`);
