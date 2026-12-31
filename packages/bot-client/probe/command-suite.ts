@@ -37,7 +37,6 @@ import { resolveBrainChoice, resolveBrainFile } from "../src/brain-json.ts";
 import { loadArena } from "../../../src/server/world-loader.ts";
 import { npcLaunchSpecs } from "../../../src/server/main.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
-import { sampleLosMatrix } from "./los-matrix.ts";
 
 // 393: the follower publishes its last internal candidate frame under this
 // cross-fork symbol (the probe side must run the proto follower to see it).
@@ -1580,7 +1579,7 @@ async function main(): Promise<void> {
       t0: number;
     };
     type WorkerRow = { type: "row"; fileOnly?: boolean; line: string };
-    type WorkerResult = { type: "result"; id: string };
+    type WorkerResult = { type: "result"; id: string; state?: Partial<WorkerState> };
     type WorkerMessage =
       | WorkerRow
       | WorkerResult
@@ -1637,7 +1636,10 @@ async function main(): Promise<void> {
         pickupPlacements: () => s.crates,
         sceneGraph: () => ({ placeById: new Map([["outside", { bounds: s.outside }]]) }),
       };
-      if (s.hasTeamOf) w.teamOf = (id: number) => (s.selfId !== undefined && id === s.selfId ? s.team : undefined);
+      // 512: the mirror is built once, before the worker's hello state arrives;
+      // teamOf must exist up front and read the live state (the old conditional
+      // left it undefined forever because emptyState.hasTeamOf starts false).
+      w.teamOf = (id: number) => (s.hasTeamOf && s.selfId !== undefined && id === s.selfId ? s.team : undefined);
       return w as unknown as BotSession["world"];
     };
     const pending = new Set<Promise<unknown>>();
@@ -1645,7 +1647,7 @@ async function main(): Promise<void> {
     const pendingDispatch = new Map<string, () => void>();
     const sendWorker = (seat: Seat, msg: unknown): void => {
       try {
-        if (seat.worker.connected) seat.worker.send(msg);
+        if (seat.worker.connected) seat.worker.send(msg as Parameters<ChildProcess["send"]>[0]);
       } catch {
         // the worker exited; its close handler resolves the pending rows
       }
@@ -1734,6 +1736,7 @@ async function main(): Promise<void> {
         fileURLToPath(import.meta.url),
         "--seat-worker", String(index),
         ...(NPC_MODE ? ["--npc"] : []),
+        ...(SURFACE_EXPLICIT ? ["--surface", SURFACE_NAME] : []),
       ], {
         cwd: process.cwd(),
         env: { ...process.env, BOT_CLIENT_TREE: process.env.BOT_CLIENT_TREE ?? "src" },
@@ -1789,6 +1792,7 @@ async function main(): Promise<void> {
           return;
         }
         if (msg.type === "result") {
+          if (msg.state !== undefined) applyState(msg.state);
           const resolve = pendingDispatch.get(msg.id);
           if (resolve !== undefined) {
             pendingDispatch.delete(msg.id);
@@ -1961,44 +1965,11 @@ async function main(): Promise<void> {
      *       keeps its full `1 foo` line).
      */
     const dispatchTo = (seat: Seat, text: string, shown = text, opts?: { claim?: "goal" | "advisory"; operatorId?: number }): Promise<void> | undefined => {
-      const tokens = text.split(/\s+/);
-      const sub = (tokens[0] ?? "").toLowerCase();
-      if (sub === "abort" || sub === "stop") {
-        haltSeat(seat);
-        record(`SHELL ${sub} seat=${seat.index}`);
-        return;
-      }
-      const action = parseShellLine(text, seat.world);
-      if (action.kind !== "dispatch") {
-        if (action.kind === "builtin" && action.name === "status") {
-          record(`SHELL status seat=${seat.index} ${JSON.stringify(seat.cmdHost.status())}`);
-        } else if (action.kind === "error") {
-          record(`SHELL rejected seat=${seat.index} name=${action.name} why=${action.why}`);
-          record(`SHELL result seat=${seat.index} name=${action.name} ok=0 code=1 why=${action.why} ms=0`);
-        } else {
-          record(`SHELL rejected seat=${seat.index} why=unknown-verb`);
-          record(`SHELL unknown cmd="${shown}"`);
-        }
-        return;
-      }
-      if (action.legacy) record(`SHELL legacy ${action.name}`);
-      if (seat.cmdHost.busy) {
-        record(`SHELL rejected seat=${seat.index} name=${action.name} why=busy`);
-        record(`SHELL result seat=${seat.index} name=${action.name} ok=0 code=1 why=busy ms=0`);
-        return;
-      }
-      record(`SHELL accepted seat=${seat.index} name=${action.name} args=${JSON.stringify(action.args)}`);
-      const at = Date.now();
-      const promise = seat.cmdHost.dispatch(
-        { id: `shell-${seat.index}-${++cmdNo}`, name: action.name, args: action.args },
-        { ...opts, operatorId },
-      ).then((result) => {
-        if (done) return;
-        seat.timing.boundaryAt = Date.now();
-        seat.timing.boundary = action.name;
-        record(`SHELL result seat=${seat.index} name=${action.name} ok=${result.ok ? 1 : 0} code=${result.ok ? (result.code ?? 0) : result.code} why=${result.ok ? "-" : result.why} ms=${Date.now() - at}`);
-      }).catch((err: unknown) => {
-        record(`SHELL result seat=${seat.index} name=${action.name} ok=0 code=1 why=error:${err instanceof Error ? err.message : String(err)} ms=${Date.now() - at}`);
+      if (seat.closed) return;
+      const id = `p-${seat.index}-${++cmdNo}`;
+      const promise = new Promise<void>((resolve) => {
+        pendingDispatch.set(id, resolve);
+        sendWorker(seat, { type: "dispatch", id, text, shown, opts: { ...opts, operatorId } });
       });
       pending.add(promise);
       void promise.finally(() => pending.delete(promise));
@@ -2023,17 +1994,15 @@ async function main(): Promise<void> {
       armTraceTicks = 0;
       const sample = (phase: string): void => {
         const rows = [...seats.values()].map((seat) => {
-          const me = seat.world.self();
+          const me = seat.state.self;
           if (!me) return `seat=${seat.index} self=?`;
-          const team = (seat.world as { teamOf?: (id: number) => string | undefined }).teamOf?.(me.id) ?? "-";
           const others = bSeats.has(seat.index)
-            ? seat.world.others()
+            ? seat.state.others
               .filter((row) => Math.hypot(row.x - me.x, row.z - me.z) <= 2)
               .map((row) => `${row.id}@${row.x.toFixed(2)},${row.z.toFixed(2)}`)
               .join("|")
             : "";
-          const follow = followerTraceForId(me.id) ?? "-";
-          return `seat=${seat.index} self=${me.id} team=${team} pos=${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} yaw=${me.yaw.toFixed(2)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} seq=${seat.sendSeq} task=${seat.cmdHost.busy?.name ?? "-"} follow=${follow}${others.length > 0 ? ` others=${others}` : ""}`;
+          return `seat=${seat.index} self=${me.id} team=${seat.state.team ?? "-"} pos=${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)} yaw=${me.yaw.toFixed(2)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} seq=${seat.sendSeq} task=${seat.state.busyName ?? "-"} follow=${seat.state.follow ?? "-"}${others.length > 0 ? ` others=${others}` : ""}`;
         });
         recordFile(`ARMTRACE phase=${phase} ${rows.join(" | ")}`);
       };
@@ -2088,7 +2057,7 @@ async function main(): Promise<void> {
           }
           const teamOf = (seat: Seat): string | undefined =>
             (seat.world as { teamOf?: (id: number) => string | undefined }).teamOf?.(seat.world.self()?.id ?? -1);
-          if (![...seats.values()].some((seat) => typeof (seat.world as { teamOf?: unknown }).teamOf === "function")) {
+          if (![...seats.values()].some((seat) => seat.state.hasTeamOf)) {
             record(`SHELL team=${teamId} why=no-teamof tree=${tree}`);
             return;
           }
@@ -2141,7 +2110,7 @@ async function main(): Promise<void> {
             if (done) return;
             for (const seat of seats.values()) {
               if (wanted !== undefined && seat.index !== wanted) continue;
-              record(`SHELL status seat=${seat.index} ${JSON.stringify(seat.cmdHost.status())}`);
+              sendWorker(seat, { type: "status" });
             }
             logCollisionCounts();
           })();
@@ -2244,15 +2213,14 @@ async function main(): Promise<void> {
         // first before falling back to the free pool.
         // 314: the weapon id is opaque — only the location matters (the operator).
         // Every weapon placement is a crate; no id-shape filtering at all.
-        const weaponCrates = first.world.pickupPlacements().filter((row) => row.kind === "weapon").map((row) => row.id);
-        const ammoCrates = first.world.pickupPlacements().filter((row) => row.kind === "ammo").map((row) => row.id);
+        // 512: the workers publish the crate list with each crate's place (the
+        // parent no longer reads the host's pickup placements itself).
+        const crates0 = first.state.crates;
+        const weaponCrates = crates0.filter((row) => row.kind === "weapon").map((row) => row.id);
+        const ammoCrates = crates0.filter((row) => row.kind === "ammo").map((row) => row.id);
         const pinnedArm = new Map<number, string>();
         const pinnedAmmo = new Map<number, string>();
-        const cratePlace = new Map(weaponCrates.concat(ammoCrates).map((id) => [id, ""]));
-        for (const row of first.world.pickupPlacements()) {
-          const place = first.world.placeOf({ x: row.minX, y: 0.5, z: row.minZ })?.id;
-          if (place !== undefined) cratePlace.set(row.id, place);
-        }
+        const cratePlace = new Map(crates0.map((row) => [row.id, row.place ?? ""]));
         // Hall-aware round-robin: a seat's pin must be in its own hall or the
         // prologue walks it into the other building (the stray-seat class).
         const usedArm = new Set<string>();
@@ -2408,7 +2376,7 @@ async function main(): Promise<void> {
         // 304-form dispatched into busy seats and no hunt ever started).
         for (const seat of seatedNow) haltSeat(seat);
         await sleep(300);
-        record(`MATCH halt-done busy=${seatedNow.filter((seat) => seat.cmdHost.busy).length}/${seatedNow.length}`);
+        record(`MATCH halt-done busy=${seatedNow.filter((seat) => seat.state.busyName !== undefined).length}/${seatedNow.length}`);
         const minutes = Math.max(0.5, Math.min(10, Number(args.get("match-min") ?? 2)));
         // 306: `--match-until destroy` runs the hunt until one team is wiped (every
         // member has died once — the host revives), not just the timer.
@@ -2428,19 +2396,12 @@ async function main(): Promise<void> {
         // A match hunt is foes-only: the wander NPCs are scenery, not prey.
         const huntMinutes = Math.round(capMs / 60_000);
         const hunts = [...seats.values()].map((seat) => dispatchTo(seat, `hunt ${huntMinutes} foes`, `match hunt seat=${seat.index}`));
-        const losMatrix = LOS_MATRIX
-          ? setInterval(() => {
-            try {
-              sampleLosMatrix(
-                [...seats.values()].map((seat) => ({ index: seat.index, session: seat.session, team: teamOfSeat(seat.index).id })),
-                { now: Date.now(), log: record },
-              );
-            } catch (err) {
-              record(`LOSERROR why=${err instanceof Error ? err.message : String(err)}`);
-            }
-          }, 3_000)
-          : undefined;
-        if (losMatrix !== undefined) record(`MATCH los-matrix every=3s`);
+        // 512: the parent has no BotSession after the worker split, so the
+        // in-process LOS truth sampler cannot run here; say so instead of
+        // silently skipping a requested flag. The per-seat session stays in the
+        // worker (the 377/486 los-matrix lane is separate).
+        const losMatrix = undefined;
+        if (LOS_MATRIX) record(`MATCH los-matrix disabled reason=worker-seats (512: the parent has no session)`);
         let winner: string | undefined;
         let reason = "timer";
         while (Date.now() - huntStart < capMs + 5_000) {
@@ -2714,6 +2675,363 @@ async function main(): Promise<void> {
   process.exit(code);
 }
 
+// ---------------------------------------------------------------------------
+// 512: the seat worker. One child process = one bot seat: its socket, world,
+// command host and samplers own their own event loop (the 506 probe's 8-child
+// shape). The parent shell only forwards commands and multiplexes rows/state.
+// ---------------------------------------------------------------------------
+type SeatWorkerInit = {
+  index: number;
+  url: string;
+  token: string;
+  name: string;
+  role: "bot" | "qa";
+  seat?: number;
+  team?: string;
+  model?: string;
+  npcSeat: boolean;
+  npcMode: boolean;
+  observe: boolean;
+  brain?: { file?: string; role?: string; risk?: string };
+  altBrains: Record<string, { file?: string; role?: string; risk?: string }>;
+  fileTeam?: string;
+  memberRow?: string;
+  t0: number;
+};
+
+async function seatWorkerMain(): Promise<void> {
+  workerIpc = (msg) => {
+    try {
+      process.send?.(msg);
+    } catch {
+      // the parent is gone; the IPC close ends the worker
+    }
+  };
+  const init = await new Promise<SeatWorkerInit>((resolve) => {
+    const onInit = (raw: unknown): void => {
+      const msg = raw as { type?: string; config?: SeatWorkerInit };
+      if (msg.type === "init" && msg.config !== undefined) {
+        process.off("message", onInit);
+        resolve(msg.config);
+      }
+    };
+    process.on("message", onInit);
+  });
+  const index = init.index;
+  t0 = init.t0;
+  try {
+    const { mod: surface } = await loadSurface(SURFACE_NAME);
+    const session = await connectBot({
+      url: init.url,
+      token: init.token,
+      name: init.name,
+      role: init.role,
+      ...(init.seat !== undefined ? { seat: init.seat } : {}),
+      ...(init.team !== undefined ? { team: init.team } : {}),
+      ...(init.model !== undefined ? { model: init.model } : {}),
+      openSocket: trackSocket,
+      onLog: (line) => {
+        record(`[conn] seat=${index} ${line}`);
+        if (line.startsWith("close code=") || line.includes("connection lost") || line.includes("session abort")) {
+          try {
+            process.send?.({ type: "closed" });
+          } catch {
+            // parent gone
+          }
+        }
+      },
+    });
+    const world = session.world;
+    const joinAt = Date.now();
+    while ((!world.self() || !world.sceneGraph()) && Date.now() - joinAt < 15_000) await sleep(50);
+    const me = world.self();
+    if (!me || !world.sceneGraph()) throw new Error("no self or scene graph");
+    // 306: the team brain follows the ROSTER team, not the file order.
+    const teamOf = (world as { teamOf?: (id: number) => string | undefined }).teamOf;
+    const rosterTeam = teamOf?.(me.id);
+    let hostBrain: { doctrine: ReturnType<typeof resolveBrainFile>["brain"]["doctrine"]; policy?: ReturnType<typeof resolveBrainFile>["brain"]["policy"] } | undefined;
+    let altSpec: { file?: string; role?: string; risk?: string } | undefined;
+    if (init.npcSeat) {
+      const brain = resolveBrainFile("brains/npc-default.json").brain;
+      hostBrain = { doctrine: brain.doctrine, ...(brain.policy !== undefined ? { policy: brain.policy } : {}) };
+    } else {
+      altSpec = rosterTeam !== undefined && rosterTeam !== init.fileTeam ? init.altBrains[rosterTeam] : undefined;
+      const spec = altSpec ?? init.brain;
+      if (spec !== undefined) {
+        const choice = resolveBrainChoice({
+          ...(spec.file !== undefined ? { file: spec.file } : {}),
+          ...(spec.role !== undefined ? { role: spec.role } : {}),
+          ...(spec.risk !== undefined ? { risk: spec.risk } : {}),
+        });
+        if (choice === undefined) throw new Error(`team member ${index}: no brain for role ${String(spec.role)}`);
+        hostBrain = {
+          doctrine: choice.file.doctrine,
+          ...(choice.file.policy !== undefined ? { policy: choice.file.policy } : {}),
+        };
+        if (altSpec !== undefined) {
+          record(`SHELL brain-by-roster seat=${index} self=${me.id} file=${init.fileTeam ?? "?"} roster=${rosterTeam ?? "?"} brain=${altSpec.file ?? `role:${String(altSpec.role)}`}`);
+        }
+      }
+    }
+    if (hostBrain !== undefined) {
+      record(`SHELL brain seat=${index} fireMinM=${hostBrain.doctrine.attack.fireMinM} fireMaxM=${hostBrain.doctrine.attack.fireMaxM} retreatHp=${hostBrain.doctrine.attack.retreatHp} retreatThreats=${hostBrain.doctrine.attack.retreatThreats}`);
+    }
+    // 281: the seat's last movement wish (slam vs slide) + the 407 seq.
+    const wish = { x: 0, z: 0, yaw: 0 };
+    const timing = { lastNonzeroAt: 0, boundaryAt: Date.now(), boundary: "join" };
+    let sendSeq = 0;
+    let cmdHost: CommandHost | undefined;
+    let seatPhase = "-";
+    let seatPlan = "-";
+    const sendWish = session.input.sendInput.bind(session.input);
+    session.input.sendInput = (cmd) => {
+      wish.x = cmd.moveX;
+      wish.z = cmd.moveZ;
+      wish.yaw = cmd.yaw;
+      if (Math.abs(cmd.moveX) + Math.abs(cmd.moveZ) > 1e-6) timing.lastNonzeroAt = Date.now();
+      sendSeq += 1;
+      recordFile(`SEND seat=${index} self=${me.id} seq=${sendSeq} moveX=${cmd.moveX.toFixed(3)} moveZ=${cmd.moveZ.toFixed(3)} yaw=${cmd.yaw.toFixed(3)} task=${cmdHost?.busy?.name ?? "-"}`);
+      sendWish(cmd);
+    };
+    // The 485/509/510 wall-contact sampler, now per worker (250 ms, one seat).
+    let collisions = 0;
+    let pens = 0;
+    const phaseCounts = new Map<string, number>();
+    const contactPhase = new Map<string, string>();
+    let lastPose: { x: number; z: number; at: number } | undefined;
+    const sampleCollisions = (): void => {
+      const self = world.self();
+      if (self === undefined) return;
+      const nowSample = Date.now();
+      const last = lastPose;
+      const dx = last ? self.x - last.x : 0;
+      const dz = last ? self.z - last.z : 0;
+      const dtMs = last ? Math.max(1, nowSample - last.at) : 0;
+      const speed = last && dtMs > 0 ? Math.hypot(dx, dz) / (dtMs / 1000) : 0;
+      const forward = dx * Math.sin(self.yaw) + dz * Math.cos(self.yaw);
+      const ratio = speed > 0.15 ? forward / Math.hypot(dx, dz) : 0;
+      const move = !last || speed < 0.15 ? "still" : ratio > 0.5 ? "forward" : ratio < -0.5 ? "back" : "side";
+      const hits: Array<{ id: number | null; source: string }> = [];
+      let pen = 0;
+      for (const b of world.aabbs) {
+        const maxY = b.maxY ?? 0;
+        if (maxY <= self.y + 0.35) continue;
+        const source = (b as { source?: string }).source ?? "";
+        if (source.endsWith("-box") || source === "aabb") continue;
+        const box = { minX: b.minX, maxX: b.maxX, minY: b.minY ?? 0, maxY, minZ: b.minZ, maxZ: b.maxZ };
+        if (capsuleOverlapsAabb(self.x, self.y, self.z, world.pawnRadius - 0.05, world.pawnHeight, box)) pen += 1;
+        if (capsuleOverlapsAabb(self.x, self.y, self.z, world.pawnRadius, world.pawnHeight, box)) {
+          hits.push({ id: (b as { id?: number }).id ?? null, source });
+        }
+      }
+      const seen = new Set<string>();
+      let traceThisSample = false;
+      const lastWish = timing.lastNonzeroAt > 0 ? `${((timing.lastNonzeroAt - t0) / 1000).toFixed(2)}s` : "-";
+      const sinceWish = timing.lastNonzeroAt > 0 ? `${((nowSample - timing.lastNonzeroAt) / 1000).toFixed(2)}s` : "-";
+      const boundaryAt = `${((timing.boundaryAt - t0) / 1000).toFixed(2)}s`;
+      const sinceBoundary = `${((nowSample - timing.boundaryAt) / 1000).toFixed(2)}s`;
+      const task = cmdHost?.busy?.name ?? "-";
+      for (const h of hits) {
+        const key = `${h.id ?? "?"}:${h.source}`;
+        seen.add(key);
+        const prev = contactPhase.get(key);
+        const at = `${self.x.toFixed(2)},${self.y.toFixed(2)},${self.z.toFixed(2)}`;
+        if (prev === seatPhase) continue;
+        contactPhase.set(key, seatPhase);
+        if (prev === undefined) {
+          traceThisSample = true;
+          collisions += 1;
+          phaseCounts.set(seatPhase, (phaseCounts.get(seatPhase) ?? 0) + 1);
+          record(`COLLIDE seat=${index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${seatPhase} move=${move} speed=${speed.toFixed(1)} dt=${dtMs}ms wish=${wish.x.toFixed(2)},${wish.z.toFixed(2)} yaw=${wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${seatPlan}`);
+        } else {
+          record(`CONTACT seat=${index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} from=${prev} to=${seatPhase} move=${move} speed=${speed.toFixed(1)} wish=${wish.x.toFixed(2)},${wish.z.toFixed(2)} yaw=${wish.yaw.toFixed(2)}`);
+        }
+      }
+      if (traceThisSample) {
+        const trace = followerTraceForId(self.id);
+        if (trace) record(`FOLLOWER seat=${index} t=${secs().toFixed(1)}s ${trace}`);
+      }
+      for (const key of [...contactPhase.keys()]) if (!seen.has(key)) contactPhase.delete(key);
+      lastPose = { x: self.x, z: self.z, at: nowSample };
+      if (pen > 0) pens += 1;
+    };
+    // 507: the command host's chatter is the POC evidence in npc mode; the
+    // team-player mode keeps it file-only. The attack phase/plan feed COLLIDE.
+    cmdHost = surface.createCommandHost({
+      session,
+      ...(hostBrain ? { doctrine: hostBrain.doctrine } : {}),
+      ...(hostBrain?.policy !== undefined ? { policy: hostBrain.policy } : {}),
+      log: (line) => {
+        if (init.npcMode) record(`  shell[${index}] ${line}`);
+        else recordFile(`  shell[${index}] ${line}`);
+        const m = /attack: ([a-z-]+)/.exec(line);
+        if (m) seatPhase = m[1]!;
+        const plan = /ATTACK seat=\d+.* plan=(\d+)/.exec(line);
+        if (plan) seatPlan = plan[1]!;
+      },
+    });
+    record(`SHELL seat ${index} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
+    if (init.memberRow !== undefined) record(init.memberRow);
+    const crates = world.pickupPlacements().map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      minX: row.minX,
+      maxX: row.maxX,
+      ...(row.minY !== undefined ? { minY: row.minY } : {}),
+      minZ: row.minZ,
+      maxZ: row.maxZ,
+      place: world.placeOf({ x: (row.minX + row.maxX) / 2, y: (row.minY ?? 0) + 0.2, z: (row.minZ + row.maxZ) / 2 })?.id,
+    }));
+    const outside = (world.sceneGraph()?.placeById?.get("outside") as { bounds?: { minX: number; maxX: number; minZ: number; maxZ: number } } | undefined)?.bounds;
+    const snapshot = (): Record<string, unknown> => {
+      const self = world.self();
+      const selfHealth = self === undefined ? undefined : world.healthOf?.(self.id);
+      return {
+        selfId: self?.id,
+        self: self === undefined ? undefined : { id: self.id, x: self.x, y: self.y, z: self.z, yaw: self.yaw },
+        place: self ? world.placeOf(self)?.id ?? "" : "",
+        hp: selfHealth?.hp ?? 0,
+        dead: selfHealth?.dead === true,
+        team: self === undefined ? undefined : teamOf?.(self.id),
+        hasTeamOf: typeof teamOf === "function",
+        weapon: world.weapon() ?? "",
+        ammo: world.ammo() ?? 0,
+        players: [...world.playerIds()],
+        others: world.others().map((row) => ({ id: row.id, x: row.x, y: row.y, z: row.z })),
+        busyName: cmdHost?.busy?.name,
+        wish: { ...wish },
+        seq: sendSeq,
+        follow: self === undefined ? "-" : followerTraceForId(self.id) ?? "-",
+        collisions,
+        pens,
+        phases: phaseCounts.size > 0 ? [...phaseCounts.entries()].map(([phase, n]) => `${phase}:${n}`).join(",") : "-",
+      };
+    };
+    const haltLocal = (): void => {
+      try {
+        cmdHost?.abort();
+      } catch {
+        // idle
+      }
+      timing.boundaryAt = Date.now();
+      timing.boundary = "hold";
+      const self = world.self();
+      if (self) session.input.sendInput({ moveX: 0, moveZ: 0, yaw: self.yaw });
+    };
+    let cmdNo = 0;
+    const dispatchText = (text: string, shown: string, opts?: { claim?: "goal" | "advisory"; operatorId?: number }): Promise<void> => {
+      const tokens = text.trim().split(/\s+/);
+      const sub = (tokens[0] ?? "").toLowerCase();
+      if (sub === "abort" || sub === "stop") {
+        haltLocal();
+        record(`SHELL ${sub} seat=${index}`);
+        return Promise.resolve();
+      }
+      const action = parseShellLine(text, world);
+      if (action.kind !== "dispatch") {
+        if (action.kind === "builtin" && action.name === "status") {
+          record(`SHELL status seat=${index} ${JSON.stringify(cmdHost?.status() ?? {})}`);
+        } else if (action.kind === "error") {
+          record(`SHELL rejected seat=${index} name=${action.name} why=${action.why}`);
+          record(`SHELL result seat=${index} name=${action.name} ok=0 code=1 why=${action.why} ms=0`);
+        } else {
+          record(`SHELL rejected seat=${index} why=unknown-verb`);
+          record(`SHELL unknown cmd="${shown}"`);
+        }
+        return Promise.resolve();
+      }
+      if (action.legacy) record(`SHELL legacy ${action.name}`);
+      if (cmdHost?.busy) {
+        record(`SHELL rejected seat=${index} name=${action.name} why=busy`);
+        record(`SHELL result seat=${index} name=${action.name} ok=0 code=1 why=busy ms=0`);
+        return Promise.resolve();
+      }
+      record(`SHELL accepted seat=${index} name=${action.name} args=${JSON.stringify(action.args)}`);
+      const at = Date.now();
+      const promise = cmdHost!.dispatch(
+        { id: `shell-${index}-${++cmdNo}`, name: action.name, args: action.args },
+        opts ?? {},
+      ).then((result) => {
+        timing.boundaryAt = Date.now();
+        timing.boundary = action.name;
+        record(`SHELL result seat=${index} name=${action.name} ok=${result.ok ? 1 : 0} code=${result.ok ? (result.code ?? 0) : result.code} why=${result.ok ? "-" : result.why} ms=${Date.now() - at}`);
+      }).catch((err: unknown) => {
+        record(`SHELL result seat=${index} name=${action.name} ok=0 code=1 why=error:${err instanceof Error ? err.message : String(err)} ms=${Date.now() - at}`);
+      });
+      return promise;
+    };
+    process.on("message", (raw: unknown) => {
+      const msg = raw as {
+        type?: string;
+        id?: string;
+        text?: string;
+        shown?: string;
+        opts?: { claim?: "goal" | "advisory"; operatorId?: number };
+      };
+      if (msg.type === "dispatch" && typeof msg.id === "string" && typeof msg.text === "string") {
+        try {
+          const promise = dispatchText(msg.text, msg.shown ?? msg.text, msg.opts);
+          void promise.finally(() => {
+            try {
+              process.send?.({ type: "result", id: msg.id, state: snapshot() });
+            } catch {
+              // parent gone
+            }
+          });
+        } catch (err) {
+          record(`SHELL result seat=${index} name=dispatch ok=0 code=1 why=error:${err instanceof Error ? err.message : String(err)} ms=0`);
+          try {
+            process.send?.({ type: "result", id: msg.id, state: snapshot() });
+          } catch {
+            // parent gone
+          }
+        }
+        return;
+      }
+      if (msg.type === "abort") {
+        haltLocal();
+        return;
+      }
+      if (msg.type === "status") {
+        record(`SHELL status seat=${index} ${JSON.stringify(cmdHost?.status() ?? {})}`);
+        return;
+      }
+      if (msg.type === "shutdown") {
+        try {
+          cmdHost?.abort();
+        } catch {
+          // idle
+        }
+        try {
+          session.close();
+        } catch {
+          // already closed
+        }
+        setTimeout(() => process.exit(0), 50);
+      }
+    });
+    workerIpc({ type: "hello", state: snapshot(), crates, outside });
+    setInterval(() => workerIpc?.({ type: "state", state: snapshot() }), 100).unref?.();
+    setInterval(sampleCollisions, 250).unref?.();
+    if (init.observe) {
+      setInterval(() => {
+        const self = world.self();
+        if (self === undefined) return;
+        record(`OBS t=${secs()}s seat=${index} at=${self.x.toFixed(2)},${self.z.toFixed(2)} place=${world.placeOf(self)?.id ?? "-"} hp=${world.healthOf?.(self.id)?.hp ?? "?"} task=${cmdHost?.busy?.name ?? "-"}`);
+      }, 5_000).unref?.();
+    }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    try {
+      process.send?.({ type: "failed", why });
+    } catch {
+      // parent gone
+    }
+    await sleep(50);
+    process.exit(1);
+  }
+}
+
 function summaryMarkdown(
   id: BuildId,
   rows: TrialRow[],
@@ -2773,4 +3091,5 @@ process.on("uncaughtException", (err) => {
   process.exit(1);
 });
 
-await main();
+if (SEAT_WORKER) await seatWorkerMain();
+else await main();
