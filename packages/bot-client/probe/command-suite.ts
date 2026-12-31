@@ -27,12 +27,13 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { connectBot, type BotSession } from "../src/connection.ts";
 import { openNodeSocket } from "../src/node-socket.ts";
-import { loadTeam, memberAt, resolveMemberBrain, type TeamFile } from "../src/team-json.ts";
+import { loadTeam, memberAt, type TeamFile, type TeamMember } from "../src/team-json.ts";
 import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type CommandResult, type SurfaceModule } from "./surface.ts";
-import { resolveBrainFile } from "../src/brain-json.ts";
+import { resolveBrainChoice, resolveBrainFile } from "../src/brain-json.ts";
 import { loadArena } from "../../../src/server/world-loader.ts";
 import { npcLaunchSpecs } from "../../../src/server/main.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
@@ -61,6 +62,13 @@ for (let i = 0; i < argv.length; i += 1) {
     i += 1;
   }
 }
+/** 512: one shell seat as a child process (`--seat-worker <index>`), the 506 probe's 8-child shape. */
+const SEAT_WORKER = args.has("seat-worker");
+const SEAT_WORKER_INDEX = Number(args.get("seat-worker") ?? 0);
+/** The parent shell owns every worker; a crash or abort must not leave them seated. */
+const activeWorkers = new Set<ChildProcess>();
+/** 512: in a seat worker, `record` is an IPC row to the parent, not a console/log write. */
+let workerIpc: ((msg: unknown) => void) | undefined;
 /** `--goto-at x,y,z`: one ad-hoc coordinate; y is parsed and ignored. */
 const GOTO_AT = args.get("goto-at") ?? "";
 /** The artifact base names the point by x,z: y is not part of the coordinate. */
@@ -180,7 +188,7 @@ const NPC_TOKEN_FILE = (process.env.ARENA_NPC_TOKEN_FILE ?? "").trim()
   || (existsSync(join(process.cwd(), "plan", "dsh-tasks", "logs", "npc-token.pem")) ? join(process.cwd(), "plan", "dsh-tasks", "logs", "npc-token.pem") : "");
 const NPC_TOKEN = NPC_TOKEN_FILE.length > 0 ? readFileSync(NPC_TOKEN_FILE, "utf8").trim() : "";
 
-const t0 = Date.now();
+let t0 = Date.now();
 const secs = (): number => Math.round((Date.now() - t0) / 100) / 10;
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -195,18 +203,46 @@ const lines: string[] = [];
  * Set only while the shell's readline is open; `finish` clears it.
  */
 let shellPrint: ((row: string) => void) | undefined;
+// 512: the command-suite's 8 command hosts share one event loop. The per-SEND /
+// per-record synchronous appendFileSync (and the 512-line buffer) was the
+// concurrency series' serial I/O; buffer the file writes and flush on a 512-row
+// / 500 ms cadence (the shell's console output stays live).
+const logBuf: string[] = [];
+function flushLog(): void {
+  if (logBuf.length === 0) return;
+  const text = logBuf.join("");
+  logBuf.length = 0;
+  try {
+    appendFileSync(LOG, text);
+  } catch {
+    // the log is best-effort; the run's stdout/console is the evidence
+  }
+}
+setInterval(flushLog, 500).unref?.();
+process.on("exit", flushLog);
 function record(line: string): void {
+  // 512: a seat worker emits rows to the parent, which stamps and prints them.
+  if (SEAT_WORKER) {
+    if (workerIpc !== undefined) workerIpc({ type: "row", fileOnly: false, line });
+    return;
+  }
   const row = `t=${secs().toFixed(1)}s ${line}`;
   lines.push(row);
   if (shellPrint !== undefined) shellPrint(row);
   else console.log(row);
-  appendFileSync(LOG, `${row}\n`);
+  logBuf.push(`${row}\n`);
+  if (logBuf.length >= 512) flushLog();
 }
 /** File-only: the shell's handler chatter (hunt/patrol loops) stays out of the console. */
 function recordFile(line: string): void {
+  if (SEAT_WORKER) {
+    if (workerIpc !== undefined) workerIpc({ type: "row", fileOnly: true, line });
+    return;
+  }
   const row = `t=${secs().toFixed(1)}s ${line}`;
   lines.push(row);
-  appendFileSync(LOG, `${row}\n`);
+  logBuf.push(`${row}\n`);
+  if (logBuf.length >= 512) flushLog();
 }
 function writeOut(path: string, body: string): void {
   try {
@@ -471,6 +507,15 @@ async function stopHost(h: HostHandle): Promise<{ exit: string; free_ms: number;
 }
 
 function killCurrentHostSync(): void {
+  for (const worker of activeWorkers) {
+    if (worker.exitCode === null) {
+      try {
+        worker.kill();
+      } catch {
+        // already gone
+      }
+    }
+  }
   const h = currentHost;
   if (!h || h.child.pid === undefined) return;
   try {
@@ -1476,127 +1521,143 @@ async function main(): Promise<void> {
     const NPC_SPECS = NPC_MODE
       ? await npcLaunchSpecs({ loaded: loadArena(), url: HTTP, tokenFile: NPC_TOKEN_FILE, timeoutS: 24 * 60 })
       : [];
-    const NPC_BRAIN = NPC_MODE ? resolveBrainFile("brains/npc-default.json").brain : undefined;
     if (NPC_MODE) record(`SHELL npc-specs=${NPC_SPECS.length} expected=${NPC_SEATS} soldier=${SOLDIER_SEATS} token=${NPC_TOKEN_FILE}`);
     if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
+    // 512: the 8 command hosts are 8 child processes (the 506 probe's 8-child
+    // shape). A worker owns one seat's socket, world, command host and samplers;
+    // the parent shell multiplexes its rows and state. This takes the 8 hosts'
+    // synchronous nav/DAG/plan work off the single parent event loop.
+    type WorkerBrainSpec = { file?: string; role?: string; risk?: string };
+    type WorkerCrate = {
+      id: string;
+      kind: string;
+      place?: string;
+      minX: number;
+      maxX: number;
+      minY?: number;
+      minZ: number;
+      maxZ: number;
+    };
+    type WorkerOutside = { minX: number; maxX: number; minZ: number; maxZ: number };
+    type WorkerState = {
+      selfId?: number;
+      self?: { id: number; x: number; y: number; z: number; yaw: number };
+      place: string;
+      hp: number;
+      dead: boolean;
+      team?: string;
+      hasTeamOf: boolean;
+      weapon: string;
+      ammo: number;
+      players: number[];
+      others: Array<{ id: number; x: number; y: number; z: number }>;
+      busyName?: string;
+      wish: { x: number; z: number; yaw: number };
+      seq: number;
+      follow: string;
+      collisions: number;
+      pens: number;
+      phases: string;
+      crates: WorkerCrate[];
+      outside?: WorkerOutside;
+    };
+    type WorkerConfig = {
+      index: number;
+      url: string;
+      token: string;
+      name: string;
+      role: "bot" | "qa";
+      seat?: number;
+      team?: string;
+      model?: string;
+      npcSeat: boolean;
+      npcMode: boolean;
+      observe: boolean;
+      brain?: WorkerBrainSpec;
+      altBrains: Record<string, WorkerBrainSpec>;
+      fileTeam?: string;
+      memberRow?: string;
+      t0: number;
+    };
+    type WorkerRow = { type: "row"; fileOnly?: boolean; line: string };
+    type WorkerResult = { type: "result"; id: string };
+    type WorkerMessage =
+      | WorkerRow
+      | WorkerResult
+      | { type: "state"; state: Partial<WorkerState> }
+      | { type: "hello"; state: WorkerState; crates: WorkerCrate[]; outside?: WorkerOutside }
+      | { type: "failed"; why?: string }
+      | { type: "closed" };
     type Seat = {
       index: number;
-      session: BotSession;
-      cmdHost: CommandHost;
+      worker: ChildProcess;
+      state: WorkerState;
       world: BotSession["world"];
       name: string;
       closed: boolean;
       wish: { x: number; z: number; yaw: number };
-      /** 392: collision-timing state (last nonzero wish and command/hold boundary). */
-      timing: { lastNonzeroAt: number; boundaryAt: number; boundary: string };
       /** 407: per-seat count of every sendInput wrapper call (the probe's seq). */
       sendSeq: number;
+      ready: Promise<void>;
     };
     const seats = new Map<number, Seat>();
-    /** Abort the seat's running command and stop its pawn where it stands. */
-    const haltSeat = (seat: Seat): void => {
-      try {
-        seat.cmdHost.abort();
-      } catch {
-        // idle
-      }
-      seat.timing.boundaryAt = Date.now();
-      seat.timing.boundary = "hold";
-      const me = seat.world.self();
-      if (me) seat.session.input.sendInput({ moveX: 0, moveZ: 0, yaw: me.yaw });
+    const emptyState = (): WorkerState => ({
+      selfId: undefined,
+      self: undefined,
+      place: "",
+      hp: 0,
+      dead: false,
+      team: undefined,
+      hasTeamOf: false,
+      weapon: "",
+      ammo: 0,
+      players: [],
+      others: [],
+      busyName: undefined,
+      wish: { x: 0, z: 0, yaw: 0 },
+      seq: 0,
+      follow: "-",
+      collisions: 0,
+      pens: 0,
+      phases: "-",
+      crates: [],
+      outside: undefined,
+    });
+    /** The parent-side read view over a worker's last state (the shell's world reads). */
+    const mirrorWorld = (seat: Seat): BotSession["world"] => {
+      const s = seat.state;
+      const w: Record<string, unknown> = {
+        self: () => s.self,
+        others: () => s.others,
+        healthOf: (id: number) => (s.selfId !== undefined && id === s.selfId ? { hp: s.hp, dead: s.dead } : undefined),
+        weapon: () => s.weapon,
+        ammo: () => s.ammo,
+        playerIds: () => s.players,
+        placeOf: () => (s.place.length > 0 ? { id: s.place, kind: "place" } : undefined),
+        pickupPlacements: () => s.crates,
+        sceneGraph: () => ({ placeById: new Map([["outside", { bounds: s.outside }]]) }),
+      };
+      if (s.hasTeamOf) w.teamOf = (id: number) => (s.selfId !== undefined && id === s.selfId ? s.team : undefined);
+      return w as unknown as BotSession["world"];
     };
     const pending = new Set<Promise<unknown>>();
-    // Wall-contact logging: the suite's one-shot sampler, per seat. A new
-    // continuous contact per box logs once (the suite's episode rule); the
-    // counts print on `status` and at exit.
-    const seatCollisions = new Map<number, number>();
-    const seatPens = new Map<number, number>();
-    // 396: the speed is distance / the actual sample dt. The old fixed *4
-    // (250 ms assumption) and the 8 m/s POSEJUMP filter are removed; all wall
-    // contacts are recorded as COLLIDE.
-    /** The last `attack:` phase line per seat (pursue/retreat/standoff/…). */
-    const seatPhase = new Map<number, string>();
-    /** 392: the last attack plan flag (plan=1 planned) for the follower state. */
-    const seatPlan = new Map<number, string>();
-    /** Per-seat, per-box phase at the last logged contact; a phase change re-logs. */
-    const seatContactPhase = new Map<number, Map<string, string>>();
-    const seatPhaseCounts = new Map<number, Map<string, number>>();
-    const seatLastPose = new Map<number, { x: number; z: number; at: number }>();
-    let collisionSampler: ReturnType<typeof setInterval> | undefined;
-    let npcObsSampler: ReturnType<typeof setInterval> | undefined;
-    const logCollisionCounts = (): void => {
-      for (const seat of seats.values()) {
-        const counts = seatPhaseCounts.get(seat.index);
-        const phases = counts ? [...counts.entries()].map(([phase, n]) => `${phase}:${n}`).join(",") : "-";
-        record(`SHELL collisions seat=${seat.index} count=${seatCollisions.get(seat.index) ?? 0} pen=${seatPens.get(seat.index) ?? 0} phases=${phases}`);
+    /** Parent-side dispatch ids, resolved by the worker's `result` message. */
+    const pendingDispatch = new Map<string, () => void>();
+    const sendWorker = (seat: Seat, msg: unknown): void => {
+      try {
+        if (seat.worker.connected) seat.worker.send(msg);
+      } catch {
+        // the worker exited; its close handler resolves the pending rows
       }
     };
-    const sampleCollisions = (): void => {
+    /** Abort the seat's running command and stop its pawn where it stands. */
+    const haltSeat = (seat: Seat): void => {
+      sendWorker(seat, { type: "abort" });
+    };
+    const logCollisionCounts = (): void => {
       for (const seat of seats.values()) {
-        if (seat.closed) continue;
-        const me = seat.world.self();
-        if (!me) continue;
-        const nowSample = Date.now();
-        const last = seatLastPose.get(seat.index);
-        const dx = last ? me.x - last.x : 0;
-        const dz = last ? me.z - last.z : 0;
-        const dtMs = last ? Math.max(1, nowSample - last.at) : 0;
-        const speed = last && dtMs > 0 ? Math.hypot(dx, dz) / (dtMs / 1000) : 0;
-        const forward = dx * Math.sin(me.yaw) + dz * Math.cos(me.yaw);
-        const ratio = speed > 0.15 ? forward / Math.hypot(dx, dz) : 0;
-        const move = !last || speed < 0.15 ? "still" : ratio > 0.5 ? "forward" : ratio < -0.5 ? "back" : "side";
-        const phase = seatPhase.get(seat.index) ?? "-";
-        const hits: Array<{ id: number | null; source: string }> = [];
-        let pen = 0;
-        for (const b of seat.world.aabbs) {
-          const maxY = b.maxY ?? 0;
-          if (maxY <= me.y + 0.35) continue;
-          const source = (b as { source?: string }).source ?? "";
-          if (source.endsWith("-box") || source === "aabb") continue;
-          const box = { minX: b.minX, maxX: b.maxX, minY: b.minY ?? 0, maxY, minZ: b.minZ, maxZ: b.maxZ };
-          if (capsuleOverlapsAabb(me.x, me.y, me.z, seat.world.pawnRadius - 0.05, seat.world.pawnHeight, box)) pen += 1;
-          if (capsuleOverlapsAabb(me.x, me.y, me.z, seat.world.pawnRadius, seat.world.pawnHeight, box)) {
-            hits.push({ id: (b as { id?: number }).id ?? null, source });
-          }
-        }
-        const touching = seatContactPhase.get(seat.index) ?? new Map<string, string>();
-        const seen = new Set<string>();
-        let traceThisSample = false;
-        const lastWish = seat.timing.lastNonzeroAt > 0 ? `${((seat.timing.lastNonzeroAt - t0) / 1000).toFixed(2)}s` : "-";
-        const sinceWish = seat.timing.lastNonzeroAt > 0 ? `${((nowSample - seat.timing.lastNonzeroAt) / 1000).toFixed(2)}s` : "-";
-        const boundaryAt = `${((seat.timing.boundaryAt - t0) / 1000).toFixed(2)}s`;
-        const sinceBoundary = `${((nowSample - seat.timing.boundaryAt) / 1000).toFixed(2)}s`;
-        const task = seat.cmdHost.busy?.name ?? "-";
-        const plan = seatPlan.get(seat.index) ?? "-";
-        for (const h of hits) {
-          const key = `${h.id ?? "?"}:${h.source}`;
-          seen.add(key);
-          const prev = touching.get(key);
-          const at = `${me.x.toFixed(2)},${me.y.toFixed(2)},${me.z.toFixed(2)}`;
-          if (prev === phase) continue;
-          touching.set(key, phase);
-          if (prev === undefined) {
-            // A new box contact: the collision count.
-            traceThisSample = true;
-            seatCollisions.set(seat.index, (seatCollisions.get(seat.index) ?? 0) + 1);
-            const counts = seatPhaseCounts.get(seat.index) ?? new Map<string, number>();
-            counts.set(phase, (counts.get(phase) ?? 0) + 1);
-            seatPhaseCounts.set(seat.index, counts);
-            record(`COLLIDE seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} phase=${phase} move=${move} speed=${speed.toFixed(1)} dt=${dtMs}ms wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)} lastWish=${lastWish} sinceWish=${sinceWish} boundary=${seat.timing.boundary} boundaryAt=${boundaryAt} sinceBoundary=${sinceBoundary} task=${task} plan=${plan}`);
-          } else {
-            // Still touching the same box, the attack phase changed: a CONTACT
-            // line, not a second collision.
-            record(`CONTACT seat=${seat.index} t=${secs().toFixed(1)}s box=${h.id ?? "?"} src=${h.source} at=${at} from=${prev} to=${phase} move=${move} speed=${speed.toFixed(1)} wish=${seat.wish.x.toFixed(2)},${seat.wish.z.toFixed(2)} yaw=${seat.wish.yaw.toFixed(2)}`);
-          }
-        }
-        if (traceThisSample) {
-          const trace = followerTraceForId(me.id);
-          if (trace) record(`FOLLOWER seat=${seat.index} t=${secs().toFixed(1)}s ${trace}`);
-        }
-        for (const key of [...touching.keys()]) if (!seen.has(key)) touching.delete(key);
-        seatContactPhase.set(seat.index, touching);
-        seatLastPose.set(seat.index, { x: me.x, z: me.z, at: nowSample });
-        if (pen > 0) seatPens.set(seat.index, (seatPens.get(seat.index) ?? 0) + 1);
+        const s = seat.state;
+        record(`SHELL collisions seat=${seat.index} count=${s.collisions} pen=${s.pens} phases=${s.phases || "-"}`);
       }
     };
     let done = false;
@@ -1613,17 +1674,9 @@ async function main(): Promise<void> {
       done = true;
       shellPrint = undefined;
       shellShutdown = undefined;
-      if (collisionSampler) clearInterval(collisionSampler);
-      if (npcObsSampler) clearInterval(npcObsSampler);
       record(`SHELL exit reason=${reason} code=${code}`);
       logCollisionCounts();
-      for (const seat of seats.values()) {
-        try {
-          seat.cmdHost.abort();
-        } catch {
-          // idle
-        }
-      }
+      for (const seat of seats.values()) haltSeat(seat);
       try {
         rl?.close();
       } catch {
@@ -1631,13 +1684,19 @@ async function main(): Promise<void> {
       }
       for (const seat of seats.values()) {
         record(`SESSION close seat=${seat.index}`);
-        try {
-          seat.session.close();
-        } catch {
-          // already closed
-        }
+        sendWorker(seat, { type: "shutdown" });
       }
       await sleep(400);
+      for (const worker of [...activeWorkers]) {
+        if (worker.exitCode === null) {
+          try {
+            worker.kill();
+          } catch {
+            // already gone
+          }
+        }
+      }
+      await sleep(50);
       if (host) {
         const kill = await stopHost(host);
         record(`HOST kill pid=${host.child.pid} exit=${kill.exit} free_ms=${kill.free_ms}${kill.freed ? "" : " NOT-FREE"}`);
@@ -1657,8 +1716,120 @@ async function main(): Promise<void> {
       seat.closed = true;
       record(`SHELL seat ${index} closed`);
       seats.delete(index);
+      try {
+        seat.worker.kill();
+      } catch {
+        // already gone
+      }
       if (seats.size === 0 && !done) void finish("session-closed", 1);
     };
+    const workerBrainSpec = (member: TeamMember): WorkerBrainSpec => ({
+      ...(member.brain.path !== undefined ? { file: member.brain.path } : {}),
+      ...(member.brain.role !== undefined ? { role: member.brain.role } : {}),
+      ...(member.brain.risk !== undefined ? { risk: member.brain.risk } : {}),
+    });
+    const spawnSeatWorker = (index: number, config: WorkerConfig): Seat => {
+      const child = spawn(process.execPath, [
+        "--import", "./scripts/probe-register.mjs",
+        fileURLToPath(import.meta.url),
+        "--seat-worker", String(index),
+        ...(NPC_MODE ? ["--npc"] : []),
+      ], {
+        cwd: process.cwd(),
+        env: { ...process.env, BOT_CLIENT_TREE: process.env.BOT_CLIENT_TREE ?? "src" },
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+      });
+      activeWorkers.add(child);
+      let resolveReady!: () => void;
+      let rejectReady!: (err: Error) => void;
+      const ready = new Promise<void>((resolve, reject) => {
+        resolveReady = resolve;
+        rejectReady = reject;
+      });
+      const seat: Seat = {
+        index,
+        worker: child,
+        state: emptyState(),
+        world: undefined as unknown as BotSession["world"],
+        name: config.name,
+        closed: false,
+        wish: { x: 0, z: 0, yaw: 0 },
+        sendSeq: 0,
+        ready,
+      };
+      seat.world = mirrorWorld(seat);
+      let readyResolved = false;
+      const applyState = (partial: Partial<WorkerState>): void => {
+        Object.assign(seat.state, partial);
+        if (partial.wish !== undefined) seat.wish = partial.wish;
+        if (partial.seq !== undefined) seat.sendSeq = partial.seq;
+      };
+      const resolvePending = (): void => {
+        for (const [id, resolve] of [...pendingDispatch]) {
+          if (id.startsWith(`p-${index}-`)) {
+            pendingDispatch.delete(id);
+            resolve();
+          }
+        }
+      };
+      child.on("message", (raw: unknown) => {
+        const msg = raw as WorkerMessage;
+        if (msg.type === "row") {
+          if (msg.fileOnly === true) recordFile(msg.line);
+          else record(msg.line);
+          return;
+        }
+        if (msg.type === "state") { applyState(msg.state); return; }
+        if (msg.type === "hello") {
+          applyState(msg.state);
+          seat.state.crates = msg.crates;
+          seat.state.outside = msg.outside;
+          readyResolved = true;
+          resolveReady();
+          return;
+        }
+        if (msg.type === "result") {
+          const resolve = pendingDispatch.get(msg.id);
+          if (resolve !== undefined) {
+            pendingDispatch.delete(msg.id);
+            resolve();
+          }
+          return;
+        }
+        if (msg.type === "failed") {
+          if (!readyResolved) rejectReady(new Error(msg.why ?? "worker failed"));
+          return;
+        }
+        if (msg.type === "closed") {
+          if (!done && !closing) seatClosed(index);
+        }
+      });
+      child.on("error", (err) => {
+        if (!readyResolved) rejectReady(err);
+        record(`WORKER seat=${index} error=${err.message}`);
+      });
+      child.on("close", (code) => {
+        activeWorkers.delete(child);
+        resolvePending();
+        if (!readyResolved) rejectReady(new Error(`worker exit=${code ?? "-"}`));
+        else if (!seat.closed && !done && !closing) {
+          seat.closed = true;
+          record(`WORKER seat=${index} exit=${code ?? "-"}`);
+          seatClosed(index);
+        }
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8").trim();
+        if (text.length > 0 && !/ExperimentalWarning|trace-warnings/.test(text)) record(`WORKER seat=${index} stderr ${text}`);
+      });
+      child.stdout?.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8").trim();
+        if (text.length > 0) record(`WORKER seat=${index} stdout ${text}`);
+      });
+      child.send({ type: "init", config });
+      return seat;
+    };
+    const launching: Seat[] = [];
     for (let i = 1; i <= SEATS_OPEN; i += 1) {
       try {
         // 507: seats 1..NPC_SEATS are the 8 wander NPCs (team npc, npc brain,
@@ -1680,91 +1851,56 @@ async function main(): Promise<void> {
           record(`SHELL seat ${i} skipped why=no-team-member`);
           continue;
         }
-        const memberBrain = member === undefined ? undefined : resolveMemberBrain(member);
-        const npcBrain = npcSeat && NPC_BRAIN !== undefined
-          ? { doctrine: NPC_BRAIN.doctrine, ...(NPC_BRAIN.policy ? { policy: NPC_BRAIN.policy } : {}) }
-          : undefined;
-        const session = await connectBot({
+        const memberTeam = npcSeat
+          ? undefined
+          : MATCH_TEAMS.length > 0
+            ? MATCH_MEMBER_TEAMS[soldierIndex - 1]!.id
+            : TEAM?.id;
+        const memberRow = npcSeat
+          ? `SHELL member seat=${i} name=npc:${npcSpec?.name ?? ""} model=npc-default brain=brains/npc-default.json team=${NPC_TEAM}`
+          : member === undefined ? undefined
+            : `SHELL member seat=${i} name=${member.name} model=${member.model} brain=${member.brain.path !== undefined ? member.brain.path : `role:${String(member.brain.role)}`} team=${memberTeam}`;
+        const altBrains: Record<string, WorkerBrainSpec> = {};
+        if (!npcSeat && MATCH_TEAMS.length > 0) {
+          for (const team of MATCH_TEAMS) {
+            const altMember = team.members[0];
+            if (altMember !== undefined) altBrains[team.id] = workerBrainSpec(altMember);
+          }
+        }
+        const config: WorkerConfig = {
+          index: i,
           url: URL,
           token: npcSeat ? NPC_TOKEN : TOKEN,
           name: npcSeat ? `npc:${npcSpec?.name ?? i}` : (member?.name ?? `${NAME}-${i}`),
           role: npcSeat ? "bot" : "qa",
           ...(npcSeat
             ? { seat: i, team: NPC_TEAM, model: "npc-default" }
-            : member ? { model: member.model } : {}),
-          openSocket: trackSocket,
-          onLog: (line) => {
-            record(`[conn] seat=${i} ${line}`);
-            if (line.startsWith("close code=") || line.includes("connection lost") || line.includes("session abort")) seatClosed(i);
-          },
-        });
-        const world = session.world;
-        // 281: keep the seat's last movement wish so a contact can be classified
-        // as a slam (wish into the face) or a slide (along it). The brain sends
-        // through this object, so wrapping the method covers every caller.
-        const wish = { x: 0, z: 0, yaw: 0 };
-        const timing = { lastNonzeroAt: 0, boundaryAt: Date.now(), boundary: "join" };
-        const sendWish = session.input.sendInput.bind(session.input);
-        session.input.sendInput = (cmd) => {
-          wish.x = cmd.moveX;
-          wish.z = cmd.moveZ;
-          wish.yaw = cmd.yaw;
-          if (Math.abs(cmd.moveX) + Math.abs(cmd.moveZ) > 1e-6) timing.lastNonzeroAt = Date.now();
-          const traceSeat = seats.get(i);
-          if (traceSeat) traceSeat.sendSeq += 1;
-          recordFile(`SEND seat=${i} self=${me.id} seq=${traceSeat?.sendSeq ?? 1} moveX=${cmd.moveX.toFixed(3)} moveZ=${cmd.moveZ.toFixed(3)} yaw=${cmd.yaw.toFixed(3)} task=${traceSeat?.cmdHost.busy?.name ?? "-"}`);
-          sendWish(cmd);
+            : member !== undefined ? { model: member.model } : {}),
+          npcSeat,
+          npcMode: NPC_MODE,
+          observe: NPC_MODE,
+          ...(npcSeat || member === undefined ? {} : { brain: workerBrainSpec(member) }),
+          altBrains,
+          ...(memberTeam !== undefined ? { fileTeam: memberTeam } : {}),
+          ...(memberRow !== undefined ? { memberRow } : {}),
+          t0,
         };
-        const joinAt = Date.now();
-        while ((!world.self() || !world.sceneGraph()) && Date.now() - joinAt < 15_000) await sleep(50);
-        const me = world.self();
-        if (!me || !world.sceneGraph()) throw new Error("no self or scene graph");
-        // 306: the team brain follows the ROSTER team, not the file order. With the
-        // 3 a-pads + 4 b-pads arena and 4+4 files, seat 4 is roster b while the file
-        // gives it team a's member (and brain); swap to the roster team's brain.
-        let hostBrain = npcSeat ? npcBrain : memberBrain;
-        if (!npcSeat && MATCH_TEAMS.length > 0) {
-          const rosterTeam = (world as { teamOf?: (id: number) => string | undefined }).teamOf?.(me.id);
-          const rosterFile = MATCH_TEAMS.find((team) => team.id === rosterTeam);
-          const fileTeam = MATCH_MEMBER_TEAMS[soldierIndex - 1];
-          if (rosterFile !== undefined && rosterFile !== fileTeam) {
-            const alt = rosterFile.members[0];
-            if (alt !== undefined) hostBrain = resolveMemberBrain(alt);
-            record(`SHELL brain-by-roster seat=${i} self=${me.id} file=${fileTeam?.id ?? "?"} roster=${rosterTeam ?? "?"} brain=${alt?.brain.path ?? `role:${String(alt?.brain.role)}`}`);
-          }
-        }
-        if (hostBrain !== undefined) {
-          // 306 evidence: the seat's actual doctrine (createCommandHost logs the
-          // default brain's identity, not the explicit doctrine it was given).
-          record(`SHELL brain seat=${i} fireMinM=${hostBrain.doctrine.attack.fireMinM} fireMaxM=${hostBrain.doctrine.attack.fireMaxM} retreatHp=${hostBrain.doctrine.attack.retreatHp} retreatThreats=${hostBrain.doctrine.attack.retreatThreats}`);
-        }
-        const cmdHost = selectedSurface!.createCommandHost({
-          session,
-          ...(hostBrain ? { doctrine: hostBrain.doctrine } : {}),
-          ...(hostBrain?.policy ? { policy: hostBrain.policy } : {}),
-          log: (line) => {
-            // 507: the npc mode's 505 goal/plan chatter is the POC evidence and
-            // stays on the shell console; the team player mode keeps it file-only.
-            if (NPC_MODE) record(`  shell[${i}] ${line}`);
-            else recordFile(`  shell[${i}] ${line}`);
-            const m = /attack: ([a-z-]+)/.exec(line);
-            if (m) seatPhase.set(i, m[1]!);
-            const plan = /ATTACK seat=\d+.* plan=(\d+)/.exec(line);
-            if (plan) seatPlan.set(i, plan[1]!);
-          },
-        });
-        seats.set(i, { index: i, session, cmdHost, world, name: npcSeat ? `npc:${npcSpec?.name ?? i}` : (member?.name ?? `${NAME}-${i}`), closed: false, wish, timing, sendSeq: 0 });
-        record(`SHELL seat ${i} self=${me.id} client=unknown place=${world.placeOf(me)?.id ?? "?"} players=[${[...world.playerIds()].join(",")}] weapon=${world.weapon() ?? "none"} keys=[${world.keys().join(",")}]`);
-        if (npcSeat) {
-          record(`SHELL member seat=${i} name=npc:${npcSpec?.name ?? ""} model=npc-default brain=brains/npc-default.json team=${NPC_TEAM}`);
-        } else if (member !== undefined) {
-          const memberTeam = MATCH_TEAMS.length > 0
-            ? MATCH_MEMBER_TEAMS[soldierIndex - 1]!.id
-            : TEAM!.id;
-          record(`SHELL member seat=${i} name=${member.name} model=${member.model} brain=${member.brain.path !== undefined ? member.brain.path : `role:${String(member.brain.role)}`} team=${memberTeam}`);
-        }
+        launching.push(spawnSeatWorker(i, config));
       } catch (err) {
         record(`SHELL seat ${i} failed why=${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    for (const seat of launching) {
+      try {
+        await seat.ready;
+        seats.set(seat.index, seat);
+      } catch (err) {
+        record(`SHELL seat ${seat.index} failed why=${err instanceof Error ? err.message : String(err)}`);
+        try {
+          seat.worker.kill();
+        } catch {
+          // already gone
+        }
       }
     }
     if (seats.size === 0) {
@@ -1772,23 +1908,12 @@ async function main(): Promise<void> {
       return;
     }
     const first = [...seats.values()][0]!;
-    const selfs = [...seats.values()].map((seat) => seat.world.self()?.id ?? "?");
-    const operatorId = [...first.world.playerIds()].find((id) => !selfs.includes(id));
-    record(`SHELL seats=[${[...seats.keys()].join(",")}] selfs=[${selfs.join(",")}] players=[${[...first.world.playerIds()].join(",")}] operator=${operatorId ?? "-"}`);
+    const selfs = [...seats.values()].map((seat) => seat.state.selfId ?? "?");
+    const playerIds = first.state.players;
+    const operatorId = playerIds.find((id) => !selfs.includes(id));
+    record(`SHELL seats=[${[...seats.keys()].join(",")}] selfs=[${selfs.join(",")}] players=[${playerIds.join(",")}] operator=${operatorId ?? "-"}`);
     for (const seat of seats.values()) {
-      const team = (seat.world as { teamOf?: (id: number) => string | undefined }).teamOf?.(seat.world.self()?.id ?? -1) ?? "-";
-      record(`SHELL team-seat=${seat.index} self=${seat.world.self()?.id ?? "?"} team=${team}`);
-    }
-    collisionSampler = setInterval(sampleCollisions, 250);
-    if (NPC_MODE) {
-      npcObsSampler = setInterval(() => {
-        for (const seat of seats.values()) {
-          if (seat.closed) continue;
-          const me = seat.world.self();
-          if (!me) continue;
-          record(`OBS t=${secs()}s seat=${seat.index} at=${me.x.toFixed(2)},${me.z.toFixed(2)} place=${seat.world.placeOf(me)?.id ?? "-"} hp=${seat.world.healthOf?.(me.id)?.hp ?? "?"} task=${seat.cmdHost.busy?.name ?? "-"}`);
-        }
-      }, 5_000);
+      record(`SHELL team-seat=${seat.index} self=${seat.state.selfId ?? "?"} team=${seat.state.team ?? "-"}`);
     }
     const terminal = process.stdin.isTTY === true;
     rl = createInterface({ input: process.stdin, output: process.stdout, terminal });
