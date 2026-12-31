@@ -476,12 +476,13 @@ export function chooseWanderTarget(
     if (!planned.ok) return false;
     if (planned.placeId !== sample.placeId) return false;
     const allowed = new Set(route.places);
-    if (!planned.points.every((point) => allowed.has(placeAt(graph, point[0], point[1], point[2]).id))) return false;
-    // 513: an outside target from an outside pose must keep the whole DAG path
-    // in the outside place. The route-places check alone let seat 8 cut through
-    // an open-arch building-2 hall (the 512's 7/8 outside / path-into-wall).
-    if (outsideOnly && posePlace === "outside") {
-      if (!planned.points.every((point) => placeAt(graph, point[0], point[1], point[2]).id === "outside")) return false;
+    // 514: one placeAt per path point (the 513 checked route.places and then
+    // the outside rule in two passes; the same acceptance, half the placeAt).
+    const outsidePath = outsideOnly && posePlace === "outside";
+    for (const point of planned.points) {
+      const id = placeAt(graph, point[0], point[1], point[2]).id;
+      if (!allowed.has(id)) return false;
+      if (outsidePath && id !== "outside") return false;
     }
     return true;
   };

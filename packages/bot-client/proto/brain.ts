@@ -147,6 +147,13 @@ export type BrainOptions = {
   operatorId?: number;
   /** The resolved doctrine; absent = DEFAULT_DOCTRINE (the base-tree constants). */
   doctrine?: BrainDoctrine;
+  /**
+   * 514: the 505 wander legs use a mission-only policy (no combat actions or
+   * goals); their policy facts (the crate/combat observation) are unused.
+   * Skip combatFactsFor in worldState to remove the per-tick crate placeAt
+   * scan; the 505 mission's own senseNow still computes the threat/health.
+   */
+  skipPolicyFacts?: boolean;
   /** The policy tier; absent is a contract error at the first plan (P1). */
   policy?: BrainPolicy;
   /**
@@ -536,6 +543,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       const code = await runBrain(session, standAt({ kind: "point", x: target.x, y: target.y, z: target.z }), {
         ...opts,
         doctrine: legDoctrine,
+        skipPolicyFacts: true,
         policy: legPolicy,
         openOnly: true,
         claim: false,
@@ -572,6 +580,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       const code = await runBrain(session, reach("outside"), {
         ...opts,
         doctrine: legDoctrine,
+        skipPolicyFacts: true,
         policy: legPolicy,
         openOnly: false,
         claim: false,
@@ -611,6 +620,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       const code = await runBrain(session, standAt({ kind: "point", x: flee.x, y: flee.y, z: flee.z }), {
         ...opts,
         doctrine: legDoctrine,
+        skipPolicyFacts: true,
         policy: legPolicy,
         openOnly: true,
         claim: false,
@@ -645,6 +655,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
     const code = await runAttack(session, fightTarget, {
       ...opts,
       doctrine: legDoctrine,
+      skipPolicyFacts: true,
       timeoutMs: Math.min(1_000, Math.max(1, remaining)),
       policy: legPolicy,
       log: legLog,
@@ -1066,7 +1077,9 @@ async function runBrainInner(session: BotSession, goal: Goal, opts: BrainOptions
     if (opts.openOnly) snap.doors = snap.doors.map((door) => (door.open ? door : { ...door, locked: true }));
     const state: Record<string, Fact> = {
       ...buildWorldState(snap),
-      ...combatFactsFor(session, { clock: hpClock, now: clock(), target: missionTarget() ?? undefined, enemies: opts.enemies, policy: opts.policy }, goal),
+      ...(opts.skipPolicyFacts === true
+        ? {}
+        : combatFactsFor(session, { clock: hpClock, now: clock(), target: missionTarget() ?? undefined, enemies: opts.enemies, policy: opts.policy }, goal)),
     };
     const self = session.world.self();
     if (stand && resolvedStand && self && Math.hypot(self.x - resolvedStand.x, self.z - resolvedStand.z) <= D.movement.standToleranceM &&

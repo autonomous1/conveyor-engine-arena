@@ -24,7 +24,7 @@
 // Iteration: `--only arm-1 --passes 1 --no-build`.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,8 +34,6 @@ import { openNodeSocket } from "../src/node-socket.ts";
 import { loadTeam, memberAt, type TeamFile, type TeamMember } from "../src/team-json.ts";
 import { loadSurface, retiredSurface, SURFACE_USAGE, type CommandHost, type CommandResult, type SurfaceModule } from "./surface.ts";
 import { resolveBrainChoice, resolveBrainFile } from "../src/brain-json.ts";
-import { loadArena } from "../../../src/server/world-loader.ts";
-import { npcLaunchSpecs } from "../../../src/server/main.ts";
 import { capsuleOverlapsAabb } from "../../../src/shared/pickups.ts";
 
 // 393: the follower publishes its last internal candidate frame under this
@@ -125,6 +123,46 @@ function teamForShell(): TeamFile | undefined {
     record(`SHELL team=${TEAM_PATH} why=${err instanceof Error ? err.message : String(err)}`);
     return undefined;
   }
+}
+/** 514: the command-suite's NPC seats need only the team-file seat/name; the
+ * 495/504 npcLaunchSpecs launcher and the server world load are not needed
+ * here (and imported the host/engine into every worker, the 514 startup hot
+ * path). The production launcher is unchanged. */
+type NpcSeatSpec = { seat: number; name: string; teamId: string };
+function npcSeatSpecs(seats: number): NpcSeatSpec[] {
+  const dir = "packages/bot-client/teams";
+  const teams: Array<{ id: string; path: string; members: Array<{ seat: number; name?: string }> }> = [];
+  let files: string[] = [];
+  try {
+    files = readdirSync(dir).filter((name) => /^team-.*\.json$/.test(name)).sort();
+  } catch {
+    return [];
+  }
+  for (const name of files) {
+    const path = join(dir, name);
+    try {
+      const raw = JSON.parse(readFileSync(path, "utf8")) as { id?: unknown; members?: unknown };
+      if (typeof raw.id !== "string" || !Array.isArray(raw.members)) continue;
+      const members = raw.members.flatMap((row) => {
+        if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+        const rec = row as { seat?: unknown; name?: unknown };
+        if (typeof rec.seat !== "number" || !Number.isInteger(rec.seat)) return [];
+        return [{ seat: rec.seat, ...(typeof rec.name === "string" ? { name: rec.name } : {}) }];
+      });
+      teams.push({ id: raw.id, path, members });
+    } catch {
+      // no NPC roster from a malformed team file
+    }
+  }
+  const out: NpcSeatSpec[] = [];
+  for (let seat = 1; seat <= seats; seat += 1) {
+    const candidates = teams.filter((team) => team.members.some((member) => member.seat === seat));
+    const team = candidates.sort((a, b) => b.members.length - a.members.length || a.path.localeCompare(b.path))[0];
+    const member = team?.members.find((row) => row.seat === seat);
+    if (!team || !member) continue;
+    out.push({ seat, name: member.name && member.name.length > 0 ? member.name : `npc-${seat}`, teamId: team.id });
+  }
+  return out;
 }
 const PASSES = Number(args.get("passes") ?? 3);
 /** Wall-clock cap for a suite (a full fresh-host run is ~15 min; a stall must not burn hours). */
@@ -1517,9 +1555,7 @@ async function main(): Promise<void> {
       ? NPC_SEATS + SOLDIER_SEATS
       : (MATCH_TEAMS.length > 0 ? MATCH_CAP : SEATS);
     record(`SHELL start host=${ATTACH ? "attach" : "spawn"} port=${shownPort} seats=${SEATS_OPEN} surface=${SURFACE_NAME} tree=${tree}${TEAM ? ` team=${TEAM.id}` : ""}${MATCH_TEAMS.length > 0 ? ` match=${MATCH_TEAMS.map((t) => t.id).join(",")}` : ""}${NPC_MODE ? ` npc=${NPC_SEATS} soldier=${SOLDIER_SEATS}` : ""}`);
-    const NPC_SPECS = NPC_MODE
-      ? await npcLaunchSpecs({ loaded: loadArena(), url: HTTP, tokenFile: NPC_TOKEN_FILE, timeoutS: 24 * 60 })
-      : [];
+    const NPC_SPECS = NPC_MODE ? npcSeatSpecs(NPC_SEATS) : [];
     if (NPC_MODE) record(`SHELL npc-specs=${NPC_SPECS.length} expected=${NPC_SEATS} soldier=${SOLDIER_SEATS} token=${NPC_TOKEN_FILE}`);
     if (!SURFACE_EXPLICIT) record(`SHELL surface=${SURFACE_NAME} (default and only surface; the probe copy is retired, 244)`);
     // 512: the 8 command hosts are 8 child processes (the 506 probe's 8-child
@@ -1688,7 +1724,8 @@ async function main(): Promise<void> {
         record(`SESSION close seat=${seat.index}`);
         sendWorker(seat, { type: "shutdown" });
       }
-      await sleep(400);
+      // profiling-only worker shutdown grace (the 514 helper sets this)
+      await sleep(Number(process.env.CE_WORKER_SHUTDOWN_MS ?? 400));
       for (const worker of [...activeWorkers]) {
         if (worker.exitCode === null) {
           try {
@@ -2729,7 +2766,10 @@ async function seatWorkerMain(): Promise<void> {
       ...(init.seat !== undefined ? { seat: init.seat } : {}),
       ...(init.team !== undefined ? { team: init.team } : {}),
       ...(init.model !== undefined ? { model: init.model } : {}),
-      openSocket: trackSocket,
+      // 514: the shell worker does not use the one-shot sock tracker; the
+      // tracker parsed every host frame a second time (the connection already
+      // parses it). The parent suite/test/goto keep trackSocket.
+      openSocket: openNodeSocket,
       onLog: (line) => {
         record(`[conn] seat=${index} ${line}`);
         if (line.startsWith("close code=") || line.includes("connection lost") || line.includes("session abort")) {
@@ -2790,7 +2830,9 @@ async function seatWorkerMain(): Promise<void> {
       wish.yaw = cmd.yaw;
       if (Math.abs(cmd.moveX) + Math.abs(cmd.moveZ) > 1e-6) timing.lastNonzeroAt = Date.now();
       sendSeq += 1;
-      recordFile(`SEND seat=${index} self=${me.id} seq=${sendSeq} moveX=${cmd.moveX.toFixed(3)} moveZ=${cmd.moveZ.toFixed(3)} yaw=${cmd.yaw.toFixed(3)} task=${cmdHost?.busy?.name ?? "-"}`);
+      // 514: the per-SEND file row is diagnostic; sample 1 in 10 by default
+      // (the 512 concurrency/behaviour does not depend on the log row).
+      if (sendSeq % 10 === 1) recordFile(`SEND seat=${index} self=${me.id} seq=${sendSeq} moveX=${cmd.moveX.toFixed(3)} moveZ=${cmd.moveZ.toFixed(3)} yaw=${cmd.yaw.toFixed(3)} task=${cmdHost?.busy?.name ?? "-"}`);
       sendWish(cmd);
     };
     // The 485/509/510 wall-contact sampler, now per worker (250 ms, one seat).
@@ -2849,7 +2891,7 @@ async function seatWorkerMain(): Promise<void> {
       }
       if (traceThisSample) {
         const trace = followerTraceForId(self.id);
-        if (trace) record(`FOLLOWER seat=${index} t=${secs().toFixed(1)}s ${trace}`);
+        if (trace) recordFile(`FOLLOWER seat=${index} t=${secs().toFixed(1)}s ${trace}`);
       }
       for (const key of [...contactPhase.keys()]) if (!seen.has(key)) contactPhase.delete(key);
       lastPose = { x: self.x, z: self.z, at: nowSample };
@@ -2862,7 +2904,11 @@ async function seatWorkerMain(): Promise<void> {
       ...(hostBrain ? { doctrine: hostBrain.doctrine } : {}),
       ...(hostBrain?.policy !== undefined ? { policy: hostBrain.policy } : {}),
       log: (line) => {
-        if (init.npcMode) record(`  shell[${index}] ${line}`);
+        // 514: keep the operator-visible mission milestones; the detailed
+        // plan/walk/crate chatter stays in the shared file log.
+        const keep = init.npcMode
+          && /^(wander (start|end|reached|leg-fail|no target|timeout|abort|escape|evade|fightback)|wander: (no target|reached|leg-fail|timeout|goal-time|escape|evade|fightback|abort)|no plan:|npc: (dead|revived)|NPCGOAL |STUCK )/.test(line);
+        if (keep) record(`  shell[${index}] ${line}`);
         else recordFile(`  shell[${index}] ${line}`);
         const m = /attack: ([a-z-]+)/.exec(line);
         if (m) seatPhase = m[1]!;
@@ -3018,7 +3064,7 @@ async function seatWorkerMain(): Promise<void> {
         const self = world.self();
         if (self === undefined) return;
         record(`OBS t=${secs()}s seat=${index} at=${self.x.toFixed(2)},${self.z.toFixed(2)} place=${world.placeOf(self)?.id ?? "-"} hp=${world.healthOf?.(self.id)?.hp ?? "?"} task=${cmdHost?.busy?.name ?? "-"}`);
-      }, 5_000).unref?.();
+      }, 15_000).unref?.();
     }
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
