@@ -286,6 +286,14 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
   const log = opts.log ?? (() => {});
   const error = opts.error ?? (() => {});
   const D = opts.doctrine ?? DEFAULT_DOCTRINE;
+  // 513: the 507 command host's wander handler calls runMission without the
+  // explicit doctrine (the command host was given the 505 npc-default with
+  // movement.teamSpreadM 0, but runMission's D falls back to DEFAULT_DOCTRINE,
+  // teamSpreadM 1.2). Restore the 505 NPC's no-spread legs here; the production
+  // fix is the wander handler passing doctrine (reported in the 513 report).
+  const legDoctrine = opts.doctrine === undefined
+    ? { ...D, movement: { ...D.movement, teamSpreadM: 0 } }
+    : D;
   const deadline = clock() + (opts.timeoutMs ?? 300_000);
   if (!opts.policy) {
     error("wander: brain policy missing (the npc-default brain carries the goal set and tunables)");
@@ -501,24 +509,16 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
           await delay(100);
           continue;
         }
-        target = chooseWanderTarget(session, s.self, rng, tuning);
+        // 513: the 505 wander target is an outside target with an
+        // outside-only DAG path. The 511 current-pose `standAt` fallback was an
+        // immediate arrival (the freeze) and is removed; `chooseWanderTarget`
+        // now falls back to a validated nearby outside point, never the pose.
+        target = chooseWanderTarget(session, s.self, rng, tuning, { outsideOnly: true });
         if (!target) {
-          // 511: the 505 no-target fallback at the current pose, OUTSIDE only —
-          // the current outside pose is a valid 505 wander local target; the
-          // standAt is an immediate arrival, breaking the no-target loop at
-          // the seat's position (the 505 goal set/priorities/latches stay). An
-          // inside current-pose fallback would turn the seat into an
-          // escape/door-locked loop (the 511 pass 1: 64 no-plan, 7/8 outside);
-          // the inside seat keeps the normal no-target retry.
-          const here = s.place ?? session.world.placeOf(s.self)?.id;
-          if (here === "outside") {
-            target = { x: s.self.x, y: s.self.y, z: s.self.z, placeId: "outside", sample: "local" };
-          } else {
-            log(`wander: no target seat=${seat} at=${s.self.x.toFixed(2)},${s.self.z.toFixed(2)} try=${tuning.wanderSampleTries}`);
-            nextRetryAt = clock() + tuning.wanderRetryMs;
-            await delay(100);
-            continue;
-          }
+          log(`wander: no target seat=${seat} at=${s.self.x.toFixed(2)},${s.self.z.toFixed(2)} try=${tuning.wanderSampleTries}`);
+          nextRetryAt = clock() + tuning.wanderRetryMs;
+          await delay(100);
+          continue;
         }
         targetAt = clock();
         log(`WANDER seat=${seat} target=${target.x.toFixed(2)},${target.z.toFixed(2)} place=${target.placeId} sample=${target.sample} route=open-only t=${secs()}s`);
@@ -535,6 +535,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       }
       const code = await runBrain(session, standAt({ kind: "point", x: target.x, y: target.y, z: target.z }), {
         ...opts,
+        doctrine: legDoctrine,
         policy: legPolicy,
         openOnly: true,
         claim: false,
@@ -570,6 +571,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       const legEnd = Math.min(deadline, clock() + tuning.wanderGoalMs) - LEG_STOP_MARGIN;
       const code = await runBrain(session, reach("outside"), {
         ...opts,
+        doctrine: legDoctrine,
         policy: legPolicy,
         openOnly: false,
         claim: false,
@@ -608,6 +610,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
       const legEnd = Math.min(deadline, clock() + tuning.wanderGoalMs) - LEG_STOP_MARGIN;
       const code = await runBrain(session, standAt({ kind: "point", x: flee.x, y: flee.y, z: flee.z }), {
         ...opts,
+        doctrine: legDoctrine,
         policy: legPolicy,
         openOnly: true,
         claim: false,
@@ -641,6 +644,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
     }
     const code = await runAttack(session, fightTarget, {
       ...opts,
+      doctrine: legDoctrine,
       timeoutMs: Math.min(1_000, Math.max(1, remaining)),
       policy: legPolicy,
       log: legLog,

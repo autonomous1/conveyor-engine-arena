@@ -348,10 +348,11 @@ function canStand(regions: BakedRegionsFile, placeId: string, x: number, y: numb
   return findRegionPath(graph, [x, y, z], [x, y, z]) !== undefined;
 }
 
-function sampleRegionPoint(regions: BakedRegionsFile, rng: () => number): WanderSample | undefined {
+function sampleRegionPoint(regions: BakedRegionsFile, rng: () => number, onlyPlace?: string): WanderSample | undefined {
   const weighted: Array<{ placeId: string; region: { minX: number; maxX: number; minZ: number; maxZ: number; y: number }; area: number }> = [];
   let total = 0;
   for (const place of regions.places) {
+    if (onlyPlace !== undefined && place.placeId !== onlyPlace) continue;
     for (const region of place.regions) {
       const area = Math.max(0, region.maxX - region.minX) * Math.max(0, region.maxZ - region.minZ);
       if (!(area > 0)) continue;
@@ -417,58 +418,113 @@ function sampleLocalPoint(
   };
 }
 
+/** The baked region's floor y at (x,z) in `placeId`, for deterministic fallbacks. */
+function regionYAt(regions: BakedRegionsFile, placeId: string | undefined, x: number, z: number): number | undefined {
+  if (placeId === undefined) return undefined;
+  const graphRegions = regionsOf(regions, placeId);
+  if (!graphRegions) return undefined;
+  for (const region of graphRegions.regions) {
+    if (x >= region.minX && x <= region.maxX && z >= region.minZ && z <= region.maxZ) return region.y;
+  }
+  return undefined;
+}
+
+/** 513: the wander target sampler's optional route/place constraint. */
+export type WanderTargetOptions = {
+  /**
+   * 513: the 505 wander target must be a reachable point in the outside place,
+   * and an outside-to-outside walk must not cut through an open-arch building.
+   * Evade/flee keeps the default (all places).
+   */
+  outsideOnly?: boolean;
+};
+
 /**
  * The old `chooseWanderGoal`: weighted region centres, a local own-place point
  * every other sample, each accepted only when it stands in its region, its
  * capsule is clear, and the route uses currently open doors only.
+ *
+ * 513: the outside target/route validation and a deterministic nearby fallback
+ * replace the 511 current-pose `standAt` fallback. The 510 local fallback is
+ * kept and widened; the fallback never returns the current pose (the freeze).
  */
 export function chooseWanderTarget(
   session: BotSession,
   pose: { x: number; y: number; z: number },
   rng: () => number,
   tuning: NpcTuning = NPC_TUNING_DEFAULTS,
+  options: WanderTargetOptions = {},
 ): WanderSample | undefined {
   const graph = session.world.sceneGraph();
   const regions = session.world.regions();
   if (!graph || !regions) return undefined;
   const gate = openOnlyGate(session);
-  for (let attempt = 0; attempt < Math.max(1, Math.round(tuning.wanderSampleTries)); attempt += 1) {
-    const sample = (attempt % 2 === 1 ? sampleLocalPoint(session, regions, graph, pose, rng, tuning.wanderLocalM) : undefined)
-      ?? sampleRegionPoint(regions, rng);
-    if (!sample) return undefined;
-    if (!canStand(regions, sample.placeId, sample.x, sample.y, sample.z)) continue;
-    if (!standFree(session, sample.x, sample.z, sample.y, 0)) continue;
-    if (placeAt(graph, sample.x, sample.y, sample.z).id !== sample.placeId) continue;
+  const outsideOnly = options.outsideOnly === true;
+  const posePlace = placeAt(graph, pose.x, pose.y, pose.z).id;
+  const acceptSample = (sample: WanderSample): boolean => {
+    if (outsideOnly && sample.placeId !== "outside") return false;
+    if (!canStand(regions, sample.placeId, sample.x, sample.y, sample.z)) return false;
+    if (!standFree(session, sample.x, sample.z, sample.y, 0)) return false;
+    if (placeAt(graph, sample.x, sample.y, sample.z).id !== sample.placeId) return false;
     const route = planRoute(graph, pose, { x: sample.x, y: sample.y, z: sample.z }, gate);
-    if (!route.ok) continue;
+    if (!route.ok) return false;
     // The place-level route is necessary but not sufficient: the DAG path is
     // what the walker follows, and it can cut through a building whose hall is
     // reachable through an open archway. The old WanderNav stayed in the
     // route's places (outside, with the doors shut); validate the actual path.
     const planned = planPointDag(session, graph, pose, { x: sample.x, y: sample.y, z: sample.z }, gate, { clearance: 0 });
-    if (!planned.ok) continue;
-    if (planned.placeId !== sample.placeId) continue;
+    if (!planned.ok) return false;
+    if (planned.placeId !== sample.placeId) return false;
     const allowed = new Set(route.places);
-    if (!planned.points.every((point) => allowed.has(placeAt(graph, point[0], point[1], point[2]).id))) continue;
-    return sample;
+    if (!planned.points.every((point) => allowed.has(placeAt(graph, point[0], point[1], point[2]).id))) return false;
+    // 513: an outside target from an outside pose must keep the whole DAG path
+    // in the outside place. The route-places check alone let seat 8 cut through
+    // an open-arch building-2 hall (the 512's 7/8 outside / path-into-wall).
+    if (outsideOnly && posePlace === "outside") {
+      if (!planned.points.every((point) => placeAt(graph, point[0], point[1], point[2]).id === "outside")) return false;
+    }
+    return true;
+  };
+  for (let attempt = 0; attempt < Math.max(1, Math.round(tuning.wanderSampleTries)); attempt += 1) {
+    const local = attempt % 2 === 1 && (!outsideOnly || posePlace === "outside")
+      ? sampleLocalPoint(session, regions, graph, pose, rng, tuning.wanderLocalM)
+      : undefined;
+    const sample = local ?? sampleRegionPoint(regions, rng, outsideOnly ? "outside" : undefined);
+    if (!sample) return undefined;
+    if (acceptSample(sample)) return sample;
   }
-  // 510: the 505 no-target residual (the 509's 29, the seats 6/7) — after the
-  // normal tries, a wider local/current-place fallback, still open-only and
-  // route/DAG validated. The goal set/priorities and the sampler's normal
-  // weight/region path stay.
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const local = sampleLocalPoint(session, regions, graph, pose, rng, Math.max(tuning.wanderLocalM, 30));
-    if (!local) continue;
-    if (!canStand(regions, local.placeId, local.x, local.y, local.z)) continue;
-    if (!standFree(session, local.x, local.z, local.y, 0)) continue;
-    if (placeAt(graph, local.x, local.y, local.z).id !== local.placeId) continue;
-    const route = planRoute(graph, pose, { x: local.x, y: local.y, z: local.z }, gate);
-    if (!route.ok) continue;
-    const planned = planPointDag(session, graph, pose, { x: local.x, y: local.y, z: local.z }, gate, { clearance: 0 });
-    if (!planned.ok || planned.placeId !== local.placeId) continue;
-    const allowed = new Set(route.places);
-    if (!planned.points.every((point) => allowed.has(placeAt(graph, point[0], point[1], point[2]).id))) continue;
-    return local;
+  // 510: the 505 no-target residual — after the normal tries, a wider
+  // local/current-place fallback, still open-only and route/DAG validated. The
+  // goal set/priorities and the sampler's normal weight/region path stay.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const local = posePlace === "outside"
+      ? sampleLocalPoint(session, regions, graph, pose, rng, Math.max(tuning.wanderLocalM, 30))
+      : undefined;
+    const sample = local ?? sampleRegionPoint(regions, rng, outsideOnly ? "outside" : undefined);
+    if (!sample) continue;
+    if (Math.hypot(sample.x - pose.x, sample.z - pose.z) < 1) continue;
+    if (acceptSample(sample)) return sample;
+  }
+  if (outsideOnly) {
+    // 513: the 511 current-pose fallback was an immediate standAt and froze the
+    // seat. The replacement is a validated nearby outside point on a ring; it
+    // never returns the present pose and keeps the outside route constraint.
+    const radii = [3, 6, 10, 16, 24, 36, 50];
+    const dirs = 16;
+    const base = rng() * Math.PI * 2;
+    for (const radius of radii) {
+      for (let k = 0; k < dirs; k += 1) {
+        const angle = base + (2 * Math.PI * k) / dirs;
+        const x = pose.x + Math.cos(angle) * radius;
+        const z = pose.z + Math.sin(angle) * radius;
+        const placeId = placeAt(graph, x, pose.y, z).id;
+        if (placeId !== "outside") continue;
+        const y = regionYAt(regions, placeId, x, z);
+        if (y === undefined) continue;
+        const sample: WanderSample = { x, y, z, placeId, sample: "local" };
+        if (acceptSample(sample)) return sample;
+      }
+    }
   }
   return undefined;
 }
