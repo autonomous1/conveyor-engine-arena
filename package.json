@@ -67,7 +67,7 @@
     "conveyor-engine-replication": "^0.1.1",
     "conveyor-engine-three": "^0.1.1",
     "conveyor-engine-transport-ws": "^0.2.0",
-    "conveyor-engine-world": "file:../conveyor-engine-packages/conveyor-engine-world",
+    "conveyor-engine-world": "^0.1.3",
     "jose": "^6.2.15",
     "three": "~0.186.0",
     "three-gamepad-controls": "^0.24.0",
