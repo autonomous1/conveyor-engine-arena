@@ -800,5 +800,36 @@ author and reopening the D18/D20 fork split. The fork only holds if the bot lane
 owns the behaviour and the coder owns the migration.
 
 **In practice:** the coder role's migration paragraph and HALT list state this;
-the designer routes bot-client fixes to `proto/` first. `src/shared/**` and
-`src/server/**` tasks remain coder work.
+the designer routes bot-client fixes to `proto/` first. A migration task must
+also carry the productionization acceptance — complete docs, new/updated unit
+tests run in the task, and the operator-owned sync/commit (D34). `src/shared/**`
+and `src/server/**` tasks remain coder work.
+
+## D34 — A proto→src migration is productionization: docs, unit tests, operator sync/commit (2026-12-31)
+
+A migration is the coder's productionization of the published proto diff, not a
+mechanical copy. The coder must complete the production documentation for every
+migrated module (the four-slot header, JSDoc on new/changed exports, comments for
+non-obvious constants/guards/order) and add or update the unit tests in `test/`
+that pin the migrated behaviour. The migration runs the actual unit tests (the
+task's scoped command) and reports the results; the bot-developer's live parity
+run is a separate check and does not substitute for the unit tests. It may not
+design new behaviour or change a prototype's constants/guards/order; a behaviour
+defect exposed by the tests goes back to the `proto/` lane first (D20/D33).
+
+The coder never runs `scripts/sync-proto.sh`, never copies `src/` back over
+`proto/`, and never runs `git add`/`git commit`/`git push` for the migration.
+The operator owns the source→proto re-sync and the git commit after the task.
+The coder edits only the task's named `src/` and `test/` paths; `proto/` is the
+published read-only spec.
+
+**Why:** the 508 migration was allowed to add no new behavior tests, so the
+production copy had no executable unit coverage of the migrated behavior. The
+prototype proves the behavior; the migration must make it production code with
+complete docs and unit tests. The operator's sync and commit remain the separate
+publish step.
+
+**In practice:** the coder role's migration paragraph, the designer's D33
+migration shape, `agents/task-template.md`, and `agents/migration-prompt.md`
+carry this; a migration task that says “only existing tests” or “no new behavior
+test” for published behavior is invalid.

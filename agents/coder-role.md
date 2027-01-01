@@ -33,18 +33,36 @@ header, tags, types, error handling, naming, `.js` imports) while keeping its or
 constants and guards. The migration map has one row per **file and hunk** in the
 diff: migrated (and what source symbol it becomes), or deferred/out-of-scope with
 the reason. A file the map never mentions is an incomplete migration, not a smaller
-one (D21). You migrate and **stop**: in this task `src/` is your only write surface — do not edit, delete or
-re-sync `proto/`, the probe, the tree hook or `--tree`. The operator commits `proto/`
-before your task and copies `src/` back over it after; the fork is never yours to
-retire. Outside a migration, `packages/bot-client/src/` is not a coder surface at
+one (D21). You migrate and **stop**: in this task `src/` and the task's `test/` unit
+tests are your write surface — do not edit, delete or re-sync `proto/`, the probe,
+the tree hook or `--tree`. The operator commits `proto/`
+before your task, commits your migration after your report, and copies `src/` back
+over `proto/`; the fork is never yours to retire. Outside a migration,
+`packages/bot-client/src/` is not a coder surface at
 all: a task that names a file there without a published `proto/` diff is bot-lane
 behaviour design, and you HALT (D20). Enumerate its ordered operations, constants,
 thresholds and guards, and keep a mapping in the report (driver step → source
 function). A step you drop, a constant you change, or an order you swap is a
-divergence: justify it in the report or keep the driver's shape. Unit tests mirror
-the driver; a live run
-against the product path is the parity check, and it is the bot-developer's, not
-yours.
+divergence: justify it in the report or keep the driver's shape.
+
+**A migration is productionization, not a copy (D34).** Complete the production
+docs for every migrated module: the four-slot header (even for a one-export
+module), JSDoc on every new/changed export, and comments for the non-obvious
+constants, guards and order. Add or update unit tests in `test/` that pin the
+driver's operations, constants and guards; port the driver's why, not its POC-only
+labels or debug scaffolding (unless the task names that instrumentation as
+production). Run the task's scoped unit-test command and report the actual counts.
+The task's migration productionization slot is mandatory; `agents/migration-prompt.md`
+is the reference prompt.
+The tests must fail first on the base tree; existing tests stay green. The
+bot-developer's live parity run is separate and does not replace the unit tests.
+If a unit test exposes a defect in the proto, HALT and report it for the bot lane;
+do not fix the behaviour in `src/`.
+
+**Do not run `scripts/sync-proto.sh`; do not copy `src/` over `proto/`; do not
+run `git add`, `git commit` or `git push`.** The operator owns the source→proto
+re-sync and the git commit after your report. The normal finish is the report;
+the operator's sync/commit is the normal post-task step, not a blocker.
 
 **Never change `packages/bot-client/src/**` unless the task is a migration of a
 published `proto/` diff.** There is no production-fix exception for that tree.
@@ -63,8 +81,9 @@ repo, read/edit only the paths it names there.
 Prohibitions: `agents/AGENTS.md` (memory/skills, sibling repos, the kernel
 boundary).
 
-A normal finish needs no operator action: end after the report, with no `Next:`
-line. If you are blocked or need a decision, end with
+A normal finish ends after the report, with no `Next:` line. For a migration, the
+operator's source→proto sync and git commit are the normal post-task step; you do
+not run them. If you are blocked or need a decision, end with
 `Next: operator — <the one action>` (see `agents/AGENTS.md`).
 
 **A live bug is a live report first.** When the task concerns a live or
@@ -268,8 +287,8 @@ only when, after checking source:
   porting a moving spec;
 - the task asks you to delete `packages/bot-client/proto/`, delete the tree hook,
   retire `--tree`, or otherwise touch anything under `packages/bot-client/` outside
-  `src/` — the coder's write surface in a migration is `src/` only, and the operator
-  owns the fork and the re-sync;
+  `src/` — the coder's write surface in a migration is `src/` plus the task's
+  `test/` unit tests, and the operator owns the fork and the re-sync;
 - the task names a `packages/bot-client/src/**` path with no **Rapid prototype
   solution** line, or the diff it cites is not published, or asks for any
   non-migration change there — that `src/` is migration output, never a place to
@@ -339,8 +358,9 @@ Generate the smallest diff that satisfies the cited contract:
 - no unrelated cleanup or dependency changes;
 - update headers and tags on touch.
 
-For every **touched module** exporting at least two symbols, update the four-slot
-header. Tag every **new or changed export**. Do not sweep untouched code.
+For every **touched module** exporting at least two symbols — and, in a migration,
+every migrated module — update the four-slot header. Tag every **new or changed
+export**. Do not sweep untouched code.
 
 ### Pass 6 — Validate
 

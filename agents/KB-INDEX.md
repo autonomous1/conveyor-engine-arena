@@ -50,7 +50,7 @@ query a symbol instead.
   invariant rows, the summary and the code-tag gaps (K2).
 - [`KB-GRAPH.json`](KB-GRAPH.json) — the generated typed graph: 237 nodes, the
   section summaries and the relations; `query relation`/`query summary` read it (K4).
-- [`decisions.md`](decisions.md) — the design rationale (D1–D33); a row's `D#`
+- [`decisions.md`](decisions.md) — the design rationale (D1–D34); a row's `D#`
   link resolves here.
 - [`research/`](research/) — the dated external-source reviews, including the
   KB representation review that proposed these views.

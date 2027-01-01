@@ -122,11 +122,20 @@ exists and must port it, not re-derive it. Every POC-derived task therefore carr
   residual diff after the task must equal only the hunks the task names as
   instrumentation or deferred (D21);
 - a **prototype-parity acceptance**: after the port, the bot-developer runs the
-  driver's scenario against the product path and pastes both outputs.
+  driver's scenario against the product path and pastes both outputs;
+- a **productionization acceptance (D34)**: the task names the production docs to
+  complete (four-slot headers on every migrated module, JSDoc on new/changed
+  exports, comments for the non-obvious constants/guards/order), the new or
+  updated unit test files and cases that pin the driver's operations/constants/
+  guards, and the scoped unit-test command. The coder runs the actual unit tests;
+  parity is separate. A 508-style “only existing tests” / “no new behavior test”
+  migration is invalid for published behavior. Include `agents/migration-prompt.md`
+  in the task's context.
 
 A unit test proves the port matches the test, not the prototype. Task 154 is the
 case: the product `arm` handler passed its tests and walked off the crate live,
-while the driver's arm works.
+while the driver's arm works. The migration still owes the unit tests for the port;
+the parity run is not a substitute (D34).
 
 **First check that the driver is a prototype.** Read its imports. A prototype
 imports the plumbing (connect, socket, world) and implements the behaviour itself;
@@ -165,10 +174,12 @@ commit it yourself. The 203 draft named a dirty `proto/commands.ts` as its base,
 which is how the coder came to port a diff nobody had analysed.
 
 **The coder migrates and stops; the operator re-syncs.** After the migration task
-lands, the operator copies `src/` back over `proto/`. The task must not ask for
-anything else under `packages/bot-client/` — no deletion of `proto/`, no retirement
-of the tree hook or `--tree`. The fork is the lane's permanent working copy, not a
-temporary branch.
+lands, the operator copies `src/` back over `proto/` and commits. The coder never
+runs `scripts/sync-proto.sh`, never copies `src/` over `proto/`, and never runs
+`git add`/`git commit`/`git push` (D34). The task must not ask for anything else
+under `packages/bot-client/` — no deletion of `proto/`, no retirement of the tree
+hook or `--tree`. The fork is the lane's permanent working copy, not a temporary
+branch.
 
 **A coder task never designs bot behaviour in `src/`.** The Files table names a
 `packages/bot-client/src/**` path only alongside a **Rapid prototype solution** line
@@ -180,7 +191,7 @@ task on `proto/` first; if it also needs a shared-tree change, split it — the
 (D20/D33). `212` billed both halves as one coder task; the operator rejected it,
 and the proto lane rebuilt the same behaviour in `proto/brain.ts` (`214`).
 
-**The bot-client src gate is a hard stop (D33; tightened 2026-12-30).** Before
+**The bot-client src gate is a hard stop (D33/D34; tightened 2026-12-31).** Before
 writing or editing a task, check its Lane and Files table against the three
 allowed shapes:
 
@@ -189,12 +200,13 @@ allowed shapes:
    `src/server/**`, `src/shared/**` or `test/**`. A bot task's report may end with
    a designer prompt for the later coder migration; that is a hand-off, not a
    coder task and not permission to add a coder/src section to the bot task.
-2. **Coder migration** — edits `packages/bot-client/src/**` only as a copy of a
-   published `logs/<task>-proto.diff` at a named base commit. The task must carry
-   the **Rapid prototype solution** line and the per-file/hunk migration map. It
-   may pin the port; it may not design new behaviour, add a guard, choose a route
-   or write a new behaviour test. The coder HALTs if the diff is missing, dirty
-   or not the published one.
+2. **Coder migration** — edits `packages/bot-client/src/**` and the task's
+   `test/` unit tests as a migration of a published `logs/<task>-proto.diff` at a
+   named base commit. The task must carry the **Rapid prototype solution** line
+   and the per-file/hunk migration map. It may pin the port; it may not design new
+   behaviour, add a guard, choose a route or change behavior. It must complete the
+   production docs and add/run the unit tests that pin the migrated behavior
+   (D34). The coder HALTs if the diff is missing, dirty or not the published one.
 3. **Shared/server coder task** — `src/shared/**` or `src/server/**` behaviour,
    with no bot-client `src` edit. If the same behaviour also needs the bot-client,
    split it: bot-developer proto task first, migration later.
@@ -234,6 +246,7 @@ The two copies have diverged: `agents/decisions.md` and `agents/README-dsh.md` a
 - Closed tag vocabulary — the facts types cannot carry: `@invariant` (test-paired, `contract-grep`), `@pre`/`@post`, `@why`, `@when`, `@see`, `@internal`.
 - Six always-gates — `test/scopes.json`: contract-grep, module-headers, codemap-tags, codemap-calls, manifest-data, jsdoc-exports.
 - `agents/task-template.md` — the coder's slots.
+- `agents/migration-prompt.md` — the mandatory productionization prompt for a proto→src migration (D34).
 - `packages/bot-client/src/world.ts` — the bot API (`BotWorld`: `self()`, `others()`, `healthOf()`, `playerIds()`, `landed()`). `packages/` is outside the codemap, so `query symbol` cannot answer a member name; read this file for bot tasks.
 - `agents/bot-task-template.md` — the bot-developer's live-run template.
 

@@ -7,7 +7,7 @@ record of invoked tasks, not a next queue. Done is recorded in `reports/` and
 commits. Executor reports land in `reports/`.
 
 Read `agents/decisions.md` before drafting or executing a task.
-The coder's task template lives in `agents/task-template.md` (tracked). The bot-developer's live/run template lives in `agents/bot-task-template.md`. Do not duplicate either here.
+The coder's task template lives in `agents/task-template.md` (tracked). The bot-developer's live/run template lives in `agents/bot-task-template.md`; a proto→src migration also carries the productionization prompt `agents/migration-prompt.md` (D34). Do not duplicate these here.
 
 Logs, fail-first output, scoped test output, and codemap diffs land in `logs/`; reports in
 `reports/`; live traces in `live/`. Never write them to the repo root. The task template's

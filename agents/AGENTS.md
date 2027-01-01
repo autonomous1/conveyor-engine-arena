@@ -81,7 +81,7 @@ If the task sketches collision / movement / lights / input, implement **exactly*
 ## Comment as contract
 Comments carry what types cannot: *why*, *when*, and cross-call invariants. They are load-bearing, not decorative — the codemap extracts them and the per-task diff surfaces them. A stale comment is a bug.
 
-**Module header.** Every module that exports more than one symbol opens with four labeled slots, one line each. Omit a slot rather than fill it with filler. `src/server/arena-host.ts` is the worked example.
+**Module header.** Every module that exports more than one symbol opens with four labeled slots, one line each. Omit a slot rather than fill it with filler. `src/server/arena-host.ts` is the worked example. In a migration, every migrated module gets this header, even a one-export module (D34).
 
 // ARCHITECTURE: <what this module is for, one sentence>.
 // Wiring: <who constructs it, who calls it, what it composes>.
@@ -106,7 +106,7 @@ A candidate invariant is not an `@invariant` until a test or tag confirms it; th
 
 **Editorial rule: why and when, not how.** "How it works" duplicates the body and rots fastest. If the *how* is non-obvious, the fix is a named type, a helper, or a test — not a comment. The exception is *how to use it* (calling convention), which is `@pre` / `@when`.
 
-**Tag on touch.** When a task edits a module, update that module's four-slot header (if it exports at least two symbols) and the tags on every new or changed export. Do not sweep untouched code or adjacent modules. Acceptance gate for every task that edits code: *codemap diff is reviewable and includes no unexplained comment churn*.
+**Tag on touch.** When a task edits a module, update that module's four-slot header (if it exports at least two symbols; in a migration, every migrated module) and the tags on every new or changed export. Do not sweep untouched code or adjacent modules. Acceptance gate for every task that edits code: *codemap diff is reviewable and includes no unexplained comment churn*.
 
 ## Layout
 - `src/server/` host: `main.ts` (HTTP + WS entry, serves `dist/web`), `game.ts` (wander loop, held inputs), `world-loader.ts`/`load-game.ts`/`game-manifest.ts` (manifest → world), `doors.ts`, `fire.ts`, `grenade.ts`, `pickups.ts`, `health.ts`, `host-path.ts`, `placements-file.ts`.
@@ -131,6 +131,7 @@ A candidate invariant is not an `@invariant` until a test or tag confirms it; th
 ## Rules
 - **Do not change the kernel** (`conveyor-engine-*` packages from conveyor-engine-packages). Work around it in the arena; if a kernel change seems needed, stop and describe it.
 - **The coder never changes `packages/bot-client/src/**` except as a migration of a published `proto/` diff.** Bot-client fixes are designed in `proto/` first; a `src/shared/**` or `src/server/**` fix is a separate coder task. There is no production-fix exception for that tree (D20/D33).
+- **A proto→src migration is productionization (D34).** Complete the production docs for every migrated module (four-slot header, JSDoc on new/changed exports, comments for non-obvious constants/guards/order), add/update the unit tests in `test/` for the migrated behavior, and run the task's scoped unit-test command. Live proto parity is a separate bot-developer check, not a substitute for the unit tests. The coder never runs `scripts/sync-proto.sh`, copies `src/` over `proto/`, or runs `git add`/`git commit`/`git push`; the operator owns the sync and commit.
 - Server-authoritative: clients send inputs only; gameplay rules live on the host or in `src/shared/`.
 - Source is ESM, strict TS. Server/shared imports use `.js` extensions (Node16 resolution).
 - Add or update tests in `test/` for behavior changes; run the scoped command from the task's Test scope slot (`npm run test:scope …` or `test:related`) and `npm run typecheck`. The full `npm test` is the merge gate (push/PR and every two hours), not the per-task loop.
