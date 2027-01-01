@@ -1,15 +1,20 @@
 // ARCHITECTURE: Movement and floor queries shared by the host and the client:
 //   tick-rate constants, velocity and yaw steps, and the CSR floor index the
 //   floor and ray queries walk.
-// Wiring: server/game.ts steps movement; shared/hitscan.ts walks the floor
-//   index; server/arena-host.ts and client/boot.ts share the move-button codec.
+// Wiring: server/game.ts steps movement (and threads the 524 exact static
+//   source); shared/hitscan.ts walks the floor index; server/arena-host.ts and
+//   client/boot.ts share the move-button codec.
 // Order: mark a box dynamic (`markDynamicObstacle`) before rewriting its XZ;
 //   the index rebuilds on array length, last element, or a new dynamic box.
 // Invariants: Y is never indexed, so a Y-only rewrite (a cab wall) needs no
-//   rebuild; a dynamic box is tested on every query, not from a cell.
+//   rebuild; a dynamic box is tested on every query, not from a cell. An
+//   optional exact static source (524) replaces the AABB floor with the 521
+//   DAG + the AABB exception; absent keeps the AABB floor (the base/tests).
+import { exactFloorAlongMove, exactFloorAt, exactStaticBlocked, type ExactStaticSource } from "./nav/exact-static.js";
 /**
  * Locomotion and emote names the wander loop and the character clips share.
  */
+
 export const MOVEMENTS = ["idle", "walk", "run", "fall", "angry"] as const;
 
 /**
@@ -385,6 +390,8 @@ type MoveWorld = {
   store: { view(id: number): MoveView | undefined };
   enqueue(cmd: MoveCommand): void;
   listObstacles(): readonly FloorBox[];
+  /** The pawn capsule height; the kernel world carries it (1.8 in the arena). */
+  pawnHeight?: number;
 };
 
 /**
@@ -528,6 +535,10 @@ export type PlanarStep = { vx: number; vz: number; speed: number };
  * commits. `setClip` is separate and does not write this position.
  * @why A taller box keeps this height so the kernel push-out still stops the
  *      body.
+ * @post With an `exact` source the floor/step-up/step-down comes from the 521
+ *       exact DAG + the AABB exception and the capsule collision blocks the
+ *       static walls (the x/z slide); the 1,654 static AABBs/kernel push-out
+ *       remain until the D1. Without it the AABB floor is unchanged.
  */
 export function enqueuePlanarMove(
   world: MoveWorld,
@@ -536,13 +547,53 @@ export function enqueuePlanarMove(
   moveZ: number,
   yaw: number,
   dt = MOVE_DT,
+  exact?: ExactStaticSource,
 ): PlanarStep | undefined {
   const view = world.store.view(entity);
   if (!view) return undefined;
   const next = approachVelocity({ x: view.velocity.x, z: view.velocity.z }, wishPlanar(moveX, moveZ));
-  const x = view.position.x + next.x * dt;
-  const z = view.position.z + next.z * dt;
-  const y = floorAlongMoveIndexed(floorIndexFor(world.listObstacles()), view.position.x, view.position.z, x, z, view.radius, view.position.y);
+  const nx = view.position.x + next.x * dt;
+  const nz = view.position.z + next.z * dt;
+  let x = nx;
+  let z = nz;
+  let y: number | undefined;
+  if (exact) {
+    // 524: the exact static DAG + the AABB exception. The floor/step query
+    // runs first (a step-up mounts); the capsule collision at the prospective
+    // position blocks the static walls. The 1,654 static AABBs/kernel push-out
+    // remain until the D1; the host has no navigation.
+    const height = world.pawnHeight ?? 1.8;
+    const x0 = view.position.x;
+    const z0 = view.position.z;
+    const y0 = view.position.y;
+    const tryMove = (tx: number, tz: number): number | undefined => {
+      const fy = exactFloorAlongMove(exact, x0, z0, tx, tz, view.radius, y0, STEP_HEIGHT);
+      return exactStaticBlocked(exact, tx, fy, tz, view.radius, height) ? undefined : fy;
+    };
+    y = tryMove(nx, nz);
+    if (y === undefined) {
+      const fx = tryMove(nx, z0);
+      if (fx !== undefined) {
+        x = nx;
+        z = z0;
+        y = fx;
+      } else {
+        const fz = tryMove(x0, nz);
+        if (fz !== undefined) {
+          x = x0;
+          z = nz;
+          y = fz;
+        } else {
+          x = x0;
+          z = z0;
+          y = exactFloorAt(exact, x0, z0, view.radius, y0, STEP_HEIGHT);
+        }
+      }
+    }
+  } else {
+    y = floorAlongMoveIndexed(floorIndexFor(world.listObstacles()), view.position.x, view.position.z, nx, nz, view.radius, view.position.y);
+  }
+  if (y === undefined) return undefined;
   world.enqueue({ kind: "setVelocity", entity, linear: { x: next.x, y: 0, z: next.z } });
   world.enqueue({
     kind: "setTransform",
@@ -686,6 +737,8 @@ export type OwnedMoveOptions = {
   /** -1, 0, or 1. Ignored unless `noclip` is set. */
   ascend?: number;
   dt?: number;
+  /** 524: the shared exact static query; absent keeps the AABB floor (the tests/base). */
+  exact?: ExactStaticSource;
 };
 
 /**
@@ -707,7 +760,7 @@ export function enqueueOwnedMove(
   const stepDt = typeof dt === "number" ? dt : dt.dt ?? MOVE_DT;
   const stepped = options?.noclip
     ? enqueueNoclipMove(world, entity, moveX, moveZ, yaw, options.ascend ?? 0, stepDt)
-    : enqueuePlanarMove(world, entity, moveX, moveZ, yaw, stepDt);
+    : enqueuePlanarMove(world, entity, moveX, moveZ, yaw, stepDt, options?.exact);
   if (!stepped) return undefined;
   const gait = gaitForSpeed(stepped.speed);
   if (view.clip !== gait || view.speed !== stepped.speed) {

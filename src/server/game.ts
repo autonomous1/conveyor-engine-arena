@@ -19,6 +19,7 @@ import type { SpatialDAG } from "../shared/spatial-dag.js";
 import type { TraceAabb } from "../shared/hitscan.js";
 import { capsuleOverlapsAabb } from "../shared/pickups.js";
 import { commitShielded, enqueueOwnedMove, MOVE_DT, yawQuaternion } from "../shared/movements.js";
+import type { ExactStaticSource } from "../shared/nav/exact-static.js";
 import { deliverAuditFrame } from "./audit.js";
 import { deliverHealthFrames } from "./health.js";
 import type { MatchTelemetry } from "./telemetry.js";
@@ -209,6 +210,9 @@ export function liveBlockedBy(
 
 /**
  * Starts Host Loop.
+ * @param exact 524: the shared exact static source (the 521 DAG + the AABB
+ *        exception); it threads into the owned movement. Absent keeps the AABB
+ *        floor/the 1,654 AABBs.
  */
 export function startHostLoop(
   world: AuthoritativeWorld,
@@ -227,6 +231,8 @@ export function startHostLoop(
   telemetry?: MatchTelemetry,
   /** The live per-tick blocker lookup (the 431's `blockedByFor`); the 435 snapshot field. */
   blockedBy?: (id: number) => BlockedBy | undefined,
+  /** 524: the shared exact static query (the 521 DAG + the AABB exception); the loaded DAG threads into the movement. */
+  exact?: ExactStaticSource,
 ): () => void {
   const snaps = hostSnapPath((clientId, envelope) => {
     server.sendSnapshot(clientId, envelope);
@@ -285,7 +291,7 @@ export function startHostLoop(
       const fly = hostNoclip && cmd?.noclip === true;
       const moved = fly
         ? enqueueOwnedMove(world, agent.id, moveX, moveZ, yaw, { noclip: true, ascend: cmd?.ascend ?? 0, dt: MOVE_DT })
-        : enqueueOwnedMove(world, agent.id, moveX, moveZ, yaw, MOVE_DT);
+        : enqueueOwnedMove(world, agent.id, moveX, moveZ, yaw, exact ? { dt: MOVE_DT, exact } : MOVE_DT);
       if (fly) noclipIds.push(agent.id);
       if (moved) agent.gait = moved.gait;
     }

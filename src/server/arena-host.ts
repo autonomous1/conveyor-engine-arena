@@ -31,6 +31,7 @@ import { playerRoster, playerTeams } from "./players.js";
 import { createArenaClaims } from "./claims.js";
 import { createArenaMessages } from "./messages.js";
 import { shutDoorBoxes } from "../shared/bots/cover.js";
+import { classifyExactAabbs, type ExactStaticSource } from "../shared/nav/exact-static.js";
 import { despawnSeat, setSeatAlive } from "./seats.js";
 import { createArenaGrenades } from "./grenade.js";
 import { createHostSocketPaths } from "./host-path.js";
@@ -481,6 +482,19 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     },
   });
   let lastRoster = "";
+  // 524: the shared exact static query: the loaded 521 DAG + the non-static AABB
+  // exception (the props/pickups/lifts) + the live shut door leaves. The 1,654
+  // static AABBs/kernel push-out remain until the D1; the host has no navigation.
+  const exact: ExactStaticSource | undefined = loaded.spatialDag === undefined
+    ? undefined
+    : {
+        dag: loaded.spatialDag,
+        exception: classifyExactAabbs(loaded.view.aabbs).exception,
+        dynamic: () => {
+          const live = new Map(doorHost.snapshot().map((door) => [door.id, door.open]));
+          return shutDoorBoxes(loaded.view.doors.map((door) => ({ ...door, open: live.get(door.id) ?? door.open })));
+        },
+      };
   const stopLoop = startHostLoop(loaded.world, loaded.agents, engine, held, (line) => console.error(line), health, audit, () => {
     const rosterIds = roster();
     const rosterTeams = playerTeams(rosterIds, loaded.agents);
@@ -517,7 +531,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
       }
     }
     grenades.tick();
-  }, loaded.view.noclip === true, loaded.playerSpawns, elevatorHost, telemetry, (id) => blockedByFor(loaded.world, loaded.view, id));
+  }, loaded.view.noclip === true, loaded.playerSpawns, elevatorHost, telemetry, (id) => blockedByFor(loaded.world, loaded.view, id), exact);
   const propClips = startPropAnimation(loaded.view.props);
   const arenaJson = JSON.stringify({ ...loaded.view, propClips });
 
