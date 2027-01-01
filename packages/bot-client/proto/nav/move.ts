@@ -24,6 +24,7 @@ import { planRoute, type Gate } from "../../../../src/shared/nav/route.js";
 import { capsuleOverlapsAabb, pickupBoxSource, type PickupPlacement } from "../../../../src/shared/pickups.js";
 import { placeAt, type SceneGraph, type ScenePortal } from "../../../../src/shared/scene-graph.js";
 import { nodeAt, type SpatialDAG, type SpatialNode } from "../../../../src/shared/spatial-dag.js";
+import { dagColliderFor, exceptionAabbs, noteCollisionBoxes, noteExceptionTest, noteNavView, noteStandFree } from "./dag-collision.js";
 import type { Triple, Walk, DoorThreadGeometry, DoorThreadStep } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -137,27 +138,40 @@ export function portalGap(
 }
 
 /**
- * Is the point capsule-clear of the static scene boxes?
+ * Is the point capsule-clear of the static scene?
  * @internal Exported for test/nav-stand.test.ts and test/bot-brain-team.test.ts.
- * @post True when no AABB overlaps the pawn capsule at (x, z, y); a box's
- *       missing y bounds use 0/pawnHeight; `clearance` widens the radius.
+ * @post True when no static DAG triangle and no exception AABB overlaps the pawn
+ *       capsule at (x, z, y); a box's missing y bounds use 0/pawnHeight;
+ *       `clearance` widens the radius.
  * @invariant The s1 default stand is on a step
  *            (test: standFree_rejects_the_s1_step_point).
  * @why 287: the door approach checks the stand at `pawnRadius + walkClearanceM`,
  *      the landing fallback still at the bare radius.
+ * @why 520: the static buildings/rooms source is the spatialDAG (the same 2.5D
+ *      capsule as capsuleOverlapsAabb); only the props/pickups/lifts/generic
+ *      AABB exception stays a box test. The rooms/slabs are not in the current
+ *      DAG chunk — that is the measured 520 gap, not a reason to keep the
+ *      static placement AABBs.
  */
 export function standFree(session: BotSession, x: number, z: number, y: number, clearance = 0): boolean {
+  noteStandFree();
   const radius = session.world.pawnRadius + clearance;
-  return !session.world.aabbs.some((box) =>
-    capsuleOverlapsAabb(x, y, z, radius, session.world.pawnHeight, {
+  // capsuleOverlapsAabb adds its 1e-3 touch slop; mirror it on the DAG query so
+  // the static source is the same capsule the old AABB test measured.
+  if (dagColliderFor(session.world).staticBlocked(x, y, z, radius + 1e-3, session.world.pawnHeight, 0)) return false;
+  for (const box of exceptionAabbs(session.world)) {
+    const hit = capsuleOverlapsAabb(x, y, z, radius, session.world.pawnHeight, {
       minX: box.minX,
       maxX: box.maxX,
       minY: box.minY ?? 0,
       maxY: box.maxY ?? session.world.pawnHeight,
       minZ: box.minZ,
       maxZ: box.maxZ,
-    }),
-  );
+    });
+    noteExceptionTest(hit);
+    if (hit) return false;
+  }
+  return true;
 }
 
 /**
@@ -248,17 +262,20 @@ export function bakedRegions(session: BotSession): BakedRegionsFile | undefined 
   return read ? read() : undefined;
 }
 
-/** The navigation view: the world AABBs and doors with the omitted sources filtered. */
+/** The navigation view: the exception AABBs and doors with the omitted sources filtered. */
 export function navView(session: BotSession, omit: ReadonlySet<string>) {
+  noteNavView();
   const bodies = session.world.doors();
   const byId = new Map(bodies.map((door) => [door.id, door]));
   // 481: the pickup trigger boxes are not walls. The 488 narrows the 481
   // all-`-box` skip to the actual pickup trigger sources: a building/prop
   // `-box` (the crate-top stand) stays a wall/floor, while the pickup trigger
   // box does not false-block the arm/reload.
+  // 520: the static buildings/rooms source is the spatialDAG; only the
+  // exception list (props/pickups, lifts, generic) is filtered here.
   const pickupTriggers = new Set((session.world.pickupPlacements?.() ?? []).map((item) => pickupBoxSource(item.id)));
   return {
-    aabbs: session.world.aabbs.filter((box) => {
+    aabbs: exceptionAabbs(session.world).filter((box) => {
       const source = box.source ?? "";
       if (pickupTriggers.has(source) || source === "aabb") return false;
       return !source || !omit.has(source);
@@ -539,15 +556,16 @@ function doorList(session: BotSession): Array<{
 }
 
 /**
- * 391: the live collision boxes for the follower's exact capsule probe. The
- * source filter matches the shell's collision sampler: pickup trigger boxes
- * and generic aabb metadata are not walls.
+ * 391: the live exception collision boxes for the follower's exact capsule probe. The static
+ * buildings/rooms source is the spatialDAG (520); the filter keeps the 516 shell sampler: pickup
+ * trigger boxes and generic aabb metadata are not walls, and the props were already excluded.
  */
 export function collisionBoxes(session: BotSession): FollowerBox[] {
   // 516: the follower's collision-box list (the 509/510 contract); no static
   // box cache. The exact capsule/AABB probes remain in follow.ts.
+  noteCollisionBoxes();
   const out: FollowerBox[] = [];
-  for (const box of session.world.aabbs) {
+  for (const box of exceptionAabbs(session.world)) {
     const source = (box as { source?: string }).source ?? "";
     if (source.endsWith("-box") || source === "aabb") continue;
     out.push({
@@ -1057,6 +1075,7 @@ export function createWalker(state: LowLevelState) {
       height: session.world.pawnHeight,
       boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)],
       world: session.world,
+      collider: dagColliderFor(session.world),
       clearance: D.movement.walkClearanceM,
       passages: walked.passages,
       selfId: session.world.self()?.id,

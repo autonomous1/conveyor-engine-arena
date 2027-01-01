@@ -25,6 +25,7 @@ import { INPUT_HZ, moveIntent } from "../../../../src/shared/look.js";
 import { MOVE_ACCEL, MOVE_DT, MOVE_IDLE, MOVE_SPEED, MOVE_TICKS } from "../../../../src/shared/movements.js";
 import { createVelocityBook, type VelocityBook } from "./velocity.js";
 import type { BotWorld } from "../world.js";
+import { dagCollStatsSnapshot, dagColliderFor, noteExceptionTest, type DagCollider } from "./dag-collision.js";
 import { createDagRangeSensor } from "./dag-sensor.js";
 import { createGapPlanner, type GapCommand, type GapPeer } from "./gap.js";
 import { planWedge } from "../../../../src/shared/nav/path.js";
@@ -70,6 +71,8 @@ export type BotFollowerOptions = {
   height?: number;
   /** The world collision boxes for the exact capsule probe. */
   boxes?: readonly FollowerBox[];
+  /** 520: the static-DAG collider for the exact probe/blockedAhead/wall sampler. */
+  collider?: DagCollider;
   /** Extra clearance the exact probe keeps beyond the pawn radius (the plan margin). */
   clearance?: number;
   /** Open door strips (the portal speed cap zone). */
@@ -382,6 +385,9 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
   const radius = opts.radius !== undefined && opts.radius > 0 ? opts.radius : 0.5;
   const height = opts.height !== undefined && opts.height > 0 ? opts.height : 1.8;
   const boxes = opts.boxes ?? [];
+  // 520: the static buildings/rooms source is the DAG collider; the boxes are
+  // the AABB exception (lifts + shut doors at the follower's sites).
+  const collider = opts.collider ?? (opts.world !== undefined ? dagColliderFor(opts.world) : undefined);
   const clearance = opts.clearance !== undefined && opts.clearance >= 0 ? opts.clearance : 0;
   const probeRadius = radius + clearance;
   const passages = opts.passages ?? [];
@@ -530,14 +536,24 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
   /** 509: the nearest wall at the current pose; the away normal (from the wall to the self). */
   function wallNear485(pose: Pose, probe: number): { source: string; nx: number; nz: number; dist: number; face: string } | undefined {
     let best: { source: string; nx: number; nz: number; dist: number; face: string } | undefined;
+    // 520: the static DAG surface competes with the exception boxes.
+    const staticHit = collider?.staticNearest(pose.x, pose.y, pose.z, probe, height, 0.05);
+    if (staticHit !== undefined) {
+      best = { source: staticHit.source, nx: staticHit.nx, nz: staticHit.nz, dist: staticHit.dist, face: staticHit.face };
+    }
     for (const box of boxes) {
-      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) continue;
+      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) {
+        noteExceptionTest(false);
+        continue;
+      }
       const cx = Math.max(box.minX, Math.min(pose.x, box.maxX));
       const cz = Math.max(box.minZ, Math.min(pose.z, box.maxZ));
       const dx = pose.x - cx;
       const dz = pose.z - cz;
       const dist = Math.hypot(dx, dz);
-      if (dist > probe + 1e-9) continue;
+      const hit = dist <= probe + 1e-9;
+      noteExceptionTest(hit);
+      if (!hit) continue;
       if (best === undefined || dist < best.dist) {
         const face = pose.x <= box.minX ? "-x" : pose.x >= box.maxX ? "+x" : pose.z <= box.minZ ? "-z" : pose.z >= box.maxZ ? "+z" : "inside";
         best = { source: boxSource485(box), nx: dist > 1e-6 ? dx / dist : 0, nz: dist > 1e-6 ? dz / dist : 0, dist, face };
@@ -552,16 +568,32 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     }
   }
   function contactAt485(pose: Pose, nowTick: number, moveX: number, moveZ: number): void {
-    let best: { box: FollowerBox; cx: number; cz: number; dist: number; face: string } | undefined;
+    let best: { source: string; cx: number; cz: number; dist: number; face: string } | undefined;
+    // 520: the static DAG surface competes with the exception boxes.
+    const staticHit = collider?.staticNearest(pose.x, pose.y, pose.z, probeRadius, height, 0.05);
+    if (staticHit !== undefined) {
+      best = {
+        source: staticHit.source,
+        cx: pose.x - staticHit.nx * staticHit.dist,
+        cz: pose.z - staticHit.nz * staticHit.dist,
+        dist: staticHit.dist,
+        face: staticHit.face,
+      };
+    }
     for (const box of boxes) {
-      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) continue;
+      if (box.maxY <= pose.y + 0.05 || box.minY >= pose.y + height) {
+        noteExceptionTest(false);
+        continue;
+      }
       const cx = Math.max(box.minX, Math.min(pose.x, box.maxX));
       const cz = Math.max(box.minZ, Math.min(pose.z, box.maxZ));
       const dist = Math.hypot(pose.x - cx, pose.z - cz);
-      if (dist > probeRadius + 1e-9) continue;
+      const hit = dist <= probeRadius + 1e-9;
+      noteExceptionTest(hit);
+      if (!hit) continue;
       if (best === undefined || dist < best.dist) {
         const face = pose.x <= box.minX ? "-x" : pose.x >= box.maxX ? "+x" : pose.z <= box.minZ ? "-z" : pose.z >= box.maxZ ? "+z" : "inside";
-        best = { box, cx, cz, dist, face };
+        best = { source: boxSource485(box), cx, cz, dist, face };
       }
     }
     if (best === undefined) {
@@ -578,7 +610,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     const nz = best.dist > 1e-6 ? dz / best.dist : 0;
     const mag = Math.hypot(moveX, moveZ);
     const into = mag > 1e-4 ? (moveX / mag) * nx + (moveZ / mag) * nz : 0;
-    const source = boxSource485(best.box);
+    const source = best.source;
     const direct = best.dist <= radius + 0.02 && into < -0.15;
     const graze = !direct && best.dist <= probeRadius + 0.02;
     const next: WallInfo485 = {
@@ -622,15 +654,23 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     );
   }
 
-  /** The 391 exact capsule probe over the live collision boxes. */
+  /** The 391 exact capsule probe over the static DAG and the exception boxes. */
   function exactBlocked(x: number, y: number, z: number): boolean {
+    // 520: the static buildings/rooms source is the DAG (the same 0.05 m y
+    // tolerance as the 485/509 box probe); the exception AABBs stay.
+    if (collider !== undefined && collider.staticBlocked(x, y, z, probeRadius, height, 0.05)) return true;
     for (const box of boxes) {
-      if (box.maxY <= y + 0.05 || box.minY >= y + height) continue;
+      if (box.maxY <= y + 0.05 || box.minY >= y + height) {
+        noteExceptionTest(false);
+        continue;
+      }
       const nx = x < box.minX ? box.minX : x > box.maxX ? box.maxX : x;
       const nz = z < box.minZ ? box.minZ : z > box.maxZ ? box.maxZ : z;
       const dx = x - nx;
       const dz = z - nz;
-      if (dx * dx + dz * dz <= probeRadius * probeRadius) return true;
+      const hit = dx * dx + dz * dz <= probeRadius * probeRadius;
+      noteExceptionTest(hit);
+      if (hit) return true;
     }
     return false;
   }
@@ -867,7 +907,9 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
       const dz = candidate.moveZ / mag;
       const far = Math.max(PROBE, probeM);
       // 391: exact capsule-vs-AABB clearance at 0.1 m (no occupancy grid).
-      if (boxes.length > 0) {
+      // 520: the static DAG is the static collision source too, so probe when the
+      // DAG exists even when the exception list is empty.
+      if (boxes.length > 0 || (collider !== undefined && collider.chunks > 0)) {
         for (let dist = 0.1; dist <= far + 1e-9; dist += 0.1) {
           if (exactBlocked(pose.x + dx * dist, pose.y, pose.z + dz * dist)) return true;
         }
@@ -964,6 +1006,29 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
     return { input: hold(yaw), blocked: true };
   }
 
+  /**
+   * 520: the per-seat periodic DAGCOLL summary (file-only: the command host's
+   * log writes non-milestone lines to the command-suite log, not the console).
+   * `seat` is the follower's self pawn id; the command-suite's `shell[index]`
+   * prefix identifies the shell seat. The static counters are the whole
+   * bot-client process (one command host per worker in the 512/16-worker shell).
+   */
+  function logDagColl(): void {
+    if (log === undefined) return;
+    const s = dagCollStatsSnapshot();
+    const regions = world?.regions?.();
+    const regionRadius = regions?.radius;
+    log(
+      `DAGCOLL seat=${selfId ?? "-"} calls=${s.calls} staticHits=${s.staticHits} exception=${s.exception} ` +
+        `staticAabbReads=${s.staticAabbReads} exceptionAabbReads=${s.exceptionAabbReads} ms=${s.ms.toFixed(1)} ` +
+        `chunks=${collider?.chunks ?? 0} dag=${collider?.dag !== undefined ? 1 : 0} hash=${world?.spatialDagHash?.() ?? "-"} ` +
+        `regions=${world?.regionsHash?.() ?? "-"} regionsRadius=${regionRadius !== undefined ? regionRadius : "-"} ` +
+        `static=${s.staticClassified} exceptionBoxes=${s.exceptionClassified} props=${s.props} lifts=${s.lifts} ` +
+        `generic=${s.generic} unnamed=${s.unnamed} exceptionHits=${s.exceptionHits} ` +
+        `standFree=${s.standFree} collisionBoxes=${s.collisionBoxes} navView=${s.navView}`,
+    );
+  }
+
   function logSummary(pose: Pose): void {
     if (log === undefined) return;
     log(
@@ -972,6 +1037,9 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
         `path=${Math.min(index + 1, path.length)}/${path.length} at=${pose.x.toFixed(2)},${pose.z.toFixed(2)}`,
     );
   }
+
+  /** The 520 periodic DAGCOLL cadence (10 s at the 20 Hz input tick). */
+  const DAGCOLL_LOG_TICKS = 200;
 
   /** 393: the nearest peer velocity-book values inside the ORCA neighbour range. */
   function peerTrace(pose: Pose, others: readonly FollowPawn[]): string {
@@ -1017,6 +1085,7 @@ export function createBotFollower(pathIn: readonly BotPathPoint[], opts: BotFoll
 
   function step(pose: Pose, others: readonly FollowPawn[], nowTick: number): BotFollowStep {
     ticks += 1;
+    if (ticks % DAGCOLL_LOG_TICKS === 0) logDagColl();
     book.observe(nowTick, { id: opts.selfId, x: pose.x, z: pose.z }, others);
     const selfV = book.selfVelocity();
     const selfMps = Math.hypot(selfV.x, selfV.z) * INPUT_HZ;

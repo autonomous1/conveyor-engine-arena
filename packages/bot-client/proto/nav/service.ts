@@ -48,6 +48,7 @@ import {
   rideExitTarget,
   type LowLevelState,
 } from "./move.js";
+import { dagColliderFor, noteExceptionTest } from "./dag-collision.js";
 import type { Running, TickStatus, UseState, Walk } from "./types.js";
 
 /** 403: a walk returned by the 402 planWedge carries its body-radius first leg. */
@@ -133,15 +134,25 @@ function pickupSafeStand(
   const boxes = navBoxes(inflated, graph, shut, session.world.cabs?.() ?? []);
   const radius = session.world.pawnRadius;
   const height = session.world.pawnHeight;
-  const blocked = (x: number, z: number): boolean =>
-    boxes.some((box) => capsuleOverlapsAabb(x, pose.y, z, inflated.pawnRadius, inflated.pawnHeight, {
-      minX: box.minX,
-      maxX: box.maxX,
-      minZ: box.minZ,
-      maxZ: box.maxZ,
-      minY: box.minY ?? -1e9,
-      maxY: box.maxY ?? 1e9,
-    }));
+  // 520: the static buildings/rooms source is the spatialDAG; the view/boxes
+  // above are the exception (props/lifts + shut doors).
+  const collider = dagColliderFor(session.world);
+  const blocked = (x: number, z: number): boolean => {
+    if (collider.staticBlocked(x, pose.y, z, inflated.pawnRadius + 1e-3, inflated.pawnHeight, 0)) return true;
+    for (const box of boxes) {
+      const hit = capsuleOverlapsAabb(x, pose.y, z, inflated.pawnRadius, inflated.pawnHeight, {
+        minX: box.minX,
+        maxX: box.maxX,
+        minZ: box.minZ,
+        maxZ: box.maxZ,
+        minY: box.minY ?? -1e9,
+        maxY: box.maxY ?? 1e9,
+      });
+      noteExceptionTest(hit);
+      if (hit) return true;
+    }
+    return false;
+  };
   const step = 0.05;
   let best: { x: number; z: number; touch: number } | undefined;
   let cands = 0;
@@ -162,6 +173,14 @@ function pickupSafeStand(
   let nearSource: string | undefined;
   let nearId: number | undefined;
   let nearDist: number | undefined;
+  // 520: the static DAG surface is the nearest-wall candidate for the static
+  // buildings/rooms; the exception loop contributes the lifts (the props were
+  // already skipped by the 475 `-box` filter).
+  const staticNear = collider.staticNearest(best.x, pose.y, best.z, 5, height, 0);
+  if (staticNear !== undefined) {
+    nearDist = staticNear.dist;
+    nearSource = staticNear.source;
+  }
   for (const box of view.aabbs) {
     const source = box.source ?? "";
     if (source.endsWith("-box") || source === "aabb") continue;

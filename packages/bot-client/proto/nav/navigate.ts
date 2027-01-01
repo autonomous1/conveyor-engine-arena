@@ -33,6 +33,7 @@ import { placeAt } from "../../../../src/shared/scene-graph.js";
 import { doorInReach } from "../../../../src/shared/doors.js";
 import { portalQueue, type PortalGrant } from "../portal-queue.js";
 import { collisionBoxes, createDoorThread, doorThreadGeometry, doneClaimKey, portalGap, standFree } from "./move.js";
+import { dagColliderFor } from "./dag-collision.js";
 import type { Step } from "../brain/runtime.js";
 import type { TickStatus, UseState, Walk } from "./types.js";
 import { failureLine, type NavFailureReason } from "./failures.js";
@@ -79,6 +80,7 @@ function makeFollow(
     height: session.world.pawnHeight,
     boxes: [...collisionBoxes(session), ...shutDoorBoxes(session)],
     world: session.world,
+    collider: dagColliderFor(session.world),
     clearance,
     passages: walked.passages,
     selfId: session.world.self()?.id,
