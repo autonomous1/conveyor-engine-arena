@@ -22,7 +22,7 @@ import { attachBuildingProfiles } from "../shared/building-profile.js";
 import type { ArenaCharacterBeam, ArenaElevator, ArenaExplosionSheet, ArenaSoundEffect, ArenaSoundName, ArenaSounds, ArenaView, CharacterAnimation } from "../shared/arena-view.js";
 import { parseSceneGraph, type ElevatorPlace, type SceneGraph } from "../shared/scene-graph.js";
 import { elevatorDynamicBoxes } from "../shared/spatial-dag.js";
-import { parseBakedRegions, type BakedRegionsFile } from "../shared/nav/regions.js";
+import { parseBakedRegions, planRadius, WALK_CLEARANCE_M, type BakedRegionsFile } from "../shared/nav/regions.js";
 import { DEFAULT_MOVEMENT_SPEED, MOVEMENTS, type Movement } from "../shared/movements.js";
 import { AMMO_PICKUP, HEALTH_PICKUP, parsePickupKind, type PickupPlacement } from "../shared/pickups.js";
 import { interpretPlacements } from "./placements-file.js";
@@ -1205,8 +1205,14 @@ function bakedRegions(
     issues.push(...result.issues);
     return undefined;
   }
-  if (pawnRadius !== undefined && pawnHeight !== undefined && (result.file.radius !== pawnRadius || result.file.height !== pawnHeight)) {
-    console.warn(`scene.regions: bake radius ${result.file.radius} height ${result.file.height} differs from player ${pawnRadius} ${pawnHeight}`);
+  if (pawnRadius !== undefined && pawnHeight !== undefined) {
+    // 519: the regions carry the plan clearance, not the pawn radius alone. The
+    // host accepts the 0.46 bake with the 0.4 player and reports the 0.06
+    // walk clearance when the bake disagrees with the plan radius.
+    const expected = planRadius(pawnRadius);
+    if (result.file.radius !== expected || result.file.height !== pawnHeight) {
+      console.warn(`scene.regions: bake radius ${result.file.radius} height ${result.file.height} differs from plan radius ${expected} (player ${pawnRadius} + clearance ${WALK_CLEARANCE_M}) height ${pawnHeight}`);
+    }
   }
   return result.file;
 }

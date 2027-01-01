@@ -6,9 +6,11 @@
  */
 // ARCHITECTURE: Baked region adjacency: search, shut-door overlay, and the
 //   region-file parser.
-// Wiring: server/world-loader.ts loads the bake; server/game.ts and
-//   server/bot-brain.ts query; shared/nav/funnel.ts and shared/nav/legs.ts
-//   consume overlays.
+// Wiring: server/world-loader.ts loads the bake; server/game-manifest.ts
+//   validates its plan radius; server/game.ts and the bot-client nav query it;
+//   shared/nav/funnel.ts and shared/nav/legs.ts consume overlays.
+// Invariants: the baked radius is the plan clearance (pawn radius + walk
+//   clearance) and the outside place's graph is the outside-only subgraph.
 import { doorLeafBox, type DoorRuntime } from "../doors.js";
 import { STEP_HEIGHT } from "../movements.js";
 import type { Vec3 } from "../scene-graph.js";
@@ -17,6 +19,23 @@ import type { Vec3 } from "../scene-graph.js";
 const SNAP = 0.5;
 /** Vertical slack when a point is matched to a region's floor. */
 const Y_BAND = STEP_HEIGHT;
+
+/**
+ * The planner's walk clearance (the bot doctrine's `movement.walkClearanceM`
+ * default, 0.06). The region bake radius is the plan radius,
+ * `pawnRadius + WALK_CLEARANCE_M`, not the pawn radius alone.
+ * @invariant The host compares the baked radius with `planRadius(pawnRadius)`
+ *            (test: nav_outside_clearance_bake_radius_is_the_plan_clearance).
+ */
+export const WALK_CLEARANCE_M = 0.06;
+
+/**
+ * The plan clearance radius for a pawn radius: the radius the baked region
+ * graph carries (the player radius plus the walk clearance).
+ */
+export function planRadius(pawnRadius: number): number {
+  return pawnRadius + WALK_CLEARANCE_M;
+}
 
 /**
  * Region type.
@@ -88,6 +107,7 @@ export type BakedPlaceRegions = {
  */
 export type BakedRegionsFile = {
   version: 1;
+  /** The plan radius the regions were baked at: player radius + walk clearance. */
   radius: number;
   height: number;
   places: BakedPlaceRegions[];

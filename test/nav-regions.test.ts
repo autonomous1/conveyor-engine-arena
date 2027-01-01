@@ -10,6 +10,7 @@ import {
   findRegionPath,
   overlayShutDoors,
   parseBakedRegions,
+  planRadius,
   regionsOf,
   type Region,
   type RegionGraph,
@@ -152,7 +153,8 @@ test("arena loads the baked regions file and does not rebuild it", { timeout: 12
   assert.equal("regions" in loaded.view, false);
   assert.equal(file.version, 1);
   const manifest = JSON.parse(readFileSync("web/game/arena.game.json", "utf8")) as { player: { radius: number } };
-  assert.equal(file.radius, loaded.view.pawnRadius);
+  // 519: the baked regions carry the plan radius, not the player radius alone.
+  assert.equal(file.radius, planRadius(loaded.view.pawnRadius));
   assert.equal(file.height, HEIGHT);
   assert.equal(loaded.view.pawnRadius, manifest.player.radius);
   assert.equal(loaded.view.pawnHeight, HEIGHT);
@@ -191,8 +193,8 @@ test("arena loads the baked regions file and does not rebuild it", { timeout: 12
     const blocks = box.minY === undefined || box.maxY === undefined
       || !(Math.max(box.minY, box.maxY) <= STEP_HEIGHT || Math.min(box.minY, box.maxY) >= HEIGHT);
     if (!blocks) return [];
-    // The baked partition clears the capsule it was built for, not the old literal.
-    return [inflate(box, loaded.view.pawnRadius)];
+    // The baked partition clears the capsule it was built for (the plan radius), not the old literal.
+    return [inflate(box, file.radius)];
   });
   for (const id of path.regions) {
     const region = regionById(outside, id);

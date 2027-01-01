@@ -6,6 +6,7 @@ import { placeStaticInstances, propInstancePose } from "../src/client/arena-scen
 import { arenaStaticWorld } from "../dist/arena-assets.js";
 import { compileGame, GameManifestError, type CompileSources } from "../dist/server/game-manifest.js";
 import { loadInstalledGame, projectRoot, readManifestSources, readPlacementFiles } from "../dist/server/load-game.js";
+import { planRadius } from "../dist/shared/nav/regions.js";
 
 function filesFromDisk(): Map<string, Uint8Array> {
   const root = projectRoot();
@@ -716,7 +717,7 @@ test("scene.sceneGraph is optional, a missing file is an issue, and invalid json
   assert.equal("portals" in loaded.view, false);
   assert.ok(loaded.regions);
   assert.equal(loaded.regions.version, 1);
-  assert.equal(loaded.regions.radius, loaded.view.pawnRadius);
+  assert.equal(loaded.regions.radius, planRadius(loaded.view.pawnRadius));
   assert.equal(loaded.regions.height, 1.8);
   assert.ok(loaded.regions.places.length > 0);
   assert.equal("regions" in loaded.view, false);

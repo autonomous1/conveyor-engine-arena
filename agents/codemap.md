@@ -86,7 +86,7 @@ src/client/ (36 files, 10735 lines)
   solo-main.ts 5L
   solo.ts 112L 1x
   viewmodel.ts 101L 3x
-src/server/ (26 files, 7302 lines)
+src/server/ (26 files, 7308 lines)
   arena-host.ts 951L 9x
   audit.ts 22L 1x
   claims.ts 99L 1x
@@ -96,7 +96,7 @@ src/server/ (26 files, 7302 lines)
   game-files-fetch.ts 132L 3x
   game-files-node.ts 105L 4x
   game-files.ts 10L 1x
-  game-manifest.ts 2372L 8x
+  game-manifest.ts 2378L 8x
   game.ts 503L 18x
   grenade.ts 225L 2x
   health.ts 78L 3x
@@ -155,14 +155,14 @@ src/shared/bots/ (10 files, 3014 lines)
   goap.ts 131L 8x
   sense.ts 696L 18x — Observe-only surroundings for a wander bot.
   state.ts 136L 15x — World-state keys for the shared planner.
-src/shared/nav/ (9 files, 2244 lines)
+src/shared/nav/ (9 files, 2264 lines)
   follow.ts 125L 10x
   funnel.ts 270L 2x — String-pull a region path into movement waypoints.
   grid.ts 17L
   legs.ts 22L 2x
   nav-boxes.ts 200L 8x
   path.ts 124L 5x
-  regions.ts 585L 16x — Search and door overlay for a baked region adjacency graph.
+  regions.ts 605L 18x — Search and door overlay for a baked region adjacency graph.
   route.ts 754L 17x — Portal sequence over a scene graph.
   stand.ts 147L 6x
 src/util/ (4 files, 785 lines)
@@ -2173,7 +2173,7 @@ used by: src/client/game-files-node-stub.ts, src/server/game-files-fetch.ts, src
 - `GameFiles` type :7 `= { text(ref: string): string | undefined; bytes(uri: string): Uint8Array | undefined; }` — Synchronous reads of the installed game.
   `@post` Both return undefined when the file is absent; a path that is not allowed throws.
 
-### src/server/game-manifest.ts (2372)
+### src/server/game-manifest.ts (2378)
 imports: src/server/placements-file.ts, src/shared/arena-view.ts, src/shared/building-profile.ts, src/shared/movements.ts, src/shared/nav/regions.ts, src/shared/pickups.ts, src/shared/scene-graph.ts, src/shared/shadows.ts, src/shared/spatial-dag.ts
 pkgs: conveyor-engine-assets
 used by: src/server/game-files-fetch.ts, src/server/game-files-node.ts, src/server/load-game.ts
@@ -2260,33 +2260,33 @@ used by: src/server/game-files-fetch.ts, src/server/game-files-node.ts, src/serv
 - `sceneGraph` fn (local) :1137 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, doors: ArenaView["doors"], issues: GameIssue[]): SceneGraph | undefined` — `scene.sceneGraph` is a path to a scene-graph file.
   calls: `parseSceneGraph`
 - `bakedRegions` fn (local) :1178 `(scene: Record<string, unknown> | undefined, sources: CompileSources | undefined, pawnRadius: number | undefined, pawnHeight: number | undefined, issues: GameI…` — `scene.regions` is a path to a baked region file.
-  calls: `parseBakedRegions`
-- `warnShaftDrift` fn (local) :1215 `(graph: SceneGraph, elevators: readonly ArenaElevator[]): void` — Same shaft id should carry the same stops and landings.
+  calls: `parseBakedRegions`, `planRadius`
+- `warnShaftDrift` fn (local) :1221 `(graph: SceneGraph, elevators: readonly ArenaElevator[]): void` — Same shaft id should carry the same stops and landings.
   calls: `sameLandings`, `sameNumbers`
-- `sameNumbers` fn (local) :1235 `(a: readonly number[], b: readonly number[]): boolean`
-- `sameLandings` fn (local) :1239 `(a: ElevatorPlace["landings"], b: ArenaElevator["landings"]): boolean`
-- `elevatorItems` fn (local) :1246 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
+- `sameNumbers` fn (local) :1241 `(a: readonly number[], b: readonly number[]): boolean`
+- `sameLandings` fn (local) :1245 `(a: ElevatorPlace["landings"], b: ArenaElevator["landings"]): boolean`
+- `elevatorItems` fn (local) :1252 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
   calls: `isObject`
-- `parseElevator` fn (local) :1265 `(value: unknown, index: number, issues: GameIssue[]): ArenaElevator | undefined`
+- `parseElevator` fn (local) :1271 `(value: unknown, index: number, issues: GameIssue[]): ArenaElevator | undefined`
   calls: `isObject`, `num`, `numList`, `optionalName`, `pairList`, `tripleList`
-- `optionalName` fn (local) :1323 `(value: unknown, path: string, issues: GameIssue[]): string | undefined` — Absent is fine.
-- `numList` fn (local) :1332 `(value: unknown, path: string, issues: GameIssue[]): number[] | undefined`
+- `optionalName` fn (local) :1329 `(value: unknown, path: string, issues: GameIssue[]): string | undefined` — Absent is fine.
+- `numList` fn (local) :1338 `(value: unknown, path: string, issues: GameIssue[]): number[] | undefined`
   calls: `num`
-- `pairList` fn (local) :1346 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number]> | undefined`
+- `pairList` fn (local) :1352 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number]> | undefined`
   calls: `num`
-- `tripleList` fn (local) :1367 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number, number]> | undefined`
+- `tripleList` fn (local) :1373 `(value: unknown, path: string, issues: GameIssue[]): Array<[number, number, number]> | undefined`
   calls: `vec3`
-- `lightItems` fn (local) :1381 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
+- `lightItems` fn (local) :1387 `(parsed: unknown, issuePath: string, issues: GameIssue[]): unknown[] | undefined`
   calls: `isObject`
-- `parseLight` fn (local) :1400 `(value: unknown, index: number, issues: GameIssue[]): ArenaView["lights"][number] | undefined`
+- `parseLight` fn (local) :1406 `(value: unknown, index: number, issues: GameIssue[]): ArenaView["lights"][number] | undefined`
   calls: `cardinalYaw`, `isObject`, `num`, `str`, `vec3`
-- `sceneArray` fn (local) :1447 `(scene: Record<string, unknown> | undefined, key: string, path: string, issues: GameIssue[]): unknown[]`
-- `optionalFieldArray` fn (local) :1457 `(source: Record<string, unknown>, key: string, path: string, issues: GameIssue[]): unknown[] | undefined`
-- `partialScene` fn (local) :1468 `(value: unknown, file: string, issues: GameIssue[]): { spawns?: unknown[]; props?: unknown[]; collision?: unknown[] }` — Spawn points, props, and collision append.
+- `sceneArray` fn (local) :1453 `(scene: Record<string, unknown> | undefined, key: string, path: string, issues: GameIssue[]): unknown[]`
+- `optionalFieldArray` fn (local) :1463 `(source: Record<string, unknown>, key: string, path: string, issues: GameIssue[]): unknown[] | undefined`
+- `partialScene` fn (local) :1474 `(value: unknown, file: string, issues: GameIssue[]): { spawns?: unknown[]; props?: unknown[]; collision?: unknown[] }` — Spawn points, props, and collision append.
   calls: `isObject`, `optionalFieldArray`
-- `pushCollision` fn (local) :1482 `(items: unknown[], pathFor: (index: number) => string, issues: GameIssue[], seen: Set<number>, boxes: CollisionBox[]): void`
+- `pushCollision` fn (local) :1488 `(items: unknown[], pathFor: (index: number) => string, issues: GameIssue[], seen: Set<number>, boxes: CollisionBox[]): void`
   calls: `isObject`, `num`
-- `compileGame` fn :1510 `(doc: unknown, read: (uri: string) => Uint8Array | undefined, sources?: CompileSources): CompiledGame` — compile Game.
+- `compileGame` fn :1516 `(doc: unknown, read: (uri: string) => Uint8Array | undefined, sources?: CompileSources): CompiledGame` — compile Game.
   calls: `GameManifestError`, `attachBuildingProfiles`, `audioBytesMatch`, `audioKindName`, `bakedRegions`, `beamSheet`, `bool`, `boundsObject`, `cardinalYaw`, `drawsAsProp`, `elevatorDynamicBoxes`, `explosionSheet`, `grenadeProjectile`, `interpretPlacements`, `isObject`, `laserImpactSheet`, `logBuiltProp`, `modelScale`, `num`, `optionalAnimation`, `parseCharacterAnimations`, `parseFace`, `parseInstance`, `parsePickupKind` … (+17 more)
 
 ### src/server/game.ts (503)
@@ -4019,64 +4019,67 @@ used by: packages/bot-client/src/nav/follow.ts, packages/bot-client/src/nav/move
   `@why` 396/400: the host collision leaves the body at 0.4 m and the 1 mm touch slop makes the 0.46 m start check reject the face; the normal plan correctly refuses it, so the bounded wedge is the caller's escape rather than a start snap or a host bypass.
   calls: `capsuleOverlapsAabb`, `navBoxes`, `placeAt`
 
-### src/shared/nav/regions.ts (585)
+### src/shared/nav/regions.ts (605)
 Search and door overlay for a baked region adjacency graph.
 imports: src/shared/doors.ts, src/shared/movements.ts, src/shared/scene-graph.ts
 used by: packages/bot-client/src/nav/move.ts, packages/bot-client/src/nav/wander.ts, packages/bot-client/src/world.ts, src/server/game-manifest.ts, src/server/world-loader.ts, src/shared/bot-protocol.ts, src/shared/nav/funnel.ts, src/shared/nav/legs.ts, src/shared/nav/path.ts
-- `SNAP` const (local) :17 `= 0.5` — A point this far from a region still counts as standing in it.
-- `Y_BAND` const (local) :19 `= STEP_HEIGHT` — Vertical slack when a point is matched to a region's floor.
-- `Region` type :24 `= { id: string; minX: number; maxX: number; minZ: number; maxZ: number; y: number; }` — Region type.
-- `RegionPortal` type :36 `= { from: string; to: string; left: Vec3; right: Vec3; width: number; }` — Region Portal type.
-- `RegionGraph` type :48 `= { placeId: string; regions: Region[]; portals: RegionPortal[]; }` — Region Graph type.
-- `RegionPath` type :57 `= { start: Vec3; goal: Vec3; regions: string[]; portals: RegionPortal[]; }` — Region Path type.
-- `DoorStand` type :69 `= { doorId: string; side: "a" | "b"; regionId: string; at: Vec3; }` — Door Stand type.
-- `BakedPlaceRegions` type :79 `= { placeId: string; regions: Region[]; portals: RegionPortal[]; doorStands?: DoorStand[]; }` — Baked Place Regions type.
-- `BakedRegionsFile` type :89 `= { version: 1; radius: number; height: number; places: BakedPlaceRegions[]; }` — Baked Regions File type.
-- `RegionIssue` type :99 `= { path: string; message: string }` — Region Issue type.
-- `RegionDoor` type :104 `= Pick<DoorRuntime, "id" | "position" | "yaw" | "hinge" | "size">` — Region Door type.
-- `RegionCache` type :109 `= { get(key: string): RegionGraph | undefined; set(key: string, graph: RegionGraph): void; misses: number; }` — Reused region graphs, keyed like the occupancy grids.
-- `Box` type (local) :118 `= { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }`
-- `createRegionCache` fn :123 `(): RegionCache` — Creates Region Cache.
-- `regionsOf` fn :141 `(file: BakedRegionsFile, placeId: string): RegionGraph | undefined` — regions Of.
-- `indexRegions` fn :150 `(file: BakedRegionsFile): Map<string, RegionGraph>` — index Regions.
-- `overlayShutDoors` fn :163 `(graph: RegionGraph, doors: readonly RegionDoor[], shut: ReadonlySet<string>): RegionGraph` — Drop portals a shut leaf covers.
+- `SNAP` const (local) :19 `= 0.5` — A point this far from a region still counts as standing in it.
+- `Y_BAND` const (local) :21 `= STEP_HEIGHT` — Vertical slack when a point is matched to a region's floor.
+- `WALK_CLEARANCE_M` const :30 `= 0.06` — The planner's walk clearance (the bot doctrine's `movement.walkClearanceM` default, 0.06).
+  `@invariant` The host compares the baked radius with `planRadius(pawnRadius)` (test: nav_outside_clearance_bake_radius_is_the_plan_clearance).
+- `planRadius` fn :36 `(pawnRadius: number): number` — The plan clearance radius for a pawn radius: the radius the baked region graph carries (the player radius plus the walk clearance).
+- `Region` type :43 `= { id: string; minX: number; maxX: number; minZ: number; maxZ: number; y: number; }` — Region type.
+- `RegionPortal` type :55 `= { from: string; to: string; left: Vec3; right: Vec3; width: number; }` — Region Portal type.
+- `RegionGraph` type :67 `= { placeId: string; regions: Region[]; portals: RegionPortal[]; }` — Region Graph type.
+- `RegionPath` type :76 `= { start: Vec3; goal: Vec3; regions: string[]; portals: RegionPortal[]; }` — Region Path type.
+- `DoorStand` type :88 `= { doorId: string; side: "a" | "b"; regionId: string; at: Vec3; }` — Door Stand type.
+- `BakedPlaceRegions` type :98 `= { placeId: string; regions: Region[]; portals: RegionPortal[]; doorStands?: DoorStand[]; }` — Baked Place Regions type.
+- `BakedRegionsFile` type :108 `= { version: 1; radius: number; height: number; places: BakedPlaceRegions[]; }` — Baked Regions File type.
+- `RegionIssue` type :119 `= { path: string; message: string }` — Region Issue type.
+- `RegionDoor` type :124 `= Pick<DoorRuntime, "id" | "position" | "yaw" | "hinge" | "size">` — Region Door type.
+- `RegionCache` type :129 `= { get(key: string): RegionGraph | undefined; set(key: string, graph: RegionGraph): void; misses: number; }` — Reused region graphs, keyed like the occupancy grids.
+- `Box` type (local) :138 `= { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }`
+- `createRegionCache` fn :143 `(): RegionCache` — Creates Region Cache.
+- `regionsOf` fn :161 `(file: BakedRegionsFile, placeId: string): RegionGraph | undefined` — regions Of.
+- `indexRegions` fn :170 `(file: BakedRegionsFile): Map<string, RegionGraph>` — index Regions.
+- `overlayShutDoors` fn :183 `(graph: RegionGraph, doors: readonly RegionDoor[], shut: ReadonlySet<string>): RegionGraph` — Drop portals a shut leaf covers.
   `@post` An open door leaves the bake unchanged; the returned graph shares `regions` with `graph`. Cab motion is not applied here.
   calls: `doorLeafBox`, `segmentHitsBox`
-- `parseBakedRegions` fn :184 `(value: unknown): { file?: BakedRegionsFile; issues: RegionIssue[] }` — `scene.regions` file.
+- `parseBakedRegions` fn :204 `(value: unknown): { file?: BakedRegionsFile; issues: RegionIssue[] }` — `scene.regions` file.
   `@post` Absent and invalid are the caller's problem; this only parses.
   calls: `parsePlace`
-- `parsePlace` fn (local) :226 `(value: unknown, index: number, issues: RegionIssue[]): BakedPlaceRegions | undefined`
+- `parsePlace` fn (local) :246 `(value: unknown, index: number, issues: RegionIssue[]): BakedPlaceRegions | undefined`
   calls: `parsePortal`, `parseRegion`, `parseStand`
-- `parseRegion` fn (local) :287 `(value: unknown, path: string, issues: RegionIssue[]): Region | undefined`
+- `parseRegion` fn (local) :307 `(value: unknown, path: string, issues: RegionIssue[]): Region | undefined`
   calls: `num`
-- `parsePortal` fn (local) :310 `(value: unknown, path: string, ids: ReadonlySet<string>, issues: RegionIssue[]): RegionPortal | undefined`
+- `parsePortal` fn (local) :330 `(value: unknown, path: string, ids: ReadonlySet<string>, issues: RegionIssue[]): RegionPortal | undefined`
   calls: `num`, `vec`
-- `parseStand` fn (local) :332 `(value: unknown, path: string, ids: ReadonlySet<string>, issues: RegionIssue[]): DoorStand | undefined`
+- `parseStand` fn (local) :352 `(value: unknown, path: string, ids: ReadonlySet<string>, issues: RegionIssue[]): DoorStand | undefined`
   calls: `vec`
-- `num` fn (local) :350 `(value: unknown): number | undefined`
-- `vec` fn (local) :355 `(value: unknown): Vec3 | undefined`
+- `num` fn (local) :370 `(value: unknown): number | undefined`
+- `vec` fn (local) :375 `(value: unknown): Vec3 | undefined`
   calls: `num`
-- `segmentHitsBox` fn (local) :364 `(a: Vec3, b: Vec3, box: Box): boolean`
-- `findRegionPath` fn :395 `(graph: RegionGraph, start: Vec3, goal: Vec3): RegionPath | undefined` — find Region Path.
+- `segmentHitsBox` fn (local) :384 `(a: Vec3, b: Vec3, box: Box): boolean`
+- `findRegionPath` fn :415 `(graph: RegionGraph, start: Vec3, goal: Vec3): RegionPath | undefined` — find Region Path.
   calls: `locate`, `orient`, `search`
-- `orient` fn (local) :413 `(portal: RegionPortal, from: string, to: string): RegionPortal`
-- `Hit` type (local) :420 `= { index: number; point: Vec3 }`
-- `locate` fn (local) :422 `(graph: RegionGraph, point: Vec3): Hit | undefined`
+- `orient` fn (local) :433 `(portal: RegionPortal, from: string, to: string): RegionPortal`
+- `Hit` type (local) :440 `= { index: number; point: Vec3 }`
+- `locate` fn (local) :442 `(graph: RegionGraph, point: Vec3): Hit | undefined`
   calls: `clamp`, `yNear`
-- `yNear` fn (local) :455 `(floorY: number, pointY: number): boolean`
-- `clamp` fn (local) :459 `(value: number, min: number, max: number): number`
-- `Chain` type (local) :465 `= { regions: number[]; portals: number[] }`
-- `search` fn (local) :467 `(graph: RegionGraph, start: number, goal: number): Chain | undefined`
+- `yNear` fn (local) :475 `(floorY: number, pointY: number): boolean`
+- `clamp` fn (local) :479 `(value: number, min: number, max: number): number`
+- `Chain` type (local) :485 `= { regions: number[]; portals: number[] }`
+- `search` fn (local) :487 `(graph: RegionGraph, start: number, goal: number): Chain | undefined`
   calls: `centre`, `pop`, `push`, `regionBefore`
-- `centre` fn (local) :530 `(region: Region): { x: number; z: number }`
-- `regionBefore` fn (local) :534 `(graph: RegionGraph, a: number, b: number): boolean`
-- `before` fn (local) :540 `(graph: RegionGraph, fA: number, iA: number, fB: number, iB: number): boolean`
+- `centre` fn (local) :550 `(region: Region): { x: number; z: number }`
+- `regionBefore` fn (local) :554 `(graph: RegionGraph, a: number, b: number): boolean`
+- `before` fn (local) :560 `(graph: RegionGraph, fA: number, iA: number, fB: number, iB: number): boolean`
   calls: `regionBefore`
-- `push` fn (local) :545 `(heapI: number[], heapF: number[], graph: RegionGraph, item: number, f: number): void`
+- `push` fn (local) :565 `(heapI: number[], heapF: number[], graph: RegionGraph, item: number, f: number): void`
   calls: `before`, `swapHeap`
-- `pop` fn (local) :557 `(heapI: number[], heapF: number[], graph: RegionGraph): number`
+- `pop` fn (local) :577 `(heapI: number[], heapF: number[], graph: RegionGraph): number`
   calls: `before`, `swapHeap`
-- `swapHeap` fn (local) :578 `(heapI: number[], heapF: number[], a: number, b: number): void`
+- `swapHeap` fn (local) :598 `(heapI: number[], heapF: number[], a: number, b: number): void`
 
 ### src/shared/nav/route.ts (754)
 Portal sequence over a scene graph.
@@ -4414,10 +4417,10 @@ used by: src/util/bake-map-page.ts
 `BakedBox` src/server/placements-file.ts:33 type
 `BakedBuilding` src/server/placements-file.ts:22 type
 `BakedDoor` src/server/placements-file.ts:48 type
-`BakedPlaceRegions` src/shared/nav/regions.ts:79 type
+`BakedPlaceRegions` src/shared/nav/regions.ts:98 type
 `bakedRegions` packages/bot-client/src/nav/move.ts:325 fn
 `bakedRegions` src/server/game-manifest.ts:1178 fn
-`BakedRegionsFile` src/shared/nav/regions.ts:89 type
+`BakedRegionsFile` src/shared/nav/regions.ts:108 type
 `baseEnv` packages/bot-client/src/brain-json.ts:1270 fn
 `BASIS_TRANSCODER` src/client/arena-scene.ts:63 const
 `basisFromMatrix` src/client/scene-map.ts:725 fn
@@ -4428,7 +4431,7 @@ used by: src/util/bake-map-page.ts
 `BEAM_SHEETS` src/server/game-manifest.ts:560 const
 `beamSheet` src/server/game-manifest.ts:569 fn
 `BearerAuth` src/server/auth/gate.ts:55 type
-`before` src/shared/nav/regions.ts:540 fn
+`before` src/shared/nav/regions.ts:560 fn
 `BenchReport` src/bench.ts:8 type
 `blankPawn` src/shared/bots/sense.ts:348 fn
 `blendingOf` src/client/explosion.ts:210 fn
@@ -4473,7 +4476,7 @@ used by: src/util/bake-map-page.ts
 `boundsObject` src/server/game-manifest.ts:952 fn
 `boundsOverlap` src/shared/nav/nav-boxes.ts:194 fn
 `Box` packages/bot-client/src/nav/dag-sensor.ts:156 type
-`Box` src/shared/nav/regions.ts:118 type
+`Box` src/shared/nav/regions.ts:138 type
 `box` src/shared/spatial-dag.ts:123 fn
 `boxDistance` packages/bot-client/src/nav/dag-sensor.ts:222 fn
 `boxFloorTop` src/shared/movements.ts:451 fn
@@ -4536,8 +4539,8 @@ used by: src/util/bake-map-page.ts
 `cdpClient` src/util/bake-map.ts:341 fn
 `ceBotPath` src/server/main.ts:333 fn
 `cellExit` src/shared/hitscan.ts:573 fn
-`centre` src/shared/nav/regions.ts:530 fn
-`Chain` src/shared/nav/regions.ts:465 type
+`centre` src/shared/nav/regions.ts:550 fn
+`Chain` src/shared/nav/regions.ts:485 type
 `CharacterAnimation` src/shared/arena-view.ts:32 type
 `CharacterFx` src/client/character-fx.ts:66 interface
 `CharacterFxConfig` src/client/character-fx.ts:26 type
@@ -4570,7 +4573,7 @@ used by: src/util/bake-map-page.ts
 `ClaimsFrame` src/shared/bot-protocol.ts:129 type
 `clamp` packages/bot-client/src/nav/dag-sensor.ts:169 fn
 `clamp` packages/bot-client/src/nav/gap.ts:276 fn
-`clamp` src/shared/nav/regions.ts:459 fn
+`clamp` src/shared/nav/regions.ts:479 fn
 `clampClearEnd` packages/bot-client/src/brain/steps.ts:213 fn
 `clampHealth` src/shared/health.ts:66 fn
 `clampPitch` src/shared/look.ts:56 fn
@@ -4616,7 +4619,7 @@ used by: src/util/bake-map-page.ts
 `compareNear` src/shared/bots/sense.ts:223 fn
 `compile` src/shared/nav/route.ts:242 fn
 `CompiledGame` src/server/game-manifest.ts:51 type
-`compileGame` src/server/game-manifest.ts:1510 fn
+`compileGame` src/server/game-manifest.ts:1516 fn
 `compileInstalled` src/server/load-game.ts:38 fn
 `CompileSources` src/server/game-manifest.ts:869 type
 `componentSpan` src/client/pawn-feet.ts:62 fn
@@ -4714,7 +4717,7 @@ used by: src/util/bake-map-page.ts
 `createRateLimitedLog` src/server/rate-limited-log.ts:24 fn
 `createRateWindow` src/client/rates.ts:38 fn
 `createRayBoxList` src/shared/hitscan.ts:408 fn
-`createRegionCache` src/shared/nav/regions.ts:123 fn
+`createRegionCache` src/shared/nav/regions.ts:143 fn
 `createRevocationList` src/server/auth/tokens.ts:183 fn
 `createRoadCache` src/shared/nav/route.ts:120 fn
 `createRoomRider` src/server/elevators.ts:229 fn
@@ -4842,7 +4845,7 @@ used by: src/util/bake-map-page.ts
 `doorSignature` packages/bot-client/src/brain-json.ts:957 fn
 `DoorSounds` src/client/door-sound.ts:35 interface
 `doorStand` src/shared/nav/follow.ts:110 fn
-`DoorStand` src/shared/nav/regions.ts:69 type
+`DoorStand` src/shared/nav/regions.ts:88 type
 `DoorState` packages/bot-client/src/world.ts:34 type
 `doorSwingRadians` src/client/arena-scene.ts:386 fn
 `doorThreadGeometry` packages/bot-client/src/nav/move.ts:983 fn
@@ -4872,7 +4875,7 @@ used by: src/util/bake-map-page.ts
 `elevatorDoorSide` src/shared/elevators.ts:138 fn
 `elevatorDynamicBoxes` src/shared/spatial-dag.ts:38 fn
 `elevatorFrame` src/shared/elevators.ts:242 fn
-`elevatorItems` src/server/game-manifest.ts:1246 fn
+`elevatorItems` src/server/game-manifest.ts:1252 fn
 `ElevatorLiftBounds` src/shared/spatial-dag.ts:19 type
 `ElevatorPhase` src/shared/elevators.ts:35 type
 `ElevatorPlace` src/shared/scene-graph.ts:55 type
@@ -4987,7 +4990,7 @@ used by: src/util/bake-map-page.ts
 `findClip` src/shared/movements.ts:40 fn
 `findCoverPoints` src/shared/bots/cover.ts:98 fn
 `findPawn` src/shared/bots/sense.ts:216 fn
-`findRegionPath` src/shared/nav/regions.ts:395 fn
+`findRegionPath` src/shared/nav/regions.ts:415 fn
 `finishShot` src/shared/hitscan.ts:454 fn
 `finite` src/client/aabb-debug.ts:227 fn
 `finite` src/shared/scene-graph.ts:729 fn
@@ -5181,7 +5184,7 @@ used by: src/util/bake-map-page.ts
 `HIT_DAMAGE` src/shared/health.ts:19 const
 `HIT_EPS` src/shared/hitscan.ts:43 const
 `HIT_MARKER_MS` src/client/hit-marker.ts:11 const
-`Hit` src/shared/nav/regions.ts:420 type
+`Hit` src/shared/nav/regions.ts:440 type
 `HitMarker` src/client/hit-marker.ts:23 type
 `HitMarkerNote` src/client/hit-marker.ts:16 type
 `hitSceneMap` src/client/scene-map.ts:347 fn
@@ -5209,7 +5212,7 @@ used by: src/util/bake-map-page.ts
 `inCab` src/shared/elevators.ts:173 fn
 `Incoming` packages/bot-client/src/world.ts:55 type
 `indexGraph` src/shared/scene-graph.ts:336 fn
-`indexRegions` src/shared/nav/regions.ts:150 fn
+`indexRegions` src/shared/nav/regions.ts:170 fn
 `inferDoorAxis` src/shared/nav/funnel.ts:170 fn
 `INFO_RANGE_M` src/shared/info-probe.ts:17 const
 `INFO_SHOW_MS` src/shared/info-probe.ts:21 const
@@ -5329,7 +5332,7 @@ used by: src/util/bake-map-page.ts
 `leafAabb` src/client/info-probe.ts:89 fn
 `less` src/shared/nav/route.ts:601 fn
 `LIGHT_COLOR` src/server/game-manifest.ts:1035 const
-`lightItems` src/server/game-manifest.ts:1381 fn
+`lightItems` src/server/game-manifest.ts:1387 fn
 `linearProgram1` packages/bot-client/src/nav/follow.ts:171 fn
 `linearProgram1` packages/bot-client/src/nav/gap.ts:107 fn
 `linearProgram2` packages/bot-client/src/nav/follow.ts:211 fn
@@ -5372,7 +5375,7 @@ used by: src/util/bake-map-page.ts
 `loadView` src/util/bake-map.ts:75 async fn
 `localHealthLabel` src/client/hud.ts:17 fn
 `localStore` src/client/auth-key.ts:143 fn
-`locate` src/shared/nav/regions.ts:422 fn
+`locate` src/shared/nav/regions.ts:442 fn
 `LOCKED_PASS` src/shared/nav/route.ts:76 const
 `LockedAlternative` src/shared/nav/route.ts:54 type
 `locksFromGraph` src/shared/bots/actions.ts:937 fn
@@ -5566,10 +5569,10 @@ used by: src/util/bake-map-page.ts
 `NpcTuning` packages/bot-client/src/nav/wander.ts:72 type
 `num` packages/bot-client/src/brain-json.ts:255 fn
 `num` src/server/game-manifest.ts:804 fn
-`num` src/shared/nav/regions.ts:350 fn
+`num` src/shared/nav/regions.ts:370 fn
 `num` src/shared/svg-bounds.ts:98 fn
 `NUMERIC_OPS` packages/bot-client/src/brain-json.ts:656 const
-`numList` src/server/game-manifest.ts:1332 fn
+`numList` src/server/game-manifest.ts:1338 fn
 `nums` packages/bot-client/src/brain-json.ts:264 fn
 `objectAabb` src/client/info-probe.ts:101 fn
 `OBJECTIVE_KEYS` packages/bot-client/src/team-json.ts:59 const
@@ -5591,8 +5594,8 @@ used by: src/util/bake-map-page.ts
 `OpenSocket` src/client/net.ts:63 type
 `optionalAnimation` src/server/game-manifest.ts:217 fn
 `optionalBool` src/shared/scene-graph.ts:720 fn
-`optionalFieldArray` src/server/game-manifest.ts:1457 fn
-`optionalName` src/server/game-manifest.ts:1323 fn
+`optionalFieldArray` src/server/game-manifest.ts:1463 fn
+`optionalName` src/server/game-manifest.ts:1329 fn
 `optionalName` src/shared/scene-graph.ts:704 fn
 `OptionsDialog` src/client/options.ts:107 type
 `OptionsModel` src/client/options.ts:71 type
@@ -5600,7 +5603,7 @@ used by: src/util/bake-map-page.ts
 `OrcaLine` packages/bot-client/src/nav/follow.ts:155 type
 `OrcaLine` packages/bot-client/src/nav/gap.ts:97 type
 `OrcaResult` packages/bot-client/src/nav/follow.ts:157 type
-`orient` src/shared/nav/regions.ts:413 fn
+`orient` src/shared/nav/regions.ts:433 fn
 `orientDoorFrame` src/client/arena-scene.ts:724 fn
 `oriented` src/shared/nav/funnel.ts:65 fn
 `originsFor` src/shared/bots/actions.ts:869 fn
@@ -5615,7 +5618,7 @@ used by: src/util/bake-map-page.ts
 `OutsidePlace` src/shared/scene-graph.ts:102 type
 `outsideRegionClear` packages/bot-client/src/nav/move.ts:456 fn
 `overlapVolume` src/shared/doors.ts:170 fn
-`overlayShutDoors` src/shared/nav/regions.ts:163 fn
+`overlayShutDoors` src/shared/nav/regions.ts:183 fn
 `OverlayStats` src/client/rates.ts:76 type
 `overwatchFor` packages/bot-client/src/tactics.ts:121 fn
 `OWN_GRENADE_RADIUS` src/client/boot.ts:62 const
@@ -5633,7 +5636,7 @@ used by: src/util/bake-map-page.ts
 `paint` src/client/bot-label.ts:69 fn
 `paintRings` src/client/scene-map.ts:819 fn
 `paintSceneMap` src/client/scene-map.ts:377 fn
-`pairList` src/server/game-manifest.ts:1346 fn
+`pairList` src/server/game-manifest.ts:1352 fn
 `PannerLike` src/client/audio.ts:43 type
 `PARAM_KEYS` packages/bot-client/src/nav/wander.ts:130 const
 `ParamLike` src/client/audio.ts:26 type
@@ -5642,7 +5645,7 @@ used by: src/util/bake-map-page.ts
 `parseArgs` packages/bot-client/src/cli.ts:96 fn
 `parseArgs` src/server/auth/token-cli.ts:115 fn
 `parseAudit` src/shared/audit.ts:70 fn
-`parseBakedRegions` src/shared/nav/regions.ts:184 fn
+`parseBakedRegions` src/shared/nav/regions.ts:204 fn
 `parseBotLabel` src/shared/bot-label.ts:40 fn
 `parseBuildingProfiles` src/shared/building-profile.ts:235 fn
 `parseCharacterAnimations` src/server/game-manifest.ts:131 fn
@@ -5651,7 +5654,7 @@ used by: src/util/bake-map-page.ts
 `parseCommand` packages/bot-client/src/commands.ts:177 fn
 `parseDoor` src/shared/doors.ts:251 fn
 `parseDoorSet` src/shared/doors.ts:263 fn
-`parseElevator` src/server/game-manifest.ts:1265 fn
+`parseElevator` src/server/game-manifest.ts:1271 fn
 `parseElevatorCall` src/shared/elevators.ts:230 fn
 `parseElevatorSet` src/shared/elevators.ts:263 fn
 `parseElevatorState` src/shared/elevators.ts:249 fn
@@ -5666,7 +5669,7 @@ used by: src/util/bake-map-page.ts
 `parseInventory` src/shared/bot-protocol.ts:391 fn
 `parseIssued` src/server/auth/token-cli.ts:252 fn
 `parseLaser` src/shared/hitscan.ts:127 fn
-`parseLight` src/server/game-manifest.ts:1400 fn
+`parseLight` src/server/game-manifest.ts:1406 fn
 `parseLoadout` src/shared/pickups.ts:153 fn
 `parseMission` packages/bot-client/src/missions.ts:30 fn
 `parseModelFrame` src/shared/model-choice.ts:26 fn
@@ -5675,12 +5678,12 @@ used by: src/util/bake-map-page.ts
 `parsePickup` src/shared/pickups.ts:142 fn
 `parsePickupKind` src/shared/pickups.ts:117 fn
 `parsePickupSet` src/shared/pickups.ts:166 fn
-`parsePlace` src/shared/nav/regions.ts:226 fn
+`parsePlace` src/shared/nav/regions.ts:246 fn
 `parsePlayers` src/shared/bot-protocol.ts:270 fn
-`parsePortal` src/shared/nav/regions.ts:310 fn
+`parsePortal` src/shared/nav/regions.ts:330 fn
 `parseQaCapture` src/shared/bot-protocol.ts:317 fn
 `parseQaSnapshotAsk` src/server/arena-host.ts:825 fn
-`parseRegion` src/shared/nav/regions.ts:287 fn
+`parseRegion` src/shared/nav/regions.ts:307 fn
 `parseRegionsFrame` src/shared/bot-protocol.ts:422 fn
 `parseSceneGraph` src/shared/scene-graph.ts:275 fn
 `parseSceneGraphFrame` src/shared/bot-protocol.ts:406 fn
@@ -5694,12 +5697,12 @@ used by: src/util/bake-map-page.ts
 `parseSnapshotVec` src/shared/bot-protocol.ts:368 fn
 `parseSnapVec` src/server/arena-host.ts:885 fn
 `parseSpawn` src/shared/spawn-frame.ts:22 fn
-`parseStand` src/shared/nav/regions.ts:332 fn
+`parseStand` src/shared/nav/regions.ts:352 fn
 `parseTeleportResult` src/shared/bot-protocol.ts:379 fn
 `parseTransform` src/shared/svg-bounds.ts:42 fn
 `parseUse` src/shared/doors.ts:240 fn
 `parseWelcomeExtras` src/shared/bot-protocol.ts:437 fn
-`partialScene` src/server/game-manifest.ts:1468 fn
+`partialScene` src/server/game-manifest.ts:1474 fn
 `Passage` src/shared/nav/follow.ts:64 type
 `passesNear` src/shared/bots/flee.ts:230 fn
 `PATH_TOKEN` src/shared/building-profile.ts:37 const
@@ -5798,6 +5801,7 @@ used by: src/util/bake-map-page.ts
 `planOutsideVisibility` packages/bot-client/src/nav/move.ts:560 fn
 `planPointDag` packages/bot-client/src/nav/move.ts:716 fn
 `planPursuit` packages/bot-client/src/brain/steps.ts:255 fn
+`planRadius` src/shared/nav/regions.ts:36 fn
 `PlanRequest` packages/bot-client/src/brain/planner.ts:74 type
 `planRoute` src/shared/nav/route.ts:175 fn
 `planToPoint` packages/bot-client/src/brain/steps.ts:284 fn
@@ -5841,7 +5845,7 @@ used by: src/util/bake-map-page.ts
 `policyOrder` packages/bot-client/src/brain-json.ts:1412 fn
 `PolicyOrder` packages/bot-client/src/brain-json.ts:626 type
 `polygonArea` src/shared/scene-graph.ts:737 fn
-`pop` src/shared/nav/regions.ts:557 fn
+`pop` src/shared/nav/regions.ts:577 fn
 `pop` src/shared/nav/route.ts:638 fn
 `PORTAL_KINDS` src/shared/scene-graph.ts:194 const
 `PORTAL_SPEED_SCALE` packages/bot-client/src/nav/follow.ts:143 const
@@ -5912,9 +5916,9 @@ used by: src/util/bake-map-page.ts
 `pullString` src/shared/nav/funnel.ts:265 fn
 `PURSUE_SPEED` packages/bot-client/src/brain/steps.ts:65 const
 `pursuitStalled` packages/bot-client/src/nav/move.ts:1162 fn
-`push` src/shared/nav/regions.ts:545 fn
+`push` src/shared/nav/regions.ts:565 fn
 `push` src/shared/nav/route.ts:618 fn
-`pushCollision` src/server/game-manifest.ts:1482 fn
+`pushCollision` src/server/game-manifest.ts:1488 fn
 `pushPoint` packages/bot-client/src/brain/steps.ts:1219 fn
 `pushPoint` src/shared/nav/funnel.ts:43 fn
 `pushPortal` src/shared/scene-graph.ts:352 fn
@@ -5984,17 +5988,17 @@ used by: src/util/bake-map-page.ts
 `receiveRoomLights` src/client/arena-scene.ts:125 fn
 `rectAreaLightsReady` src/client/arena-scene.ts:549 let
 `refusedWelcome` src/server/arena-host.ts:942 fn
-`Region` src/shared/nav/regions.ts:24 type
-`regionBefore` src/shared/nav/regions.ts:534 fn
-`RegionCache` src/shared/nav/regions.ts:109 type
-`RegionDoor` src/shared/nav/regions.ts:104 type
-`RegionGraph` src/shared/nav/regions.ts:48 type
-`RegionIssue` src/shared/nav/regions.ts:99 type
-`RegionPath` src/shared/nav/regions.ts:57 type
+`Region` src/shared/nav/regions.ts:43 type
+`regionBefore` src/shared/nav/regions.ts:554 fn
+`RegionCache` src/shared/nav/regions.ts:129 type
+`RegionDoor` src/shared/nav/regions.ts:124 type
+`RegionGraph` src/shared/nav/regions.ts:67 type
+`RegionIssue` src/shared/nav/regions.ts:119 type
+`RegionPath` src/shared/nav/regions.ts:76 type
 `regionPointPath` packages/bot-client/src/nav/move.ts:433 fn
-`RegionPortal` src/shared/nav/regions.ts:36 type
+`RegionPortal` src/shared/nav/regions.ts:55 type
 `RegionsFrame` src/shared/bot-protocol.ts:42 type
-`regionsOf` src/shared/nav/regions.ts:141 fn
+`regionsOf` src/shared/nav/regions.ts:161 fn
 `rejectCode` packages/bot-client/src/cli.ts:160 fn
 `rejectLine` packages/bot-client/src/cli.ts:166 fn
 `relative` src/client/node-stub.ts:37 const
@@ -6101,8 +6105,8 @@ used by: src/util/bake-map-page.ts
 `SAFE_QUIET_MS` src/shared/bots/arbiter.ts:75 const
 `sameAudit` src/client/options.ts:751 fn
 `sameFree` src/shared/nav/funnel.ts:192 fn
-`sameLandings` src/server/game-manifest.ts:1239 fn
-`sameNumbers` src/server/game-manifest.ts:1235 fn
+`sameLandings` src/server/game-manifest.ts:1245 fn
+`sameNumbers` src/server/game-manifest.ts:1241 fn
 `sameXZ` src/shared/nav/funnel.ts:35 fn
 `SAMPLE_LAG_MS` src/client/elevator-room.ts:18 const
 `sampleAim` src/shared/bots/aim.ts:34 fn
@@ -6125,7 +6129,7 @@ used by: src/util/bake-map-page.ts
 `saveShowSceneMap` src/client/options.ts:177 fn
 `SCENE_MAP_SIZE` src/client/scene-map.ts:23 export
 `SCENE_MAP_SIZE` src/shared/map-frame.ts:21 const
-`sceneArray` src/server/game-manifest.ts:1447 fn
+`sceneArray` src/server/game-manifest.ts:1453 fn
 `sceneElevators` src/server/game-manifest.ts:1092 fn
 `sceneGraph` src/server/game-manifest.ts:1137 fn
 `SceneGraph` src/shared/scene-graph.ts:136 type
@@ -6141,7 +6145,7 @@ used by: src/util/bake-map-page.ts
 `Scope` src/server/auth/tokens.ts:26 type
 `scopeOf` src/client/auth-key.ts:85 fn
 `SCOPES` src/server/auth/tokens.ts:22 const
-`search` src/shared/nav/regions.ts:467 fn
+`search` src/shared/nav/regions.ts:487 fn
 `search` src/shared/nav/route.ts:409 fn
 `SeatRequest` src/server/arena-host.ts:782 type
 `SeatRequestRole` src/server/arena-host.ts:779 type
@@ -6154,7 +6158,7 @@ used by: src/util/bake-map-page.ts
 `segmentAabb` src/shared/hitscan.ts:800 fn
 `segmentCapsule` src/shared/hitscan.ts:840 fn
 `segmentDistance` packages/bot-client/src/nav/follow.ts:364 fn
-`segmentHitsBox` src/shared/nav/regions.ts:364 fn
+`segmentHitsBox` src/shared/nav/regions.ts:384 fn
 `segmentHitsRect` packages/bot-client/src/nav/move.ts:479 fn
 `segmentNear` packages/bot-client/src/world.ts:238 fn
 `segmentRectDistance` packages/bot-client/src/nav/move.ts:532 fn
@@ -6234,7 +6238,7 @@ used by: src/util/bake-map-page.ts
 `Slot` src/client/placements.ts:8 type
 `SNAP_ID_MAX` src/server/arena-host.ts:802 const
 `SNAP_TIMEOUT_MS` src/server/arena-host.ts:799 const
-`SNAP` src/shared/nav/regions.ts:17 const
+`SNAP` src/shared/nav/regions.ts:19 const
 `SnapAsk` src/server/arena-host.ts:810 type
 `SnapFollow` src/server/arena-host.ts:808 type
 `SnapJob` src/server/snapshot-store.ts:10 type
@@ -6357,7 +6361,7 @@ used by: src/util/bake-map-page.ts
 `svgPath` src/util/bake-map.ts:43 const
 `svgPathRings` src/shared/building-profile.ts:44 fn
 `svgRingsToModel` src/shared/building-profile.ts:153 fn
-`swapHeap` src/shared/nav/regions.ts:578 fn
+`swapHeap` src/shared/nav/regions.ts:598 fn
 `sweepDag` src/shared/hitscan.ts:338 fn
 `SweepHit` src/shared/hitscan.ts:689 type
 `sweepIndexed` src/shared/hitscan.ts:750 fn
@@ -6438,7 +6442,7 @@ used by: src/util/bake-map-page.ts
 `triggerValue` src/shared/gamepad-map.ts:212 fn
 `triple` packages/bot-client/src/nav/move.ts:967 fn
 `Triple` packages/bot-client/src/nav/types.ts:10 type
-`tripleList` src/server/game-manifest.ts:1367 fn
+`tripleList` src/server/game-manifest.ts:1373 fn
 `tryUseDoor` src/shared/doors.ts:226 fn
 `TTL_DEFAULT` src/server/claims.ts:14 const
 `TTL_MAX` src/server/claims.ts:13 const
@@ -6485,7 +6489,7 @@ used by: src/util/bake-map-page.ts
 `Vec` packages/bot-client/src/nav/gap.ts:96 type
 `vec` packages/bot-client/src/nav/gap.ts:99 fn
 `vec` src/shared/bots/actions.ts:430 fn
-`vec` src/shared/nav/regions.ts:355 fn
+`vec` src/shared/nav/regions.ts:375 fn
 `VelocityBook` packages/bot-client/src/nav/velocity.ts:26 type
 `VelocityPose` packages/bot-client/src/nav/velocity.ts:18 type
 `Verdict` src/shared/bots/arbiter.ts:189 type
@@ -6504,6 +6508,7 @@ used by: src/util/bake-map-page.ts
 `wait` packages/bot-client/src/brain/sense.ts:174 fn
 `waitForGraph` packages/bot-client/src/brain/sense.ts:178 async fn
 `waitForPage` src/util/bake-map.ts:318 async fn
+`WALK_CLEARANCE_M` src/shared/nav/regions.ts:30 const
 `WALK_CLEARANCE` packages/bot-client/src/brain.ts:106 const
 `WALK_MAX_TIME_SCALE` src/shared/anim-speed.ts:101 const
 `WALK_MPS` src/shared/bots/actions.ts:36 const
@@ -6523,7 +6528,7 @@ used by: src/util/bake-map-page.ts
 `WanderAgent` src/server/world-loader.ts:22 type
 `WanderSample` packages/bot-client/src/nav/wander.ts:343 type
 `warnMissingFloors` src/server/elevators.ts:262 fn
-`warnShaftDrift` src/server/game-manifest.ts:1215 fn
+`warnShaftDrift` src/server/game-manifest.ts:1221 fn
 `WATCH` src/server/fire.ts:187 const
 `watchParts` packages/bot-client/src/brain/sense.ts:70 fn
 `watchPawnWrites` src/server/fire.ts:209 fn
@@ -6566,7 +6571,7 @@ used by: src/util/bake-map-page.ts
 `XZ_EPS` src/shared/hitscan.ts:500 const
 `xz` packages/bot-client/src/nav/follow.ts:166 fn
 `xzArea` src/client/scene-map.ts:664 fn
-`Y_BAND` src/shared/nav/regions.ts:19 const
+`Y_BAND` src/shared/nav/regions.ts:21 const
 `YAW_COLOR` src/client/scene-map.ts:58 const
 `YAW_LARGE_DEGREES` src/client/scene-map.ts:53 const
 `YAW_MATCH_DEGREES` src/client/scene-map.ts:49 const
@@ -6577,5 +6582,5 @@ used by: src/util/bake-map-page.ts
 `yawOfSvgMatrix` src/shared/building-profile.ts:163 fn
 `yawQuaternion` src/shared/movements.ts:104 fn
 `yawToRadians` src/client/arena-scene.ts:590 fn
-`yNear` src/shared/nav/regions.ts:455 fn
+`yNear` src/shared/nav/regions.ts:475 fn
 ```

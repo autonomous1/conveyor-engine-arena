@@ -8,6 +8,9 @@ fi
 # not the arena's, and game-manifest.ts warns when the baked regions disagree.
 RADIUS=$(node -e 'process.stdout.write(String(require("./web/game/arena.game.json").player.radius))')
 HEIGHT=$(node -e 'process.stdout.write(String(require("./web/game/arena.game.json").player.height))')
+# 519: the regions carry the plan clearance (player radius + the planner's
+# walkClearanceM); the scene-graph geometry itself does not use the capsule radius.
+CLEARANCE=$(NODE_NO_WARNINGS=1 node --import ./scripts/ts-ext-register.mjs --input-type=module -e 'import { DEFAULT_DOCTRINE } from "./packages/bot-client/src/brain-json.ts"; process.stdout.write(String(DEFAULT_DOCTRINE.movement.walkClearanceM))')
 "$BIN" scene-graph \
 --buildings ./web/game/buildings.placements.json \
 --floors ./dev/scenes/arena-1/designs/floorplans \
@@ -17,5 +20,6 @@ HEIGHT=$(node -e 'process.stdout.write(String(require("./web/game/arena.game.jso
 --props ./web/game/props.placements.json \
 --bounds ./web/game/bounds.json \
 --radius "$RADIUS" \
+--clearance "$CLEARANCE" \
 --height "$HEIGHT" \
 --out ./web/game/scene-graph.json

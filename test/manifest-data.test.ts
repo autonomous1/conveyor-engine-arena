@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { nodeGameFiles } from "../src/server/game-files-node.ts";
 import { loadInstalledGame } from "../src/server/load-game.ts";
 import { loadArena } from "../src/server/world-loader.ts";
+import { planRadius } from "../src/shared/nav/regions.ts";
 
 let game: ReturnType<typeof loadInstalledGame> | undefined;
 const gameOnce = (): ReturnType<typeof loadInstalledGame> => (game ??= loadInstalledGame());
@@ -42,7 +43,8 @@ test("baked_regions_match_the_manifest_player_capsule", () => {
     height?: number;
     places?: unknown[];
   };
-  assert.equal(regions.radius, game.view.pawnRadius);
+  // 519: the regions carry the plan clearance (player radius + walk clearance).
+  assert.equal(regions.radius, planRadius(game.view.pawnRadius));
   assert.equal(regions.height, game.view.pawnHeight);
 });
 
