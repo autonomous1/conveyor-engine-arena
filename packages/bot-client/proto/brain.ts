@@ -528,7 +528,7 @@ async function runWanderMission(session: BotSession, opts: BrainOptions = {}): P
         // outside-only DAG path. The 511 current-pose `standAt` fallback was an
         // immediate arrival (the freeze) and is removed; `chooseWanderTarget`
         // now falls back to a validated nearby outside point, never the pose.
-        target = chooseWanderTarget(session, s.self, rng, tuning, { outsideOnly: true });
+        target = chooseWanderTarget(session, s.self, rng, tuning, { outsideOnly: true, clearance: D.movement.walkClearanceM });
         if (!target) {
           log(`wander: no target seat=${seat} at=${s.self.x.toFixed(2)},${s.self.z.toFixed(2)} try=${tuning.wanderSampleTries}`);
           nextRetryAt = clock() + tuning.wanderRetryMs;

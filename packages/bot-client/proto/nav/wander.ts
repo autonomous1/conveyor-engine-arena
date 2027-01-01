@@ -437,6 +437,8 @@ export type WanderTargetOptions = {
    * Evade/flee keeps the default (all places).
    */
   outsideOnly?: boolean;
+  /** 517: validate the target at the caller's movement clearance, not 0. */
+  clearance?: number;
 };
 
 /**
@@ -461,10 +463,14 @@ export function chooseWanderTarget(
   const gate = openOnlyGate(session);
   const outsideOnly = options.outsideOnly === true;
   const posePlace = placeAt(graph, pose.x, pose.y, pose.z).id;
+  // 517: an outside-only team-npc inside a building must use the 505 escape
+  // route, not sample an outside target it cannot reach through a locked door
+  // (the 516 seat-5 no-plan/door-locked loop). Evade/flee is unaffected.
+  if (outsideOnly && posePlace !== "outside") return undefined;
   const acceptSample = (sample: WanderSample): boolean => {
     if (outsideOnly && sample.placeId !== "outside") return false;
     if (!canStand(regions, sample.placeId, sample.x, sample.y, sample.z)) return false;
-    if (!standFree(session, sample.x, sample.z, sample.y, 0)) return false;
+    if (!standFree(session, sample.x, sample.z, sample.y, options.clearance ?? 0)) return false;
     if (placeAt(graph, sample.x, sample.y, sample.z).id !== sample.placeId) return false;
     const route = planRoute(graph, pose, { x: sample.x, y: sample.y, z: sample.z }, gate);
     if (!route.ok) return false;
