@@ -8,9 +8,14 @@
 --collision-dir ./dev/scenes/arena-1/generated \
 --out ./web/game/buildings.placements.json
 
-# Static spatial DAG foundation (task 59). The flat boxes stay for now.
+# 521: the exact static DAG from the placed static models (the cut buildings,
+# rooms, floors/landings/stairs; the door/prop leaves are excluded). The 519
+# regions and the 1,654 AABBs stay unchanged.
 node ../blueprint-scene/src/cli.ts spatial-dag \
-  --placements ./web/game/buildings.placements.json \
+  --buildings ./web/game/buildings.placements.json \
+  --rooms ./web/game/rooms.placements.json \
+  --game ./web/game/arena.game.json \
+  --asset-root ./web \
   --scene-graph ./web/game/scene-graph.json \
   --bounds ./web/game/bounds.json \
   --out ./web/game/spatial-dag.json

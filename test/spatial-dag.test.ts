@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { Vector3 } from "three";
 import { loadArena } from "../src/server/world-loader.ts";
@@ -73,15 +73,16 @@ test("dag_los_agrees_with_the_flat_boxes_and_keeps_dynamic", () => {
   const loaded = loadArena();
   const dag = loaded.spatialDag;
   assert.ok(dag);
-  const boxes = loaded.view.aabbs.filter((item) => item.maxX - item.minX > 1).slice(0, 5);
-  assert.ok(boxes.length > 0);
-  for (const box of boxes) {
-    const from = { x: box.minX - 1, y: 1, z: (box.minZ + box.maxZ) / 2 };
-    const to = { x: box.maxX + 1, y: 1, z: from.z };
-    assert.equal(hasLineOfSight(from, to, loaded.view.aabbs), false);
-    assert.equal(hasLineOfSightDag(dag, from, to), false);
-  }
-  const box = boxes[0]!;
+  // The 521 exact DAG is the placed static models; the 1,654 flat boxes remain
+  // the legacy host collision, so a hollow room box and a cut wall do not agree
+  // in general. A solid building wall still blocks in both.
+  const boxes = loaded.view.aabbs.filter((item) => item.maxX - item.minX > 1);
+  const box = boxes.find((item) => (item as { source?: string }).source === "brutalist-building-2-cbake-wall-0") ?? boxes[0];
+  assert.ok(box);
+  const from = { x: box.minX - 1, y: 1, z: (box.minZ + box.maxZ) / 2 };
+  const to = { x: box.maxX + 1, y: 1, z: from.z };
+  assert.equal(hasLineOfSight(from, to, loaded.view.aabbs), false);
+  assert.equal(hasLineOfSightDag(dag, from, to), false);
   const openFrom = { x: box.maxX + 2, y: 5, z: box.maxZ + 2 };
   const openTo = { x: openFrom.x + 1, y: 5, z: openFrom.z };
   assert.equal(hasLineOfSightDag(dag, openFrom, openTo), true);
@@ -97,7 +98,13 @@ test("exact_dag_is_the_raw_bake", () => {
   assert.equal(loaded.view.spatialDagHash, raw.hash);
   assert.equal((loaded.view.spatialDag as { hash?: string } | undefined)?.hash, raw.hash);
   const triangles = loaded.spatialDag.chunks.reduce((sum, chunk) => sum + chunk.geometry.index.count / 3, 0);
-  assert.equal(triangles, 7080);
+  assert.equal(triangles, 4552);
+  assert.equal(loaded.spatialDag.chunks.length, 1);
+  assert.equal(loaded.spatialDag.nodes.length, 182);
+  assert.equal(loaded.spatialDag.chunks[0]!.geometry.getAttribute("position").count, 3591);
+  assert.equal(loaded.spatialDag.chunks[0]!.geometry.getIndex()!.count, 4552 * 3);
+  assert.equal(raw.hash, "0a812699");
+  assert.equal(statSync("web/game/spatial-dag.json").size, 391860);
   assert.equal(loaded.view.aabbs.length, 1654);
   const bot = createBotWorld({ aabbs: [], spatialDag: loaded.view.spatialDag, spatialDagHash: loaded.view.spatialDagHash });
   assert.equal(bot.spatialDagHash(), raw.hash);
@@ -161,7 +168,7 @@ test("elevator_dynamic_overlay_composes_the_a_hall_elevator", () => {
   const elevator = loaded.view.elevators?.find((item) => item.id === "brutalist-building-1-cbake.e1");
   assert.ok(elevator, "the A-hall elevator is missing");
   assert.equal(loaded.view.aabbs.length, 1654);
-  assert.equal(dag.hash, "5bd3942c");
+  assert.equal(dag.hash, "0a812699");
   const lift = elevatorDynamicBoxes([elevator], loaded.view.aabbs);
   const boxes = lift.map((row) => row.box);
   const west = boxes.find((box) => box.minX === -34.514772 && box.maxX === -34.314772 && box.minZ === 27.40061 && box.maxZ === 27.61411);
