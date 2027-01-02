@@ -16,4 +16,7 @@ CLEARANCE=$(NODE_NO_WARNINGS=1 node --import ./scripts/ts-ext-register.mjs --inp
 --radius "$RADIUS" \
 --clearance "$CLEARANCE" \
 --height "$HEIGHT" \
+--exact 1 \
+--dag ./web/game/spatial-dag.json \
+--exact-out ./web/game/regions.v2.json \
 --out ./web/game/scene-graph.json

@@ -8,7 +8,7 @@
  */
 // ARCHITECTURE: String-pulls a region path into movement waypoints.
 // Wiring: server/game.ts and shared/nav/legs.ts consume it.
-import type { RegionPath, RegionPortal } from "./regions.js";
+import type { RegionPath, RegionPathV2, RegionPortal } from "./regions.js";
 import type { Vec3 } from "../scene-graph.js";
 
 /**
@@ -265,6 +265,25 @@ function alignDoor(path: RegionPath, points: Vec3[], axis: DoorAxis): Vec3[] {
 export function pullString(path: RegionPath, doorAxis?: DoorAxis): Vec3[] {
   const points = funnel(path);
   const axis = doorAxis ?? inferDoorAxis(path);
+  if (!axis) return points;
+  return alignDoor(path, points, axis);
+}
+
+
+/**
+ * 526 — the v2 string-pull: the same funnel over the vertical portals, with the
+ * 523 door-portal restriction. The axis inference (`inferDoorAxis`) and the
+ * axis-aligned last step (`alignDoor`) run only when the caller says the last
+ * portal is a door (or passes an explicit `doorAxis`); a non-door vertical
+ * portal near the goal is a normal funnel aperture. The v1 `pullString` above
+ * stays intact (the bot v1 compiles).
+ */
+export function pullStringV2(
+  path: RegionPathV2,
+  options: { doorAxis?: DoorAxis; lastPortalIsDoor?: boolean } = {},
+): Vec3[] {
+  const points = funnel(path);
+  const axis = options.doorAxis ?? (options.lastPortalIsDoor ? inferDoorAxis(path) : undefined);
   if (!axis) return points;
   return alignDoor(path, points, axis);
 }

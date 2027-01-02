@@ -10,7 +10,9 @@
 //   validates its plan radius; server/game.ts and the bot-client nav query it;
 //   shared/nav/funnel.ts and shared/nav/legs.ts consume overlays.
 // Invariants: the baked radius is the plan clearance (pawn radius + walk
-//   clearance) and the outside place's graph is the outside-only subgraph.
+//   clearance) and the outside place's graph is the outside-only subgraph. The
+//   526 v2 (polygon/trapezoid regions + vertical portals) is additive; the 519
+//   v1 types/parser/search stay intact (the bot v1 compiles).
 import { doorLeafBox, type DoorRuntime } from "../doors.js";
 import { STEP_HEIGHT } from "../movements.js";
 import type { Vec3 } from "../scene-graph.js";
@@ -602,4 +604,371 @@ function swapHeap(heapI: number[], heapF: number[], a: number, b: number): void 
   const score = heapF[a]!;
   heapF[a] = heapF[b]!;
   heapF[b] = score;
+}
+
+
+/**
+ * 526 — the additive exact-region (v2) types: a polygon/trapezoid `Region` with
+ * the vertical portals, the v2 file/parser, the locate/A* path and the
+ * shut-door overlay. The 519 v1 rect `Region`/`BakedRegionsFile`/
+ * `findRegionPath`/`parseBakedRegions` above stay intact (the bot v1 compiles;
+ * the bot v2 is 527/528).
+ */
+export type RegionV2 = {
+  id: string;
+  y: number;
+  /** The trapezoid polygon in XZ ([x, z]); the free space's exact boundary. */
+  polygon: Array<[number, number]>;
+};
+
+/** The vertical portal's shape is the 519 `RegionPortal`. */
+export type RegionPortalV2 = RegionPortal;
+
+/** One place's exact-region graph (the v2). */
+export type RegionGraphV2 = {
+  placeId: string;
+  regions: RegionV2[];
+  portals: RegionPortalV2[];
+};
+
+/** The v2 path: the region ids and the oriented vertical portals. */
+export type RegionPathV2 = {
+  start: Vec3;
+  goal: Vec3;
+  regions: string[];
+  portals: RegionPortalV2[];
+};
+
+/** One place in the v2 file. */
+export type BakedPlaceRegionsV2 = {
+  placeId: string;
+  regions: RegionV2[];
+  portals: RegionPortalV2[];
+  doorStands?: DoorStand[];
+};
+
+/** The whole-arena exact-region file (version 2). */
+export type BakedRegionsFileV2 = {
+  version: 2;
+  radius: number;
+  height: number;
+  places: BakedPlaceRegionsV2[];
+};
+
+/** A 2D point-in-polygon (the even-odd rule) for the v2 regions. */
+function polygonContainsV2(polygon: readonly [number, number][], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const xi = polygon[i]![0];
+    const zi = polygon[i]![1];
+    const xj = polygon[j]![0];
+    const zj = polygon[j]![1];
+    const cross = zi > z !== zj > z;
+    if (!cross) continue;
+    const at = ((xj - xi) * (z - zi)) / (zj - zi) + xi;
+    if (x < at) inside = !inside;
+  }
+  return inside;
+}
+
+function polygonDistanceV2(polygon: readonly [number, number][], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0; i < polygon.length; i += 1) {
+    const a = polygon[i]!;
+    const b = polygon[(i + 1) % polygon.length]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len2 = dx * dx + dz * dz;
+    const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / len2)) : 0;
+    const qx = a[0] + dx * t;
+    const qz = a[1] + dz * t;
+    const d = Math.hypot(x - qx, z - qz);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+function polygonCentreV2(region: RegionV2): { x: number; z: number } {
+  let x = 0;
+  let z = 0;
+  for (const point of region.polygon) {
+    x += point[0];
+    z += point[1];
+  }
+  const n = Math.max(1, region.polygon.length);
+  return { x: x / n, z: z / n };
+}
+
+type HitV2 = { index: number; point: Vec3 };
+
+function locateV2(graph: RegionGraphV2, point: Vec3): HitV2 | undefined {
+  let inside: number | undefined;
+  for (let i = 0; i < graph.regions.length; i += 1) {
+    const region = graph.regions[i]!;
+    if (!yNear(region.y, point[1])) continue;
+    if (!polygonContainsV2(region.polygon, point[0], point[2])) continue;
+    if (inside === undefined || region.id < graph.regions[inside]!.id) inside = i;
+  }
+  if (inside !== undefined) return { index: inside, point: [point[0], point[1], point[2]] };
+  let best = -1;
+  let bestDist = SNAP;
+  let bestId = "";
+  let snapX = 0;
+  let snapZ = 0;
+  for (let i = 0; i < graph.regions.length; i += 1) {
+    const region = graph.regions[i]!;
+    if (!yNear(region.y, point[1])) continue;
+    const dist = polygonDistanceV2(region.polygon, point[0], point[2]);
+    if (dist > SNAP) continue;
+    if (best >= 0 && (dist > bestDist || (dist === bestDist && region.id >= bestId))) continue;
+    best = i;
+    bestDist = dist;
+    bestId = region.id;
+    snapX = point[0];
+    snapZ = point[2];
+    // Snap to the polygon's nearest point (the v2 path start/goal).
+    let nearest = { x: point[0], z: point[2] };
+    let nearestDist = Infinity;
+    for (let e = 0; e < region.polygon.length; e += 1) {
+      const a = region.polygon[e]!;
+      const b = region.polygon[(e + 1) % region.polygon.length]!;
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const len2 = dx * dx + dz * dz;
+      const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[2] - a[1]) * dz) / len2)) : 0;
+      const qx = a[0] + dx * t;
+      const qz = a[1] + dz * t;
+      const d = Math.hypot(point[0] - qx, point[2] - qz);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearest = { x: qx, z: qz };
+      }
+    }
+    snapX = nearest.x;
+    snapZ = nearest.z;
+  }
+  if (best < 0) return undefined;
+  return { index: best, point: [snapX, graph.regions[best]!.y, snapZ] };
+}
+
+/**
+ * The v2 region path: the polygon locate + the A* over the vertical-portal
+ * adjacency, the region polygon centroids as the edge weights.
+ * @invariant The v2 path uses the trapezoid regions and the vertical portals
+ *            (test: nav_exact_regions_parse_and_path).
+ */
+export function findRegionPathV2(graph: RegionGraphV2, start: Vec3, goal: Vec3): RegionPathV2 | undefined {
+  const from = locateV2(graph, start);
+  const to = locateV2(graph, goal);
+  if (!from || !to) return undefined;
+  if (from.index === to.index) {
+    return { start: from.point, goal: to.point, regions: [graph.regions[from.index]!.id], portals: [] };
+  }
+  const centres = new Map<string, { x: number; z: number }>();
+  for (const region of graph.regions) centres.set(region.id, polygonCentreV2(region));
+  const adjacency = new Map<string, Array<{ to: string; portal: RegionPortalV2 }>>();
+  for (const region of graph.regions) adjacency.set(region.id, []);
+  for (const portal of graph.portals) {
+    adjacency.get(portal.from)?.push({ to: portal.to, portal });
+    adjacency.get(portal.to)?.push({ to: portal.from, portal });
+  }
+  const startId = graph.regions[from.index]!.id;
+  const goalId = graph.regions[to.index]!.id;
+  const goalCentre = centres.get(goalId)!;
+  const open: Array<{ id: string; g: number; f: number }> = [{
+    id: startId,
+    g: 0,
+    f: Math.hypot(from.point[0] - goalCentre.x, from.point[2] - goalCentre.z),
+  }];
+  const gScore = new Map<string, number>([[startId, 0]]);
+  const cameFrom = new Map<string, { from: string; portal: RegionPortalV2 }>();
+  while (open.length > 0) {
+    open.sort((a, b) => a.f - b.f);
+    const current = open.shift()!;
+    if (current.id === goalId) break;
+    if (current.g > (gScore.get(current.id) ?? Infinity) + 1e-7) continue;
+    for (const edge of adjacency.get(current.id) ?? []) {
+      const next = centres.get(edge.to)!;
+      const here = centres.get(current.id)!;
+      const tentative = current.g + Math.hypot(next.x - here.x, next.z - here.z);
+      if (tentative >= (gScore.get(edge.to) ?? Infinity) - 1e-7) continue;
+      gScore.set(edge.to, tentative);
+      cameFrom.set(edge.to, { from: current.id, portal: edge.portal });
+      open.push({
+        id: edge.to,
+        g: tentative,
+        f: tentative + Math.hypot(goalCentre.x - next.x, goalCentre.z - next.z),
+      });
+    }
+  }
+  if (!cameFrom.has(goalId)) return undefined;
+  const regions: string[] = [goalId];
+  const portals: RegionPortalV2[] = [];
+  let cursor = goalId;
+  while (cursor !== startId) {
+    const step = cameFrom.get(cursor);
+    if (!step) return undefined;
+    portals.push(orient(step.portal, step.from, cursor));
+    regions.push(step.from);
+    cursor = step.from;
+  }
+  regions.reverse();
+  portals.reverse();
+  return { start: from.point, goal: to.point, regions, portals };
+}
+
+/** The v2 shut-door overlay: drop the vertical portals whose segment meets a shut leaf. */
+export function overlayShutDoorsV2(
+  graph: RegionGraphV2,
+  doors: readonly RegionDoor[],
+  shut: ReadonlySet<string>,
+): RegionGraphV2 {
+  if (shut.size === 0 || graph.portals.length === 0) return graph;
+  const leaves: Box[] = [];
+  for (const door of doors) {
+    if (!shut.has(door.id)) continue;
+    leaves.push(doorLeafBox(door));
+  }
+  if (leaves.length === 0) return graph;
+  const portals = graph.portals.filter((portal) => !leaves.some((leaf) => segmentHitsBox(portal.left, portal.right, leaf)));
+  if (portals.length === graph.portals.length) return graph;
+  return { placeId: graph.placeId, regions: graph.regions, portals };
+}
+
+/** The v2 place regions by id. */
+export function regionsOfV2(file: BakedRegionsFileV2, placeId: string): RegionGraphV2 | undefined {
+  const place = file.places.find((item) => item.placeId === placeId);
+  if (!place) return undefined;
+  return { placeId: place.placeId, regions: place.regions, portals: place.portals };
+}
+
+/** Index the v2 places. */
+export function indexRegionsV2(file: BakedRegionsFileV2): Map<string, RegionGraphV2> {
+  return new Map(file.places.map((place) => [place.placeId, { placeId: place.placeId, regions: place.regions, portals: place.portals }]));
+}
+
+function parseRegionV2(value: unknown, path: string, issues: RegionIssue[]): RegionV2 | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    issues.push({ path, message: "must be an object" });
+    return undefined;
+  }
+  const rec = value as Record<string, unknown>;
+  const id = rec.id;
+  const y = num(rec.y);
+  const polygonRaw = rec.polygon;
+  if (typeof id !== "string" || id.length === 0 || y === undefined || !Array.isArray(polygonRaw) || polygonRaw.length < 3) {
+    issues.push({ path, message: "id, y, and a polygon of at least 3 points are required" });
+    return undefined;
+  }
+  const polygon: Array<[number, number]> = [];
+  for (let i = 0; i < polygonRaw.length; i += 1) {
+    const point = polygonRaw[i];
+    if (!Array.isArray(point) || point.length !== 2 || typeof point[0] !== "number" || typeof point[1] !== "number" || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
+      issues.push({ path: `${path}.polygon.${i}`, message: "must be an [x, z] pair" });
+      return undefined;
+    }
+    polygon.push([point[0], point[1]]);
+  }
+  return { id, y, polygon };
+}
+
+function parsePlaceV2(value: unknown, index: number, issues: RegionIssue[]): BakedPlaceRegionsV2 | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    issues.push({ path: `scene.regions.places.${index}`, message: "must be an object" });
+    return undefined;
+  }
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.placeId !== "string" || rec.placeId.length === 0) {
+    issues.push({ path: `scene.regions.places.${index}.placeId`, message: "must be a non-empty string" });
+    return undefined;
+  }
+  if (!Array.isArray(rec.regions)) {
+    issues.push({ path: `scene.regions.places.${rec.placeId}.regions`, message: "required array" });
+    return undefined;
+  }
+  const regions: RegionV2[] = [];
+  const ids = new Set<string>();
+  rec.regions.forEach((item, regionIndex) => {
+    const region = parseRegionV2(item, `scene.regions.places.${rec.placeId}.regions.${regionIndex}`, issues);
+    if (!region) return;
+    if (ids.has(region.id)) {
+      issues.push({ path: `scene.regions.places.${rec.placeId}.regions.${region.id}`, message: "duplicate id" });
+      return;
+    }
+    ids.add(region.id);
+    regions.push(region);
+  });
+  if (!Array.isArray(rec.portals)) {
+    issues.push({ path: `scene.regions.places.${rec.placeId}.portals`, message: "required array" });
+    return undefined;
+  }
+  const portals: RegionPortalV2[] = [];
+  rec.portals.forEach((item, portalIndex) => {
+    const portal = parsePortal(item, `scene.regions.places.${rec.placeId}.portals.${portalIndex}`, ids, issues);
+    if (portal) portals.push(portal);
+  });
+  let doorStands: DoorStand[] | undefined;
+  if (rec.doorStands !== undefined) {
+    if (!Array.isArray(rec.doorStands)) {
+      issues.push({ path: `scene.regions.places.${rec.placeId}.doorStands`, message: "must be an array" });
+    } else {
+      doorStands = [];
+      rec.doorStands.forEach((item, standIndex) => {
+        const stand = parseStand(item, `scene.regions.places.${rec.placeId}.doorStands.${standIndex}`, ids, issues);
+        if (stand) doorStands!.push(stand);
+      });
+    }
+  }
+  return { placeId: rec.placeId, regions, portals, ...(doorStands && doorStands.length > 0 ? { doorStands } : {}) };
+}
+
+/**
+ * Parse the v2 exact-region file.
+ * @invariant The v2 parser accepts the polygon/trapezoid regions and the
+ *            vertical portals (test: nav_exact_regions_parse_and_path).
+ */
+export function parseBakedRegionsV2(value: unknown): { file?: BakedRegionsFileV2; issues: RegionIssue[] } {
+  const issues: RegionIssue[] = [];
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    issues.push({ path: "scene.regions", message: "must be an object" });
+    return { issues };
+  }
+  const rec = value as Record<string, unknown>;
+  if (rec.version !== 2) issues.push({ path: "scene.regions.version", message: "must be 2" });
+  if (typeof rec.radius !== "number" || !Number.isFinite(rec.radius) || rec.radius <= 0) {
+    issues.push({ path: "scene.regions.radius", message: "must be a positive number" });
+  }
+  if (typeof rec.height !== "number" || !Number.isFinite(rec.height) || rec.height <= 0) {
+    issues.push({ path: "scene.regions.height", message: "must be a positive number" });
+  }
+  if (!Array.isArray(rec.places)) {
+    issues.push({ path: "scene.regions.places", message: "required array" });
+    return { issues };
+  }
+  const places: BakedPlaceRegionsV2[] = [];
+  const seen = new Set<string>();
+  rec.places.forEach((item, index) => {
+    const parsed = parsePlaceV2(item, index, issues);
+    if (!parsed) return;
+    if (seen.has(parsed.placeId)) {
+      issues.push({ path: `scene.regions.places.${parsed.placeId}`, message: "duplicate id" });
+      return;
+    }
+    seen.add(parsed.placeId);
+    places.push(parsed);
+  });
+  if (issues.length) return { issues };
+  return { file: { version: 2, radius: rec.radius as number, height: rec.height as number, places }, issues };
+}
+
+/**
+ * The 526 host loader: accept the v1 rect file or the v2 exact file.
+ * @invariant The host accepts both region versions; the v1 parse/type stays
+ *            (test: nav_exact_regions_parse_and_path).
+ */
+export function parseAnyBakedRegions(value: unknown): { file?: BakedRegionsFile | BakedRegionsFileV2; issues: RegionIssue[] } {
+  if (value && typeof value === "object" && !Array.isArray(value) && (value as Record<string, unknown>).version === 2) {
+    return parseBakedRegionsV2(value);
+  }
+  return parseBakedRegions(value);
 }

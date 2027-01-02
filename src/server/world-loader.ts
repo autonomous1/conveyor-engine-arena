@@ -14,7 +14,7 @@ import { loadSpatialDAG, type SpatialDAG } from "../shared/spatial-dag.js";
 import type { ArenaView } from "../shared/arena-view.js";
 import type { Movement } from "../shared/movements.js";
 import type { SceneGraph } from "../shared/scene-graph.js";
-import type { BakedRegionsFile } from "../shared/nav/regions.js";
+import type { BakedRegionsFile, BakedRegionsFileV2 } from "../shared/nav/regions.js";
 
 /**
  * Wander Agent type.
@@ -62,8 +62,8 @@ export type LoadedArena = {
   playerSpawns: ReadonlyArray<{ id: string; x: number; y: number; z: number; yaw: number; team?: string }>;
   /** Privileged places and portals. Absent when the manifest has no `scene.sceneGraph`. */
   sceneGraph?: SceneGraph;
-  /** Privileged baked regions. Absent when the manifest has no `scene.regions`. */
-  regions?: BakedRegionsFile;
+  /** Privileged baked regions (the 519 v1 rect or the 526 v2 exact). Absent when no `scene.regions`. */
+  regions?: BakedRegionsFile | BakedRegionsFileV2;
   /** Static spatial DAG from the raw `web/game/spatial-dag.json` (exact bake). */
   spatialDag?: SpatialDAG;
 };

@@ -16,7 +16,7 @@ import { parseHealth, type HealthFrame } from "./health.js";
 import { parseLaser, type LaserFrame } from "./hitscan.js";
 import { parseLoadout, parsePickup, parsePickupSet, type LoadoutFrame, type PickupFrame } from "./pickups.js";
 import type { SceneGraphFile } from "./scene-graph.js";
-import { parseBakedRegions, type BakedRegionsFile } from "./nav/regions.js";
+import { parseBakedRegions, parseBakedRegionsV2, type BakedRegionsFile, type BakedRegionsFileV2 } from "./nav/regions.js";
 
 /**
  * Inventory Frame type.
@@ -44,6 +44,18 @@ export type RegionsFrame = {
   v: 1;
   hash: string;
   regions: BakedRegionsFile;
+};
+
+/**
+ * 526 — the additive v2 regions frame (the polygon/trapezoid exact regions).
+ * The v1 `RegionsFrame`/`ServerFrame`/`parseRegionsFrame` stay intact; the
+ * bot's v2 consumer is 527/528.
+ */
+export type RegionsFrameV2 = {
+  t: "regions";
+  v: 2;
+  hash: string;
+  regions: BakedRegionsFileV2;
 };
 
 /**
@@ -427,6 +439,21 @@ export function parseRegionsFrame(frame: unknown): RegionsFrame | undefined {
   const parsed = parseBakedRegions(rec.regions);
   if (!parsed.file) return undefined;
   return { t: "regions", v: 1, hash: rec.hash, regions: parsed.file };
+}
+
+/**
+ * 526 — parse the additive v2 regions frame; the v1 parser above stays.
+ * @invariant The v2 frame carries the polygon/trapezoid regions (test:
+ *            nav_exact_regions_parse_and_path).
+ */
+export function parseRegionsFrameV2(frame: unknown): RegionsFrameV2 | undefined {
+  if (!frame || typeof frame !== "object" || Array.isArray(frame)) return undefined;
+  const rec = frame as Record<string, unknown>;
+  if (rec.t !== "regions" || rec.v !== 2) return undefined;
+  if (typeof rec.hash !== "string" || !/^[0-9a-f]{64}$/.test(rec.hash)) return undefined;
+  const parsed = parseBakedRegionsV2(rec.regions);
+  if (!parsed.file) return undefined;
+  return { t: "regions", v: 2, hash: rec.hash, regions: parsed.file };
 }
 
 /**

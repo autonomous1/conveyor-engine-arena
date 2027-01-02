@@ -183,6 +183,8 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
   const grantSceneGraph = opts.grantSceneGraph === true;
   const sceneGraphJson = loaded.sceneGraph ? canonicalJson(sceneGraphPayload(loaded.sceneGraph)) : undefined;
   const regionsJson = loaded.regions ? canonicalJson(loaded.regions) : undefined;
+  // 526: the additive v2 frame when the loaded file is the exact v2; the v1 data stays v1.
+  const regionsVersion = loaded.regions?.version ?? 1;
   /**
    * @when Set inside sceneGraphReady's .then; undefined until it settles.
    * @invariant Once set, does not change for the lifetime of the session.
@@ -287,7 +289,7 @@ export function createArenaHost(loaded: LoadedArena, opts: ArenaHostOptions = {}
     if (regionsJson && regionsHash) {
       conn.send(encodeFrame({
         t: "regions",
-        v: 1,
+        v: regionsVersion,
         hash: regionsHash,
         regions: JSON.parse(regionsJson),
       }));

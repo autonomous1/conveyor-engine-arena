@@ -22,7 +22,7 @@ import { attachBuildingProfiles } from "../shared/building-profile.js";
 import type { ArenaCharacterBeam, ArenaElevator, ArenaExplosionSheet, ArenaSoundEffect, ArenaSoundName, ArenaSounds, ArenaView, CharacterAnimation } from "../shared/arena-view.js";
 import { parseSceneGraph, type ElevatorPlace, type SceneGraph } from "../shared/scene-graph.js";
 import { elevatorDynamicBoxes } from "../shared/spatial-dag.js";
-import { parseBakedRegions, planRadius, WALK_CLEARANCE_M, type BakedRegionsFile } from "../shared/nav/regions.js";
+import { parseAnyBakedRegions, planRadius, WALK_CLEARANCE_M, type BakedRegionsFile, type BakedRegionsFileV2 } from "../shared/nav/regions.js";
 import { DEFAULT_MOVEMENT_SPEED, MOVEMENTS, type Movement } from "../shared/movements.js";
 import { AMMO_PICKUP, HEALTH_PICKUP, parsePickupKind, type PickupPlacement } from "../shared/pickups.js";
 import { interpretPlacements } from "./placements-file.js";
@@ -66,7 +66,7 @@ export type CompiledGame = {
    * Walkable regions from `scene.regions`. Absent when that field is absent.
    * Privileged: not copied onto `view` and not part of either content hash.
    */
-  regions?: BakedRegionsFile;
+  regions?: BakedRegionsFile | BakedRegionsFileV2;
 };
 
 type AssetRec = {
@@ -1181,7 +1181,7 @@ function bakedRegions(
   pawnRadius: number | undefined,
   pawnHeight: number | undefined,
   issues: GameIssue[],
-): BakedRegionsFile | undefined {
+): BakedRegionsFile | BakedRegionsFileV2 | undefined {
   if (!scene || !Object.prototype.hasOwnProperty.call(scene, "regions")) return undefined;
   const value = scene.regions;
   if (typeof value !== "string" || !value.trim()) {
@@ -1200,7 +1200,7 @@ function bakedRegions(
     issues.push({ path: "scene.regions", message: `invalid json: ${err instanceof Error ? err.message : String(err)}` });
     return undefined;
   }
-  const result = parseBakedRegions(parsed);
+  const result = parseAnyBakedRegions(parsed);
   if (!result.file) {
     issues.push(...result.issues);
     return undefined;
